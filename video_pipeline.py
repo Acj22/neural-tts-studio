@@ -192,14 +192,16 @@ def apply_reference_color_match(
 
 def _split_long_sentence_into_visual_beats(sentence: str, max_beat_chars: int = 135) -> list[str]:
     """Si una oración es larga y contiene varias ideas separadas por conectores o signos,
-    la divide en pulsos visuales ('beats') para que cada timestamp tenga su propia imagen alusiva."""
+    la divide en pulsos visuales ('beats') de ~3.5 a 5.0s para máxima retención visual."""
     sentence = sentence.strip()
     if len(sentence) <= max_beat_chars:
         return [sentence]
 
-    # Dividir primero por punto y coma, dos puntos o conectores narrativos fuertes
+    # 1. Dividir primero por punto y coma, dos puntos o conectores narrativos y de cláusula
     parts = re.split(
-        r"(?<=[;:])\s+|,\s+(?=pero\b|aunque\b|mientras\b|donde\b|cuando\b|sin embargo\b|hasta que\b|porque\b|ya que\b)",
+        r"(?<=[;:])\s+|,\s+(?=pero\b|aunque\b|mientras\b|donde\b|cuando\b|sin embargo\b|hasta que\b|porque\b|ya que\b|"
+        r"y\s+(?:está|se|en|además|allí|ahí|luego|después|al|con|su|sus|el|la|los|las|hace|esconde|divide|mantiene)\b|"
+        r"aquí\b|allí\b|lo que\b|provocando\b|dejando\b|creando\b|formando\b)",
         sentence,
         flags=re.IGNORECASE,
     )
@@ -214,24 +216,61 @@ def _split_long_sentence_into_visual_beats(sentence: str, max_beat_chars: int = 
         elif len(current) + 2 + len(part) <= max_beat_chars:
             current = f"{current}, {part}" if not current.endswith((";", ":")) else f"{current} {part}"
         else:
-            if len(current) >= 35:
+            if len(current) >= 32:
                 beats.append(current)
                 current = part
             else:
                 current = f"{current}, {part}"
     if current:
-        if beats and len(current) < 35:
+        if beats and len(current) < 30:
             beats[-1] = f"{beats[-1]} {current}"
         else:
             beats.append(current)
-    return beats
+
+    # 2. Segunda pasada (hasta 2 rondas): si algún pulso sigue siendo largo (> max_beat_chars + 20, ej. >5.5s),
+    # partir en la coma o cláusula relativa más cercana al centro para evitar planos estáticos de 9-11s
+    hard_limit = max_beat_chars + 20
+    current_list = beats
+    for _ in range(2):
+        refined_beats = []
+        changed = False
+        for b in current_list:
+            if len(b) <= hard_limit:
+                refined_beats.append(b)
+                continue
+            mid = len(b) // 2
+            split_candidates = [
+                m.start()
+                for m in re.finditer(
+                    r",\s+|\s+(?=donde\b|mientras\b|cuando\b|aunque\b|pero\b|hasta\b|para\b|"
+                    r"que\s+(?:se|hace|provoca|permite|esconde|divide|levanta|jamás|nunca|aún)\b|"
+                    r"sobre\b|rodeada?s?\b|separados?\b|excavad[oa]s?\b|formad[oa]s?\b|ocult[oa]s?\b|durante\b|detrás\b|dentro\b)",
+                    b,
+                    flags=re.IGNORECASE,
+                )
+            ]
+            valid_splits = [pos for pos in split_candidates if 32 <= pos <= len(b) - 32]
+            if valid_splits:
+                best_pos = min(valid_splits, key=lambda pos: abs(pos - mid))
+                left = b[:best_pos].rstrip(" ,")
+                right = b[best_pos:].lstrip(" ,")
+                if left and right:
+                    refined_beats.extend([left, right])
+                    changed = True
+                    continue
+            refined_beats.append(b)
+        current_list = refined_beats
+        if not changed:
+            break
+
+    return current_list
 
 
 def split_script_into_scenes(script: str, mode: str = "sentence") -> list[str]:
     """Divide el guion en fragmentos para calcular primero el timestamp exacto de cada frase
     y luego generar una imagen directamente alusiva a lo que dice ese timestamp.
-    - 'sentence' (Recomendado): 1 timestamp e imagen por cada oración/idea hablada (~4-8 seg).
-    - 'auto': agrupa ideas cortas en bloques de ~8-12 seg.
+    - 'sentence' (Recomendado): 1 timestamp e imagen por pulso visual (~3.5-5.5 seg, alta retención).
+    - 'auto': agrupa ideas cortas en bloques de ~6-9 seg.
     - 'paragraph': 1 timestamp e imagen por cada párrafo.
     """
     paragraphs = [p.strip() for p in re.split(r"\n+", script) if p.strip()]
@@ -252,7 +291,7 @@ def split_script_into_scenes(script: str, mode: str = "sentence") -> list[str]:
         for p in paragraphs:
             sents = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", p) if s.strip()]
             for s in sents:
-                raw_beats.extend(_split_long_sentence_into_visual_beats(s, max_beat_chars=140))
+                raw_beats.extend(_split_long_sentence_into_visual_beats(s, max_beat_chars=108))
 
         # Unir fragmentos demasiado breves (<30 caracteres) con el siguiente para evitar timestamps de <1.5s
         merged_beats: list[str] = []
@@ -389,13 +428,49 @@ _VISUAL_EXPANSION_RULES: list[tuple[str, str]] = [
 ]
 
 
-def _generate_storyboard_descriptions_with_gemini_llm(spanish_texts: list[str]) -> Optional[list[str]]:
+def _detect_recurring_character_brief(
+    style_key: str = "cinematic",
+    custom_style_prompt: Optional[str] = None,
+    ref_style_descriptor: Optional[str] = None,
+) -> tuple[str, str]:
+    """Detecta si el estilo elegido o el Prompt Maestro define un personaje/presentador recurrente
+    (como Stickman 2D, explorador, caricatura, etc.) para que el Director de Storyboard lo incluya
+    activamente reaccionando e interactuando en las escenas en vez de generar solo paisajes vacíos."""
+    combined = f"{custom_style_prompt or ''} {ref_style_descriptor or ''}".lower()
+    if any(k in combined for k in ("stickman", "stick figure", "stick-figure", "white stick")):
+        return (
+            "RECURRING CHARACTER REQUIREMENT (CRITICAL): In at least 80% of the scenes, include our signature minimalist white stickman explorer/presenter (round white head, expressive cartoon eyes and eyebrows) actively interacting with the scene — e.g., standing tiny next to colossal waterfalls/craters/ruins to show dramatic scale, peering over a cliff edge in awe, covering their ears from a loud roar, holding a flashlight or magnifying glass, or reacting with wide-eyed shock!",
+            "minimalist white stickman explorer reacting in awe in the foreground",
+        )
+    if style_key == "sketch_bw":
+        return (
+            "RECURRING CHARACTER REQUIREMENT: Include a simple expressive stick-figure character with a round white head reacting, pointing, or interacting with the main subject in most scenes to add humor, human scale, and storytelling.",
+            "expressive stick-figure character observing the scene",
+        )
+    if any(k in combined for k in ("protagonista", "explorador", "investigador", "presentador", "detective", "character", "explorer", "host")):
+        snippet = (custom_style_prompt or "").strip()[:180]
+        return (
+            f"RECURRING PROTAGONIST REQUIREMENT: Respect the user's master style/character prompt ({snippet}) by placing that recurring character/explorer in the frame interacting with the environment or showing scale whenever narrative context allows.",
+            "",
+        )
+    return ("", "")
+
+
+def _generate_storyboard_descriptions_with_gemini_llm(
+    spanish_texts: list[str],
+    style_key: str = "cinematic",
+    custom_style_prompt: Optional[str] = None,
+    ref_style_descriptor: Optional[str] = None,
+) -> Optional[list[str]]:
     """Usa el modelo gratuito de texto/visión de Google AI Studio (gemini-3.1-flash-lite / gemini-3-flash-preview)
     como Director de Storyboard para convertir cada oración del guion en una composición visual icónica en inglés,
-    con objetos centrales claros y acciones físicas fáciles de dibujar por modelos de difusión."""
+    respetando el personaje/estilo maestro (ej. Stickman) y alternando planos cinematográficos."""
     api_key = (IMAGE_SETTINGS.get("gemini_api_key") or "").strip()
     if not api_key or not spanish_texts:
         return None
+
+    char_rule, _ = _detect_recurring_character_brief(style_key, custom_style_prompt, ref_style_descriptor)
+    style_context = (custom_style_prompt or STYLE_PRESETS.get(style_key, "")).strip()[:240]
 
     results: list[str] = []
     batch_size = 25
@@ -405,14 +480,15 @@ def _generate_storyboard_descriptions_with_gemini_llm(spanish_texts: list[str]) 
         batch = spanish_texts[start_idx : start_idx + batch_size]
         numbered = "\n".join(f"{i + 1}. {txt}" for i, txt in enumerate(batch))
         prompt = (
-            "You are an expert storyboard illustrator (like Kurzgesagt / WaitButWhy / MinuteEarth) designing clear 2D educational illustrations.\n"
+            "You are a world-class YouTube Storyboard Director (like Kurzgesagt / Paint Explainer / MinuteEarth / Fern) designing high-retention visual scenes.\n"
+            f"Visual Art Style Context: {style_context}\n"
+            f"{char_rule + chr(10) if char_rule else ''}"
             f"Below are {len(batch)} consecutive Spanish narration lines from a script.\n"
-            "For EACH numbered line, design ONE unmistakable, iconic visual scene (18 to 30 English words max) that directly illustrates the exact point being spoken.\n"
-            "CRITICAL RULES FOR DIFFUSION IMAGE GENERATORS:\n"
-            "1. Put the MAIN PHYSICAL SUBJECT or ICONIC PROP front and center in full view (for example: if the line talks about teeth and dental plaque becoming a time capsule, explicitly describe: 'A giant white molar tooth in the center covered in yellow hardened dental plaque, a dentist tool scraping it on the left, and an hourglass beside it').\n"
-            "2. NEVER use confusing visual metaphors like 'resembling a rocky geological cliff' or 'a tapestry of history', because diffusion models draw metaphors literally.\n"
-            "3. Include clear character actions and props in the same frame when relevant (e.g., a Neanderthal holding his swollen jaw by a cave fire, or a scientist examining the tooth with a magnifying glass).\n"
-            "4. NEVER include written words, text labels, letters, or numbers.\n"
+            "For EACH numbered line, design ONE unmistakable, dynamic visual scene (20 to 32 English words max) that directly illustrates the exact point being spoken.\n"
+            "CRITICAL RULES FOR IMAGE GENERATORS:\n"
+            "1. Put the MAIN PHYSICAL SUBJECT or ICONIC PROP front and center in full view.\n"
+            "2. VARY CAMERA ANGLES across consecutive scenes so two adjacent scenes NEVER look repetitive (alternate between: monumental wide shot with tiny character for scale, medium character reaction/action shot, cross-section underground cutaway diagram, top-down aerial view, or dramatic low-angle close-up).\n"
+            "3. NEVER use confusing abstract metaphors AND NEVER ask for red 'X' marks, checkmarks, UI icons, written words, text labels, letters, or numbers.\n"
             f"Return ONLY a valid JSON array of {len(batch)} English strings in the exact same order.\n\n"
             f"{numbered}"
         )
@@ -566,10 +642,16 @@ def build_scene_prompt(
 
     parts: list[str] = [f"SCENE TO DRAW: {clean_action}"]
     if style_block:
-        compact_header = _extract_compact_style_header(style_block)
-        parts.append(f"STYLE: {compact_header}")
-        if len(style_block.split()) > 22:
-            parts.append(style_block)
+        if master:
+            # Si el usuario definió un Prompt Maestro personalizado, inyectarlo limpio una sola vez sin duplicar las primeras 22 palabras
+            parts.append(f"STYLE: {style_block}")
+        else:
+            compact_header = _extract_compact_style_header(style_block)
+            if len(style_block.split()) <= 22 or compact_header == style_block.rstrip("."):
+                parts.append(f"STYLE: {style_block}")
+            else:
+                remainder = style_block[len(compact_header):].lstrip(" .,;:") if style_block.startswith(compact_header) else style_block
+                parts.append(f"STYLE: {compact_header}. {remainder}" if remainder else f"STYLE: {compact_header}")
     parts.append("No text, no letters, no written words, no numbers, no watermark")
 
     return ". ".join(p.strip().rstrip(".") for p in parts if p.strip()) + "."
@@ -582,16 +664,30 @@ def populate_timestamp_visual_prompts(
     ref_style_descriptor: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     """Una vez calculados los timestamps exactos de la narración:
-    1. Si hay clave gratuita de Google AI Studio, usa Gemini 3.1 Flash como Director de Storyboard para convertir
-       cada frase del guion en una escena física concreta y fiel a la época/tema del guion.
-    2. Si no hay clave Gemini, traduce en paralelo y aplica expansión visual determinista."""
+    1. Si hay clave gratuita de Google AI Studio, usa Gemini 3.1 Flash como Director de Storyboard consciente
+       del Estilo/Personaje Maestro (ej. Stickman) para diseñar composiciones variadas y fieles al guion.
+    2. Si no hay clave Gemini, traduce en paralelo y aplica expansión visual + ancla de personaje si aplica."""
     texts_es = [sc["text"] for sc in scenes_meta]
-    gemini_scenes_en = _generate_storyboard_descriptions_with_gemini_llm(texts_es)
+    _, fallback_char_cue = _detect_recurring_character_brief(style_key, custom_style_prompt, ref_style_descriptor)
+    gemini_scenes_en = _generate_storyboard_descriptions_with_gemini_llm(
+        texts_es,
+        style_key=style_key,
+        custom_style_prompt=custom_style_prompt,
+        ref_style_descriptor=ref_style_descriptor,
+    )
     if gemini_scenes_en and len(gemini_scenes_en) == len(texts_es):
         translations_en = gemini_scenes_en
     else:
         with ThreadPoolExecutor(max_workers=6) as executor:
             translations_en = list(executor.map(translate_es_to_en, texts_es))
+        if fallback_char_cue:
+            enriched_en: list[str] = []
+            for idx_t, tr in enumerate(translations_en):
+                if idx_t % 4 != 2 and "stick" not in tr.lower() and "character" not in tr.lower():
+                    enriched_en.append(f"{tr.rstrip('.')}, with a {fallback_char_cue}.")
+                else:
+                    enriched_en.append(tr)
+            translations_en = enriched_en
 
     global_context_en = _extract_visual_setting_anchor(translations_en)
 
@@ -1850,6 +1946,94 @@ def _load_custom_music_resampled(custom_path: Path, target_n: int, sr: int = 240
             pass
 
 
+def _synthesize_gentle_ambient_bed(scenes: Optional[list[dict[str, Any]]], n_samples: int, sr: int) -> np.ndarray:
+    """Genera una atmósfera ambiental orgánica ultra sutil (-34 dB, sin ruidos bruscos ni sustos)
+    acorde al escenario del guion (brisa de agua/cascada o aire profundo de caverna/montaña)."""
+    if not scenes or n_samples < sr * 2:
+        return np.zeros(n_samples, dtype=np.float32)
+    joined = " ".join((sc.get("text") or "") for sc in scenes[:6]).lower()
+    is_water = any(k in joined for k in ("cascada", "mar", "océano", "oceano", "río", "rio", "lago", "agua", "isla", "ola"))
+    is_cavern_wind = any(k in joined for k in ("cueva", "caverna", "cráter", "crater", "volcán", "volcan", "desierto", "montaña", "selva", "pirámide", "abismo", "túnel"))
+    if not (is_water or is_cavern_wind):
+        return np.zeros(n_samples, dtype=np.float32)
+
+    # Ciclo suave de 8 segundos filtrado por FFT para evitar artefactos y consumo de memoria
+    cyc_n = min(n_samples, sr * 8)
+    rng = np.random.RandomState(2026)
+    white = rng.normal(0.0, 1.0, cyc_n).astype(np.float32)
+    freqs = np.fft.rfftfreq(cyc_n, d=1.0 / float(sr))
+    spec = np.fft.rfft(white)
+    if is_water:
+        # Brisa suave de agua/cascada lejana (pasabanda suave 180-1100 Hz, cero siseo agudo)
+        mask = np.exp(-0.5 * ((freqs - 480.0) / 340.0) ** 2) * np.clip((freqs - 90.0) / 120.0, 0.0, 1.0)
+        gain_lvl = 0.014
+    else:
+        # Aire cálido de caverna/altitud (90-420 Hz muy suave)
+        mask = np.exp(-0.5 * ((freqs - 210.0) / 140.0) ** 2) * np.clip((freqs - 65.0) / 80.0, 0.0, 1.0)
+        gain_lvl = 0.011
+
+    bed_cyc = np.fft.irfft(spec * mask, n=cyc_n).astype(np.float32)
+    pk = float(np.max(np.abs(bed_cyc)))
+    if pk > 1e-5:
+        bed_cyc = (bed_cyc / pk) * gain_lvl
+    # Modulación respiratoria lenta para que el ciclo empalme sin costura
+    t_cyc = np.linspace(0.0, 2.0 * np.pi, cyc_n, endpoint=False, dtype=np.float32)
+    bed_cyc *= 0.82 + 0.18 * np.sin(t_cyc)
+    reps = (n_samples // cyc_n) + 2
+    full_bed = np.tile(bed_cyc, reps)[:n_samples]
+    fade = min(int(sr * 1.5), n_samples // 4)
+    if fade > 10:
+        full_bed[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        full_bed[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return full_bed
+
+
+def _build_three_act_music_envelope(scenes: Optional[list[dict[str, Any]]], n_samples: int, sr: int) -> np.ndarray:
+    """Construye una envolvente narrativa en 3 Actos para la música de fondo:
+    - Acto 1 (Hook 0-3.2s): entrada contenida (0.70x) para que el gancho de voz impacte al 100%.
+    - Acto 2 (Desarrollo): nivel nominal (1.0x).
+    - Acto 3 (Giro / Revelación): 'Music Drop' dramático de ~0.95s (baja al 15%) seguido de clímax épico (1.14x)."""
+    env = np.ones(n_samples, dtype=np.float32)
+    if n_samples < sr * 8:
+        return env
+
+    # Acto 1: contener ligeramente la música en los primeros 3.0s del Hook
+    hook_end = min(n_samples, int(sr * 3.0))
+    ramp_end = min(n_samples, int(sr * 4.2))
+    env[:hook_end] = 0.70
+    if ramp_end > hook_end:
+        env[hook_end:ramp_end] = np.linspace(0.70, 1.0, ramp_end - hook_end, dtype=np.float32)
+
+    # Detectar instante exacto del Giro / Revelación para el Music Drop
+    twist_sec: Optional[float] = None
+    if scenes and len(scenes) >= 4:
+        for sc in scenes[2:]:
+            role = sc.get("narrative_role") or ""
+            low = (sc.get("text") or "").strip().lower()
+            if role == "twist" or re.match(r"^(sin embargo|pero\b|el verdadero|lo sorprendente|lo m[aá]s asombroso|nadie imaginaba)", low):
+                twist_sec = float(sc.get("start_sec", 0.0))
+                break
+        if twist_sec is None:
+            twist_sec = float(scenes[-2].get("start_sec", 0.0))
+
+    if twist_sec is not None and 4.5 < twist_sec < (n_samples / float(sr)) - 3.0:
+        drop_center = int(twist_sec * sr)
+        drop_pre = max(0, drop_center - int(sr * 0.18))
+        drop_hold_end = min(n_samples, drop_center + int(sr * 0.78))
+        drop_swell_end = min(n_samples, drop_hold_end + int(sr * 0.65))
+
+        if drop_center > drop_pre:
+            env[drop_pre:drop_center] = np.linspace(1.0, 0.14, drop_center - drop_pre, dtype=np.float32)
+        if drop_hold_end > drop_center:
+            env[drop_center:drop_hold_end] = 0.14
+        if drop_swell_end > drop_hold_end:
+            env[drop_hold_end:drop_swell_end] = np.linspace(0.14, 1.14, drop_swell_end - drop_hold_end, dtype=np.float32)
+        if drop_swell_end < n_samples:
+            env[drop_swell_end:] = 1.14
+
+    return env
+
+
 def mix_narration_with_bg_music(
     narration_wav_path: Path,
     output_wav_path: Path,
@@ -1859,8 +2043,8 @@ def mix_narration_with_bg_music(
     scenes: Optional[list[dict[str, Any]]] = None,
     enable_foley: bool = False,
 ) -> Path:
-    """Mezcla la narración maestra con música de fondo aplicando Auto-Ducking inteligente.
-    Los efectos de sonido (SFX/Foley) se mantienen desactivados por defecto para máxima claridad."""
+    """Mezcla la narración maestra con música de fondo aplicando Auto-Ducking inteligente,
+    Arco Musical en 3 Actos con Music Drop dramático en la revelación y brisa ambiental ultra sutil."""
     import soundfile as sf
 
     if not narration_wav_path.exists():
@@ -1872,34 +2056,10 @@ def mix_narration_with_bg_music(
     n_samples = len(voice_samples)
     dur_sec = n_samples / float(sr)
 
-    # 1. Capa de Foley desactivada para una mezcla limpia centrada en voz y música
-    foley_samples = np.zeros(n_samples, dtype=np.float32)
-    if enable_foley and scenes and len(scenes) > 1:
-        try:
-            from studio.animated_shorts.earshot_sound_designer import synthesize_foley_sample
-            for idx, sc in enumerate(scenes):
-                st_sec = float(sc.get("start_sec", 0.0))
-                st_samp = int(st_sec * sr)
-                if st_samp >= n_samples:
-                    continue
-                if idx == 0:
-                    fx_name = "foley_cinematic_riser"
-                elif idx == len(scenes) - 1:
-                    fx_name = "foley_sub_boom"
-                elif idx % 3 == 0:
-                    fx_name = "foley_metal_click"
-                else:
-                    fx_name = "foley_camera_glide"
-                fx_audio = synthesize_foley_sample(fx_name, duration_sec=0.85)
-                # Resamplear si difiere de sr
-                end_samp = min(n_samples, st_samp + len(fx_audio))
-                flen = end_samp - st_samp
-                if flen > 0:
-                    foley_samples[st_samp:end_samp] += fx_audio[:flen] * 0.32
-        except Exception as e_foley:
-            logger.debug(f"Aviso al sintetizar Foley: {e_foley}")
+    # 1. Atmósfera ambiental documental ultra sutil (agua/brisa suave según el guion, sin golpes bruscos)
+    ambient_bed = _synthesize_gentle_ambient_bed(scenes, n_samples, sr)
 
-    # 2. Capa de Música de fondo con Auto-Ducking
+    # 2. Capa de Música de fondo con Auto-Ducking + Arco Dramático en 3 Actos (Music Drop en el Giro)
     if bg_music_style != "none" and bg_music_volume > 0.005:
         if bg_music_style == "custom" and custom_music_path and custom_music_path.exists():
             music_samples = _load_custom_music_resampled(custom_music_path, n_samples, sr=sr)
@@ -1917,13 +2077,14 @@ def mix_narration_with_bg_music(
         voice_env = np.convolve(np.abs(voice_samples), kernel, mode="same")
         speaking_mask = np.clip(voice_env / 0.035, 0.0, 1.0)
 
+        narrative_arc_env = _build_three_act_music_envelope(scenes, n_samples, sr)
         base_vol = float(np.clip(bg_music_volume, 0.0, 0.55))
-        ducking_gain = base_vol * (1.38 - 0.38 * speaking_mask)
+        ducking_gain = base_vol * (1.38 - 0.38 * speaking_mask) * narrative_arc_env
         music_layer = music_samples * ducking_gain
     else:
         music_layer = np.zeros(n_samples, dtype=np.float32)
 
-    mixed = voice_samples + foley_samples + music_layer
+    mixed = voice_samples + ambient_bed + music_layer
     try:
         from studio.audio_mastering import apply_studio_mastering
         mixed = apply_studio_mastering(mixed, sample_rate=sr)
@@ -2012,6 +2173,20 @@ def _render_camera_motion_frame(
     return framed
 
 
+def _build_closeup_cut_image(base_img: Image.Image, width: int, height: int, scene_idx: int) -> Image.Image:
+    """Pre-recorta en alta calidad (LANCZOS + enfoque ligero) un plano detalle (Close-Up 1.23x)
+    para alternar automáticamente de plano general a primer plano cuando una escena supere los 5.2s."""
+    zoom_cut = 1.23
+    cw = width / zoom_cut
+    ch = height / zoom_cut
+    cx = 0.52 if scene_idx % 2 == 1 else 0.48
+    cy = 0.43
+    left = max(0.0, min(width - cw, (width * cx) - (cw / 2.0)))
+    top = max(0.0, min(height - ch, (height * cy) - (ch / 2.0)))
+    cropped = base_img.resize((width, height), resample=Image.Resampling.LANCZOS, box=(left, top, left + cw, top + ch))
+    return cropped.filter(ImageFilter.UnsharpMask(radius=1.0, percent=45, threshold=2))
+
+
 def render_project_video(
     project_dir: Path,
     scenes: list[dict[str, Any]],
@@ -2025,6 +2200,7 @@ def render_project_video(
     bg_music: str = "doc_mystery",
     bg_music_volume: float = 0.14,
     custom_music_path: Optional[Path] = None,
+    show_context_badges: bool = True,
 ) -> Path:
     # Forzar salida en Full HD 1080p manteniendo la relación de aspecto (1920x1080 horizontal o 1080x1920 vertical)
     if width >= height and width < 1920:
@@ -2045,9 +2221,17 @@ def render_project_video(
     use_ass_subs = burn_subtitles and subtitle_style != "classic_box"
     burn_static_box = burn_subtitles and subtitle_style == "classic_box"
 
-    # 1. Cargar fotogramas base de cada escena en Full HD 1080p
-    raw_scene_images: list[tuple[Image.Image, float, str, str]] = []
+    # 1. Cargar fotogramas base + pre-calcular planos detalle (Punch-In >5.2s) y tarjetas documentales HD
+    raw_scene_images: list[tuple[Image.Image, Optional[Image.Image], float, str, str, Optional[Image.Image]]] = []
     motion_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
+
+    badge_map: dict[int, dict[str, str]] = {}
+    if show_context_badges:
+        try:
+            from studio.context_badges import extract_scene_context_badges, render_badge_sprite
+            badge_map = extract_scene_context_badges(scenes)
+        except Exception as e_bdg:
+            logger.debug(f"Aviso en extracción de tarjetas documentales: {e_bdg}")
 
     for idx, sc in enumerate(scenes, start=1):
         img_file = project_dir / "images" / f"scene_{idx:03d}.png"
@@ -2073,7 +2257,21 @@ def render_project_video(
         else:
             m_type = "none"
 
-        raw_scene_images.append((base_img, duration, m_type, sc_text))
+        closeup_img = (
+            _build_closeup_cut_image(base_img, width, height, idx)
+            if (duration > 5.2 and camera_effect != "none" and not burn_static_box)
+            else None
+        )
+
+        badge_sprite = None
+        if show_context_badges and (idx - 1) in badge_map:
+            try:
+                from studio.context_badges import render_badge_sprite
+                badge_sprite = render_badge_sprite(badge_map[idx - 1], width, height)
+            except Exception:
+                badge_sprite = None
+
+        raw_scene_images.append((base_img, closeup_img, duration, m_type, sc_text, badge_sprite))
 
     vignette_overlay = _build_vignette_overlay(width, height, strength=0.32) if camera_effect != "none" else None
 
@@ -2160,30 +2358,60 @@ def render_project_video(
         ]
     )
 
-    def _get_rendered_scene_frame(base: Image.Image, t_sec: float, p_norm: float, dur_s: float, m_dir: str, text_s: str) -> Image.Image:
+    def _get_rendered_scene_frame(
+        base: Image.Image,
+        closeup: Optional[Image.Image],
+        t_sec: float,
+        p_norm: float,
+        dur_s: float,
+        m_dir: str,
+        text_s: str,
+        badge_spr: Optional[Image.Image] = None,
+    ) -> Image.Image:
+        active_base = base
+        active_p = p_norm
+        active_dur = dur_s
+        active_t = t_sec
+        active_motion = m_dir
+
+        # Cambio de plano dinámico (Wide -> Close-Up Punch-In) al 52% si la escena dura > 5.2s
+        if closeup is not None and p_norm >= 0.52:
+            active_base = closeup
+            active_p = (p_norm - 0.52) / 0.48
+            active_t = max(0.0, t_sec - (dur_s * 0.52))
+            active_dur = max(1.0, dur_s * 0.48)
+            active_motion = "zoom_in" if m_dir != "zoom_in" else "pan_left"
+
         if camera_effect == "living_ai_motion":
             try:
                 from studio.living_scene_engine import render_living_scene_frame
-                return render_living_scene_frame(
-                    base_img=base,
-                    t=t_sec,
-                    scene_duration=dur_s,
+                out_frame = render_living_scene_frame(
+                    base_img=active_base,
+                    t=active_t,
+                    scene_duration=active_dur,
                     scene_text=text_s,
                     width=width,
                     height=height,
-                    motion_type=m_dir,
+                    motion_type=active_motion,
                     vignette_overlay=vignette_overlay,
                 )
             except Exception as e_liv:
                 logger.debug(f"Aviso en living motion: {e_liv}")
-        return _render_camera_motion_frame(
-            base,
-            p_norm,
-            m_dir,
-            width,
-            height,
-            vignette_overlay=vignette_overlay,
-        )
+                out_frame = _render_camera_motion_frame(
+                    active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay
+                )
+        else:
+            out_frame = _render_camera_motion_frame(
+                active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay
+            )
+
+        if badge_spr is not None:
+            try:
+                from studio.context_badges import overlay_badge_on_frame
+                out_frame = overlay_badge_on_frame(out_frame, badge_spr, t_sec, dur_s, width, height)
+            except Exception:
+                pass
+        return out_frame
 
     with open(log_err_path, "wb") as err_file:
         proc = subprocess.Popen(
@@ -2196,7 +2424,7 @@ def render_project_video(
         assert proc.stdin is not None
         try:
             for i in range(num_scenes):
-                curr_base, dur, curr_motion, sc_text = raw_scene_images[i]
+                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge = raw_scene_images[i]
                 has_next = i < num_scenes - 1
                 t_dur = (
                     min(float(transition_duration), dur * 0.40, 0.85)
@@ -2211,21 +2439,21 @@ def render_project_video(
                 for f in range(hold_frames):
                     t_sec = f / float(render_fps)
                     p_prog = f / float(max(1, scene_frames))
-                    frame = _get_rendered_scene_frame(curr_base, t_sec, p_prog, dur, curr_motion, sc_text)
+                    frame = _get_rendered_scene_frame(curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text, curr_badge)
                     proc.stdin.write(frame.tobytes())
 
                 # Transición fluida con la siguiente escena
                 if trans_frames > 0 and has_next:
-                    next_base, next_dur, next_motion, next_text = raw_scene_images[i + 1]
+                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge = raw_scene_images[i + 1]
                     for s in range(trans_frames):
                         f_cur = hold_frames + s
                         t_sec_cur = f_cur / float(render_fps)
                         p_cur = f_cur / float(max(1, scene_frames))
-                        end_curr = _get_rendered_scene_frame(curr_base, t_sec_cur, p_cur, dur, curr_motion, sc_text)
+                        end_curr = _get_rendered_scene_frame(curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text, curr_badge)
 
                         t_sec_next = s / float(render_fps)
                         p_next = (s / float(max(1, trans_frames))) * (t_dur / max(0.5, next_dur))
-                        start_next = _get_rendered_scene_frame(next_base, t_sec_next, p_next, next_dur, next_motion, next_text)
+                        start_next = _get_rendered_scene_frame(next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text, next_badge)
 
                         raw_a = (s + 1) / float(trans_frames)
                         alpha = raw_a * raw_a * (3.0 - 2.0 * raw_a)

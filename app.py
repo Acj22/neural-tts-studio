@@ -743,6 +743,7 @@ class SettingsRequest(BaseModel):
 
 class RenderVideoRequest(BaseModel):
     burn_subtitles: bool = Field(True, description="Incrustar subtítulos en el video MP4")
+    show_context_badges: bool = Field(True, description="Mostrar tarjetas documentales limpias de ubicación, año y cifras clave")
     transition: str = Field("crossfade", description="Tipo de transición: 'crossfade', 'fade_black', 'fade_white', 'slide_left', 'none'")
     transition_duration: float = Field(0.5, ge=0.1, le=1.5, description="Duración de la transición en segundos")
     subtitle_style: str = Field("hormozi_yellow", description="Estilo de subtítulos dinámicos")
@@ -1051,6 +1052,59 @@ def preview_youtube_music_endpoint(style: str = "doc_mystery"):
         raise HTTPException(status_code=500, detail=f"Error generando vista previa de música: {exc}") from exc
 
 
+def _compute_scene_dynamic_prosody(
+    idx: int,
+    total_scenes: int,
+    sc_text: str,
+    base_speed: float,
+    base_pitch_hz: int,
+    base_pause: float,
+    dynamic_enabled: bool = True,
+) -> tuple[float, int, float, float, str]:
+    """Calcula ajustes dinámicos de velocidad, tono y silencios narrativos según el rol dramático de cada escena:
+    - Escena 1 (Hook 0-3s): ataque ágil (+6% velocidad, +1 Hz) y cero retraso inicial para atrapar al espectador.
+    - Escena de Giro / Revelación: pausa dramática previa (0.28s) y voz con más peso/autoridad (-4% velocidad, -1 Hz).
+    - Escena Final (Cierre / Loop): cadencia fluida (+3% velocidad) y cierre corto (0.12s) para empalmar en bucle."""
+    if not dynamic_enabled or total_scenes < 2:
+        return base_speed, base_pitch_hz, 0.0, max(0.18, base_pause), "body"
+
+    low = (sc_text or "").strip().lower()
+    is_twist_cue = bool(
+        idx >= 3
+        and re.match(
+            r"^(sin embargo|pero lo m[aá]s|el verdadero|lo sorprendente|lo inquietante|nadie imaginaba|aqu[ií] ocurre|lo incre[ií]ble)",
+            low,
+        )
+    )
+    is_penultimate_twist = total_scenes >= 5 and idx == total_scenes - 1
+
+    if idx == 1:
+        return (
+            min(1.45, round(base_speed * 1.06, 3)),
+            min(15, int(base_pitch_hz) + 1),
+            0.0,
+            max(0.12, min(base_pause, 0.16)),
+            "hook",
+        )
+    if is_twist_cue or is_penultimate_twist:
+        return (
+            max(0.75, round(base_speed * 0.96, 3)),
+            max(-15, int(base_pitch_hz) - 1),
+            0.26,
+            max(0.20, base_pause),
+            "twist",
+        )
+    if idx == total_scenes:
+        return (
+            min(1.40, round(base_speed * 1.03, 3)),
+            int(base_pitch_hz),
+            0.0,
+            0.12,
+            "outro_loop",
+        )
+    return base_speed, base_pitch_hz, 0.0, max(0.18, base_pause), "body"
+
+
 @app.post("/api/project/{project_id}/update-voice")
 def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceRequest):
     """Regenera únicamente la narración y los timestamps de un proyecto de YouTube existente
@@ -1068,23 +1122,45 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
     current_time_sec = 0.0
     sample_rate = 24000
     cache_bust = int(time.time())
+    scenes_list = meta.get("scenes", [])
+    total_sc_count = len(scenes_list)
 
-    for sc in meta.get("scenes", []):
+    for sc in scenes_list:
         idx = int(sc["index"])
         sc_text = sc.get("text", "")
+        sc_speed, sc_pitch, pre_pause_s, post_pause_s, sc_role = _compute_scene_dynamic_prosody(
+            idx=idx,
+            total_scenes=total_sc_count,
+            sc_text=sc_text,
+            base_speed=req.speed,
+            base_pitch_hz=req.pitch_hz,
+            base_pause=req.sentence_pause,
+            dynamic_enabled=req.studio_mastering,
+        )
         samples, sample_rate = _synthesize_segment_samples(
             text=sc_text,
             engine=req.engine,
             voice_id=req.voice,
             lang=req.lang,
-            speed=req.speed,
+            speed=sc_speed,
             sentence_pause=req.sentence_pause,
             noise_scale=req.noise_scale,
-            pitch_hz=req.pitch_hz,
+            pitch_hz=sc_pitch,
             studio_mastering=req.studio_mastering,
         )
-        pause_after = np.zeros(int(sample_rate * max(0.2, req.sentence_pause)), dtype=np.float32)
-        scene_full_samples = np.concatenate([samples, pause_after])
+        if idx == 1 and len(samples) > 400:
+            # Ataque inmediato en el Hook (recortar aire inicial a <8ms para atrapar en el segundo 0.0)
+            active_h = np.where(np.abs(samples) > 0.008)[0]
+            if len(active_h) > 10:
+                lead_keep = max(0, int(active_h[0]) - int(sample_rate * 0.008))
+                samples = samples[lead_keep:]
+
+        parts_sc = []
+        if pre_pause_s > 0.01:
+            parts_sc.append(np.zeros(int(sample_rate * pre_pause_s), dtype=np.float32))
+        parts_sc.append(samples)
+        parts_sc.append(np.zeros(int(sample_rate * post_pause_s), dtype=np.float32))
+        scene_full_samples = np.concatenate(parts_sc)
 
         scene_wav_path = audio_dir / f"scene_{idx:03d}.wav"
         sf.write(scene_wav_path, scene_full_samples, sample_rate, format="WAV", subtype="PCM_16")
@@ -1098,6 +1174,7 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
         sc["start_sec"] = start_sec
         sc["end_sec"] = end_sec
         sc["duration_sec"] = dur_sec
+        sc["narrative_role"] = sc_role
         sc["timestamp_label"] = f"{format_mm_ss(start_sec)} → {format_mm_ss(end_sec)}"
         sc["audio_url"] = f"/projects/{project_id}/audio/scene_{idx:03d}.wav?t={cache_bust}"
 
@@ -1155,21 +1232,41 @@ def create_youtube_project(req: YouTubeProjectRequest):
     current_time_sec = 0.0
     sample_rate = 24000
 
-    # PASO 1: Sintetizar la narración y obtener primero los Timestamps exactos de cada frase
+    # PASO 1: Sintetizar la narración con dirección de voz dinámica por escena y obtener los Timestamps exactos
+    total_raw_scenes = len(raw_scenes)
     for idx, sc_text in enumerate(raw_scenes, start=1):
+        sc_speed, sc_pitch, pre_pause_s, post_pause_s, sc_role = _compute_scene_dynamic_prosody(
+            idx=idx,
+            total_scenes=total_raw_scenes,
+            sc_text=sc_text,
+            base_speed=req.speed,
+            base_pitch_hz=req.pitch_hz,
+            base_pause=req.sentence_pause,
+            dynamic_enabled=req.studio_mastering,
+        )
         samples, sample_rate = _synthesize_segment_samples(
             text=sc_text,
             engine=req.engine,
             voice_id=req.voice,
             lang=req.lang,
-            speed=req.speed,
+            speed=sc_speed,
             sentence_pause=req.sentence_pause,
             noise_scale=req.noise_scale,
-            pitch_hz=req.pitch_hz,
+            pitch_hz=sc_pitch,
             studio_mastering=req.studio_mastering,
         )
-        pause_after = np.zeros(int(sample_rate * max(0.2, req.sentence_pause)), dtype=np.float32)
-        scene_full_samples = np.concatenate([samples, pause_after])
+        if idx == 1 and len(samples) > 400:
+            active_h = np.where(np.abs(samples) > 0.008)[0]
+            if len(active_h) > 10:
+                lead_keep = max(0, int(active_h[0]) - int(sample_rate * 0.008))
+                samples = samples[lead_keep:]
+
+        parts_sc = []
+        if pre_pause_s > 0.01:
+            parts_sc.append(np.zeros(int(sample_rate * pre_pause_s), dtype=np.float32))
+        parts_sc.append(samples)
+        parts_sc.append(np.zeros(int(sample_rate * post_pause_s), dtype=np.float32))
+        scene_full_samples = np.concatenate(parts_sc)
 
         scene_wav_path = audio_dir / f"scene_{idx:03d}.wav"
         sf.write(scene_wav_path, scene_full_samples, sample_rate, format="WAV", subtype="PCM_16")
@@ -1187,6 +1284,7 @@ def create_youtube_project(req: YouTubeProjectRequest):
                 "start_sec": start_sec,
                 "end_sec": end_sec,
                 "duration_sec": dur_sec,
+                "narrative_role": sc_role,
                 "timestamp_label": f"{format_mm_ss(start_sec)} → {format_mm_ss(end_sec)}",
                 "audio_url": f"/projects/{project_id}/audio/scene_{idx:03d}.wav",
                 "translated_en": "",
@@ -1274,7 +1372,12 @@ def update_project_style_endpoint(project_id: str, req: UpdateProjectStyleReques
             raise HTTPException(status_code=400, detail=f"Error en imagen de referencia: {exc}") from exc
 
     texts_es = [s.get("text", "") for s in meta.get("scenes", [])]
-    gemini_scenes = video_pipeline._generate_storyboard_descriptions_with_gemini_llm(texts_es)
+    gemini_scenes = video_pipeline._generate_storyboard_descriptions_with_gemini_llm(
+        texts_es,
+        style_key=meta["style"],
+        custom_style_prompt=meta.get("custom_style_prompt"),
+        ref_style_descriptor=meta.get("ref_style_descriptor"),
+    )
     if gemini_scenes and len(gemini_scenes) == len(texts_es):
         translations_en = gemini_scenes
         for sc, g_en in zip(meta["scenes"], gemini_scenes):
@@ -1396,6 +1499,7 @@ class YouTubeScriptSearchRequest(BaseModel):
     category: str = Field("historia_mexico", description="historia_mexico | misterio | terror | lugares_mundo")
     query: str = Field("", max_length=500, description="Tema específico a buscar o vacío para descubrir un tema viral")
     duration_mode: str = Field("youtube_4_6m", description="'shorts' (60-90s 9:16) o 'youtube_4_6m' (4-6 min 16:9)")
+    seamless_loop: bool = Field(True, description="Enlazar final con inicio en Shorts para bucle infinito")
 
 
 @app.get("/api/youtube/script-search-catalog")
@@ -1438,6 +1542,7 @@ def search_youtube_script_endpoint(req: YouTubeScriptSearchRequest):
             category=req.category,
             query=req.query,
             duration_mode=req.duration_mode,
+            seamless_loop=req.seamless_loop,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error al buscar y generar el guion: {exc}") from exc
@@ -2171,6 +2276,7 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             bg_music=req.bg_music,
             bg_music_volume=req.bg_music_volume,
             custom_music_path=custom_music_file if custom_music_file.exists() else None,
+            show_context_badges=req.show_context_badges,
         )
 
         # Re-leer project.json fresco bajo lock para NO borrar imágenes que se hayan generado mientras se renderizaba el video

@@ -954,12 +954,61 @@ def _build_titles_for_topic(
     }
 
 
+def _fetch_en_wikipedia_supplement(query: str) -> Optional[dict[str, str]]:
+    """Si Wikipedia en español tiene poco detalle técnico/numérico sobre el tema,
+    consulta Wikipedia en inglés como respaldo documental verificable."""
+    try:
+        r = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "list": "search",
+                "srsearch": query,
+                "srlimit": 1,
+                "format": "json",
+            },
+            headers={"User-Agent": USER_AGENT},
+            timeout=6,
+        )
+        if r.status_code != 200:
+            return None
+        hits = ((r.json().get("query") or {}).get("search")) or []
+        if not hits:
+            return None
+        title = hits[0]["title"]
+        r2 = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "prop": "extracts",
+                "explaintext": 1,
+                "titles": title,
+                "format": "json",
+            },
+            headers={"User-Agent": USER_AGENT},
+            timeout=6,
+        )
+        pages = ((r2.json().get("query") or {}).get("pages")) or {}
+        for pg in pages.values():
+            ext = (pg.get("extract") or "").strip()
+            if len(ext) > 250:
+                return {
+                    "title": f"{title} (EN Reference)",
+                    "extract": ext[:2600],
+                    "url": f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}",
+                }
+    except Exception:
+        pass
+    return None
+
+
 def _generate_script_with_llm_if_available(
     topic_title: str,
     category_meta: dict[str, Any],
     duration_mode: str,
     wiki_articles: list[dict[str, str]],
     curated: Optional[dict[str, Any]],
+    seamless_loop: bool = True,
 ) -> Optional[str]:
     """Genera el guion mediante LLM inyectando de forma estricta las REGLAS DE INVESTIGACIÓN Y CALIDAD HISTÓRICA."""
     api_key = (video_pipeline.IMAGE_SETTINGS.get("gemini_api_key") or "").strip()
@@ -983,34 +1032,39 @@ def _generate_script_with_llm_if_available(
     is_short = duration_mode == "shorts"
 
     length_target = (
-        "un guion documental dinámico para YouTube Shorts / TikTok de MÁS DE 1 MINUTO (entre 70 y 85 segundos de locución, lo que equivale a entre 210 y 250 palabras distribuidas en 8 párrafos cortos de 1 escena visual cada uno)."
+        "un guion documental dinámico para YouTube Shorts / TikTok de MÁS DE 1 MINUTO (entre 70 y 85 segundos de locución, lo que equivale a entre 205 y 245 palabras distribuidas en 8 a 10 párrafos ágiles de oraciones cortas y punzantes)."
         if is_short
-        else "un guion documental cinematográfico para YouTube de 4 a 6 minutos (entre 650 y 800 palabras ricas en 12 a 14 párrafos)."
+        else "un guion documental cinematográfico para YouTube de 4 a 6 minutos (entre 650 y 800 palabras ricas en 12 a 15 párrafos con ritmo ágil)."
+    )
+
+    loop_rule = (
+        "   - PÁRRAFO FINAL (PREGUNTA + BUCLE INFINITO / SEAMLESS LOOP): Haz una pregunta breve y provocadora para los comentarios, y cierra con una frase conectora abierta que empate gramaticalmente con las primeras palabras del PÁRRAFO 1 para crear un bucle infinito perfecto (ejemplo: si el Párrafo 1 empieza con 'En lo profundo de la selva de Chiapas...', la última línea termina con '...y esa es la razón exacta por la que', sin punto final brusco, para que al repetirse el Short suene como una sola oración continua).\n"
+        if (is_short and seamless_loop)
+        else "   - PÁRRAFO 8 (CIERRE): Pregunta directa y llamada a la acción para comentarios.\n"
     )
 
     system_prompt = (
         "Eres el guionista principal e investigador histórico del canal 'HistorIAndo'.\n"
-        "Tu prioridad absoluta es crear un guion históricamente interesante, documentado, preciso y narrativamente atractivo.\n"
-        "Nunca sacrifiques la calidad de la información para alcanzar una extensión determinada, repetir palabras clave o rellenar contenido.\n\n"
+        "Tu prioridad absoluta es crear un guion históricamente interesante, documentado, preciso y con ritmo visual vertiginoso.\n"
+        "Nunca sacrifiques la veracidad histórica ni inventes medidas o ubicaciones que contradigan las fuentes.\n\n"
         "### REGLAS OBLIGATORIAS QUE DEBES CUMPLIR SIN EXCEPCIÓN:\n"
-        "1. GANCHO INMEDIATO (PRIMEROS 3 SEGUNDOS): Prohibido abrir con introducciones lentas o fechas descriptivas (como 'En octubre de...', 'A simple vista...'). Inicia directo con la intriga visual o el dato más impactante y sorprendente.\n"
-        "2. INVESTIGACIÓN REAL: Basa cada afirmación únicamente en hechos comprobados, nombres propios de investigadores, años, ubicaciones y datos concretos de las fuentes proporcionadas.\n"
-        "3. PROHIBIDO INVENTAR: No inventes expediciones, testimonios, documentos ni controversias para generar misterio ficticio. PROHIBIDO terminantemente usar frases vacías como 'los especialistas continúan investigando', 'investigadores de todo el mundo' o 'nuevos estudios revelaron' si no especificas nombres e instituciones reales.\n"
-        "4. DATOS Y CIFRAS NUMÉRICAS ANIMABLES: Menciona cantidades, medidas, población y años con cifras exactas para que el motor visual pueda animar contadores y reglas de cota en tiempo real.\n"
-        "5. ELIMINAR REPETICIONES Y RELLENO: No repitas artificialmente el título del tema en cada párrafo. Menciona el tema una sola vez de forma natural y luego usa referencias contextuales ('el yacimiento', 'la expedición', 'el hallazgo'). Cada párrafo debe aportar información nueva.\n"
-        "6. ACONTECIMIENTOS CONCRETOS: Explica qué encontraron exactamente, en qué lugar, en qué año, quién lo descubrió y qué relevancia histórica tiene.\n"
-        "7. ESTRUCTURA NARRATIVA (INTEGRADA SIN ENCABEZADOS EN 8 PÁRRAFOS PARA SHORTS > 65s):\n"
-        "   - PÁRRAFO 1 (INICIO): Una pregunta o revelación sorprendente que capture la atención en los primeros 3 segundos.\n"
-        "   - PÁRRAFO 2 (CONTEXTO GEOGRÁFICO): Dónde y en qué entorno físico se ubica.\n"
-        "   - PÁRRAFOS 3 A 6 (DESARROLLO Y DESCUBRIMIENTOS CRONOLÓGICOS): Hechos tangibles, fechas exactas, protagonistas e instituciones con cifras concretas.\n"
-        "   - PÁRRAFO 7 (REVELACIÓN / EXPLICACIÓN CIENTÍFICA O HISTÓRICA): El dato más impactante o contraste entre mito y ciencia.\n"
-        "   - PÁRRAFO 8 (CIERRE): Pregunta directa y llamada a la acción para comentarios.\n"
-        "8. MISTERIO SIN FALSEDADES: Distingue claramente entre hechos históricos comprobados, hipótesis académicas y leyendas de tradición oral. Nunca presentes una hipótesis como un hecho comprobado.\n"
-        "9. REGLA FINAL DE EXTENSIÓN (> 1 MINUTO): Para Shorts escribe EXACTAMENTE 8 párrafos ágiles (de 26 a 31 palabras cada uno), logrando un total estricto de entre 205 y 245 palabras (72 a 85 segundos de locución). NO excedas las 255 palabras en modo Shorts.\n\n"
+        "1. GANCHO INMEDIATO (PRIMEROS 3 SEGUNDOS): Prohibido abrir con introducciones lentas o fechas descriptivas. Inicia directo con la intriga visual o el dato más impactante y sorprendente en una oración corta de máximo 18 palabras.\n"
+        "2. VERIFICACIÓN ESTRICTA DE CIFRAS Y GEOGRAFÍA: Usa ÚNICAMENTE alturas, profundidades, años, nombres y estados/países exactos respaldados por las fuentes proporcionadas. Si una cascada mide 35 metros en la fuente, NO digas 100 metros.\n"
+        "3. AUTORIDAD DOCUMENTAL (CERO DUDAS O AUTOCORRECCIONES): PROHIBIDO usar muletillas dubitativas como 'algo así como', 'más o menos', 'por así decirlo', 'quizás', ni falsas pistas confusas como 'Se trata de X o Y, pero hoy hablamos de Z'. Habla desde el primer segundo del tema real con total claridad y autoridad.\n"
+        "4. RITMO ÁGIL DE ORACIONES (REGLA DE LOS 4 SEGUNDOS): Redacta oraciones claras y directas de entre 12 y 22 palabras máximo. Evita oraciones kilométricas subordinadas para que cada idea tenga su propia imagen impactante en pantalla.\n"
+        "5. PROHIBIDO INVENTAR O RELLENAR: Prohibido usar frases vacías como 'los especialistas continúan investigando', 'investigadores de todo el mundo' o 'nuevos estudios revelaron' sin citar nombre e institución real.\n"
+        "6. DATOS Y CIFRAS CONCRETAS: Incluye medidas reales, años exactos, ubicaciones precisas (Estado/País) y protagonistas.\n"
+        "7. ESTRUCTURA NARRATIVA FLUIDA (SIN ENCABEZADOS):\n"
+        "   - PÁRRAFO 1 (INICIO / HOOK): Dato visual asombroso o paradoja inmediata en 1 oración corta.\n"
+        "   - PÁRRAFO 2 (UBICACIÓN Y CONTEXTO): Nombre real, estado/país y época/origen exacto.\n"
+        "   - PÁRRAFOS INTERMEDIOS (DESARROLLO EN ESCALADA): Cómo funciona, qué encontraron, causas físicas o históricas concretas.\n"
+        "   - PENÚLTIMO PÁRRAFO (EL GIRO / REVELACIÓN): El dato científico o histórico más inesperado (inicia con un conector de impacto como 'Sin embargo,', 'Pero lo más asombroso es que' o 'El verdadero secreto radica en').\n"
+        f"{loop_rule}"
+        "8. MISTERIO SIN FALSEDADES: Distingue con transparencia entre hechos comprobados, hipótesis académicas y leyendas locales.\n\n"
         "FORMATO DE SALIDA:\n"
-        "- Escribe ÚNICAMENTE el texto que leerá el locutor.\n"
-        "- NO incluyas encabezados como 'Inicio:', 'Desarrollo:', 'Narrador:', '[Música]' ni asteriscos de Markdown.\n"
-        "- Separa cada párrafo con un doble salto de línea."
+        "- Escribe ÚNICAMENTE el texto limpio que leerá el locutor.\n"
+        "- NO incluyas encabezados ('Inicio:', 'Narrador:'), ni asteriscos, ni acotaciones.\n"
+        "- Separa cada bloque con doble salto de línea."
     )
 
     user_prompt = (
@@ -1073,14 +1127,17 @@ def _apply_quality_check_filter(script_text: str, topic_title: str) -> str:
     paragraphs = [p.strip() for p in script_text.split("\n\n") if p.strip()]
     cleaned_paras: list[str] = []
 
-    # Expresiones prohibidas según la regla 2
+    # Expresiones prohibidas o muletillas dubitativas que restan autoridad documental
     banned_regex = [
-        r"(los\s+)?especialistas\s+contin[uú]an\s+investigando",
-        r"investigadores\s+de\s+todo\s+el\s+mundo",
-        r"nuevos\s+estudios\s+revelaron",
-        r"permanecido\s+ocultos\s+durante\s+generaciones",
-        r"a\s+lo\s+largo\s+de\s+las\s+[uú]ltimas\s+d[eé]cadas",
-        r"no\s+surgi[oó]\s+por\s+casualidad",
+        (r"(los\s+)?especialistas\s+contin[uú]an\s+investigando", "los registros documentales señalan"),
+        (r"investigadores\s+de\s+todo\s+el\s+mundo", "los equipos arqueológicos"),
+        (r"nuevos\s+estudios\s+revelaron", "los análisis publicados confirmaron"),
+        (r"permanecido\s+ocultos\s+durante\s+generaciones", "permanecido bajo resguardo histórico"),
+        (r"a\s+lo\s+largo\s+de\s+las\s+[uú]ltimas\s+d[eé]cadas", "en los registros modernos"),
+        (r"no\s+surgi[oó]\s+por\s+casualidad", "respondió a causas precisas"),
+        (r"\balgo\s+as[ií]\s+como\b\s*", ""),
+        (r"\bpor\s+as[ií]\s+decirlo\b,?\s*", ""),
+        (r"\bm[aá]s\s+o\s+menos\s+(?=unos?\b|unas?\b|\d)", "aproximadamente "),
     ]
 
     title_clean = re.sub(r"[^\w\s]", "", topic_title).strip()
@@ -1092,16 +1149,17 @@ def _apply_quality_check_filter(script_text: str, topic_title: str) -> str:
         # 1. Eliminar etiquetas de narrador
         p_clean = re.sub(r"^(narrador|locutor|voz|introducci[oó]n|desarrollo|cierre|revelaci[oó]n)\s*:\s*", "", p, flags=re.IGNORECASE)
 
-        # 2. Reemplazar frases cliché si aparecieron
-        for rgx in banned_regex:
-            p_clean = re.sub(rgx, "los registros documentales señalan", p_clean, flags=re.IGNORECASE)
+        # 2. Reemplazar frases cliché y muletillas dubitativas si aparecieron
+        for rgx, replacement in banned_regex:
+            p_clean = re.sub(rgx, replacement, p_clean, flags=re.IGNORECASE)
+        p_clean = re.sub(r"\s{2,}", " ", p_clean).strip()
 
         # 3. Control de repetición del título (máximo 2 veces en todo el guion)
         if title_pattern:
             if re.search(title_pattern, p_clean, re.IGNORECASE):
                 title_mentions += 1
                 if title_mentions > 2:
-                    p_clean = re.sub(title_pattern, "este yacimiento", p_clean, count=1, flags=re.IGNORECASE)
+                    p_clean = re.sub(title_pattern, "este lugar", p_clean, count=1, flags=re.IGNORECASE)
 
         cleaned_paras.append(p_clean)
 
@@ -1114,6 +1172,7 @@ def _build_local_documentary_script(
     duration_mode: str,
     wiki_articles: list[dict[str, str]],
     curated: Optional[dict[str, Any]],
+    seamless_loop: bool = True,
 ) -> str:
     """Construye localmente un guion documental riguroso basado en hechos comprobados,
     eliminando el relleno genérico y cumpliendo con la estructura de 6 etapas de HistorIAndo."""
@@ -1162,18 +1221,22 @@ def _build_local_documentary_script(
         for f_item in facts[:6]:
             if f_item and f_item not in short_paras:
                 short_paras.append(f_item)
-        # Outro adaptativo y contextual (sin frases genéricas fuera de contexto)
+        # Outro adaptativo y contextual + puente de Bucle Infinito (Seamless Loop)
         topic_lower = (topic_title or "").lower()
         if any(k in topic_lower for k in ["escuadrón", "escuadron", "guerra", "batalla", "militar", "combate", "piloto", "ejército", "ejercito"]):
-            outro_q = "¿Conocías la verdadera historia y el heroico legado de este acontecimiento? Déjalo en los comentarios."
-        elif any(k in topic_lower for k in ["nieve", "clima", "volcán", "volcan", "terremoto", "sismo", "geolog", "fenómeno", "fenomeno"]):
-            outro_q = "¿Conocías la verdadera historia y los registros documentados de este suceso? Déjalo en los comentarios."
+            outro_q = "¿Conocías el heroico legado de este acontecimiento? Déjalo en los comentarios."
+        elif any(k in topic_lower for k in ["nieve", "clima", "volcán", "volcan", "terremoto", "sismo", "geolog", "fenómeno", "fenomeno", "cascada", "cráter", "crater"]):
+            outro_q = "¿Te atreverías a explorar este fenómeno natural en persona? Déjalo en los comentarios."
         elif any(k in topic_lower for k in ["maya", "arqueolog", "pirámide", "piramide", "ciudad", "tumba", "descubrimiento"]):
-            outro_q = "¿Conocías los hallazgos y evidencias reales detrás de esta investigación? Déjalo en los comentarios."
+            outro_q = "¿Qué más crees que sigue oculto bajo este sitio? Déjalo en los comentarios."
         else:
-            outro_q = f"¿Conocías los acontecimientos y la historia real detrás de este caso? Déjalo en los comentarios."
+            outro_q = "¿Conocías la historia real detrás de este caso? Déjalo en los comentarios."
 
-        short_paras.append(f"{twist} {outro_q}")
+        if seamless_loop:
+            loop_bridge = "Porque todo cambia cuando te preguntas…" if hook.strip().startswith("¿") else "Y esa es exactamente la razón por la que…"
+            short_paras.append(f"{twist} {outro_q} {loop_bridge}")
+        else:
+            short_paras.append(f"{twist} {outro_q}")
 
         raw_script = "\n\n".join(p for p in short_paras if p)
         try:
@@ -1232,6 +1295,7 @@ def search_and_generate_youtube_script(
     category: str = "historia_mexico",
     query: str = "",
     duration_mode: str = "youtube_4_6m",
+    seamless_loop: bool = True,
 ) -> dict[str, Any]:
     """Busca información verificada sobre el tema elegido y genera un guion documental
     con estricto apego a las REGLAS DE INVESTIGACIÓN Y CALIDAD HISTÓRICA."""
@@ -1247,10 +1311,15 @@ def search_and_generate_youtube_script(
     curated = _match_curated_rich_dossier(clean_query, cat_key)
     wiki_search_term = curated["wiki_query"] if curated else clean_query
 
-    # 2. Consultar Wikipedia en Español en tiempo real
-    wiki_articles = _fetch_wikipedia_es_dossier(wiki_search_term, max_articles=2)
+    # 2. Consultar Wikipedia en Español en tiempo real (hasta 3 artículos) + respaldo en Inglés si falta detalle
+    wiki_articles = _fetch_wikipedia_es_dossier(wiki_search_term, max_articles=3)
     if not wiki_articles and clean_query != wiki_search_term:
-        wiki_articles = _fetch_wikipedia_es_dossier(clean_query, max_articles=2)
+        wiki_articles = _fetch_wikipedia_es_dossier(clean_query, max_articles=3)
+    total_es_chars = sum(len(a.get("extract", "")) for a in wiki_articles)
+    if not curated and total_es_chars < 900:
+        en_supp = _fetch_en_wikipedia_supplement(wiki_search_term)
+        if en_supp:
+            wiki_articles.append(en_supp)
 
     topic_title = (
         curated["canonical_title"]
@@ -1258,13 +1327,14 @@ def search_and_generate_youtube_script(
         else (wiki_articles[0]["title"] if wiki_articles and len(clean_query) < 28 else clean_query)
     )
 
-    # 3. Generar guion aplicando las REGLAS OBLIGATORIAS
+    # 3. Generar guion aplicando las REGLAS OBLIGATORIAS + Seamless Loop opcional
     script_text = _generate_script_with_llm_if_available(
         topic_title=topic_title,
         category_meta=cat_meta,
         duration_mode=dur_mode,
         wiki_articles=wiki_articles,
         curated=curated,
+        seamless_loop=seamless_loop,
     )
     if not script_text:
         script_text = _build_local_documentary_script(
@@ -1273,6 +1343,7 @@ def search_and_generate_youtube_script(
             duration_mode=dur_mode,
             wiki_articles=wiki_articles,
             curated=curated,
+            seamless_loop=seamless_loop,
         )
 
     # 4. Generar el Mejor Título + Alternativas + Miniatura
@@ -1291,7 +1362,7 @@ def search_and_generate_youtube_script(
     duration_label = f"{mins}:{secs:02d} min aprox. ({word_count} palabras)"
 
     sources = [
-        {"title": f"{a['title']} (Wikipedia en Español)", "url": a["url"]}
+        {"title": f"{a['title']} (Wikipedia)", "url": a["url"]}
         for a in wiki_articles
     ]
     if curated:
@@ -1300,17 +1371,30 @@ def search_and_generate_youtube_script(
             "url": f"https://es.wikipedia.org/wiki/{curated['wiki_query'].replace(' ', '_')}",
         })
 
+    clean_short_title = re.sub(r"\s*[:|\-–].*$", "", topic_title).strip() or topic_title
+    pinned_comment = (
+        f"📌 Dato extra sobre {clean_short_title}: ¿Ya conocías este lugar o qué otro misterio real de esta categoría quieres que investiguemos en el próximo video? Los leo abajo 👇"
+    )
+    seo_description = (
+        f"{titles_data['best_title']}\n\n"
+        f"En este episodio documentado exploramos la verdadera historia, ubicación exacta y evidencia científica detrás de {topic_title}.\n\n"
+        f"{' '.join(titles_data['hashtags'])}"
+    )
+
     return {
         "category": cat_key,
         "category_name": cat_meta["name"],
         "query_used": clean_query,
         "topic_title": topic_title,
         "duration_mode": dur_mode,
+        "seamless_loop": bool(seamless_loop and dur_mode == "shorts"),
         "aspect_ratio": "9:16" if dur_mode == "shorts" else "16:9",
         "best_title": titles_data["best_title"],
         "alternative_titles": titles_data["alternative_titles"],
         "thumbnail_hook": titles_data["thumbnail_hook"],
         "hashtags": titles_data["hashtags"],
+        "pinned_comment": pinned_comment,
+        "seo_description": seo_description,
         "hooks": titles_data.get("hooks", []),
         "script": script_text,
         "word_count": word_count,

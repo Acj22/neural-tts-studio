@@ -1738,23 +1738,29 @@
             </div>
 
             <!-- Botones de Búsqueda y Generación -->
-            <div class="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
-                id="btnYTSearchScript"
-                type="button"
-                onclick="searchAndGenerateYTScript(false)"
-                class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/20 transition flex items-center gap-1.5"
-              >
-                <span>🔍 Buscar y Generar Guion + Mejor Título</span>
-              </button>
-              <button
-                id="btnYTRandomScript"
-                type="button"
-                onclick="discoverRandomYTTopic()"
-                class="px-3.5 py-2.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 font-semibold text-xs transition flex items-center gap-1.5"
-              >
-                <span>🎲 Descubrir Tema Viral Aleatorio de esta Categoría</span>
-              </button>
+            <div class="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button
+                  id="btnYTSearchScript"
+                  type="button"
+                  onclick="searchAndGenerateYTScript(false)"
+                  class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/20 transition flex items-center gap-1.5"
+                >
+                  <span>🔍 Buscar y Generar Guion + Mejor Título</span>
+                </button>
+                <button
+                  id="btnYTRandomScript"
+                  type="button"
+                  onclick="discoverRandomYTTopic()"
+                  class="px-3.5 py-2.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 font-semibold text-xs transition flex items-center gap-1.5"
+                >
+                  <span>🎲 Descubrir Tema Viral Aleatorio de esta Categoría</span>
+                </button>
+              </div>
+              <label class="flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-amber-500/30">
+                <input id="ytSeamlessLoopChk" type="checkbox" checked class="rounded accent-amber-400" />
+                <span>🔁 Bucle Infinito en Shorts (Retención &gt;100%)</span>
+              </label>
             </div>
 
             <!-- Tarjeta de Resultado: Mejor Título a Usar + Títulos Alternativos + Texto de Miniatura -->
@@ -1801,14 +1807,27 @@
                 <div id="ytHooksContainer" class="flex flex-col gap-1.5"></div>
               </div>
 
-              <!-- Texto de Miniatura, Hashtags y Fuentes -->
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/90 text-[11px]">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-slate-400">🖼️ Texto en Miniatura:</span>
-                  <span id="ytThumbHookBadge" class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-bold"></span>
-                  <span id="ytHashtagsText" class="text-indigo-300 mono"></span>
+              <!-- Texto de Miniatura, Hashtags, Comentario Fijado y Fuentes -->
+              <div class="space-y-2 pt-2 border-t border-slate-800/90 text-[11px]">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-slate-400">🖼️ Texto en Miniatura:</span>
+                    <span id="ytThumbHookBadge" class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-bold"></span>
+                    <span id="ytHashtagsText" class="text-indigo-300 mono"></span>
+                  </div>
+                  <div id="ytSourcesLinks" class="flex flex-wrap items-center gap-2 text-slate-400"></div>
                 </div>
-                <div id="ytSourcesLinks" class="flex flex-wrap items-center gap-2 text-slate-400"></div>
+                <div id="ytPinnedCommentBox" class="hidden flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/90 border border-indigo-500/30">
+                  <span id="ytPinnedCommentText" class="text-slate-300 flex-1"></span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="copyYTPinnedComment()" id="btnCopyYTPinned" class="px-2.5 py-1 rounded bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-200 font-semibold transition">
+                      📌 Copiar Comentario Fijado
+                    </button>
+                    <button type="button" onclick="copyYTSeoDesc()" id="btnCopyYTSeo" class="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 font-semibold transition">
+                      📝 Copiar Descripción SEO
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2109,6 +2128,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   class="w-full rounded-xl bg-slate-950/90 border border-slate-800 p-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed"
                 ></textarea>
                 <div class="flex flex-wrap gap-1.5">
+                  <button onclick="setStylePromptPreset('stickman_2d')" class="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-[11px] text-amber-200 font-semibold transition">
+                    + Cartoon Stickman 2D ★
+                  </button>
                   <button onclick="setStylePromptPreset('stick_sketch')" class="px-2 py-1 rounded bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-500/30 text-[11px] text-indigo-200 font-medium transition">
                     + Stick Figure / Boceto B&amp;N
                   </button>
@@ -2507,6 +2529,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
                     <input id="ytBurnSubs" type="checkbox" checked class="rounded accent-indigo-500" />
                     Activar subtítulos en el video (.MP4)
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-amber-200/90 cursor-pointer" title="Superpone tarjetas tipográficas limpias en Full HD con ubicaciones, fechas y cifras reales verificadas">
+                    <input id="ytShowContextBadges" type="checkbox" checked class="rounded accent-amber-500" />
+                    📍 Tarjetas Documentales HD (Ubicación/Cifras)
                   </label>
                   <input id="ytRenderBgMusicVol" type="hidden" value="0.14" />
                 </div>
@@ -3159,6 +3185,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     let currentRefAnalysis = null;
 
     const STYLE_PROMPT_PRESETS = {
+      stickman_2d: "2D digital cartoon illustration, minimalist white stickman characters with round heads, thick clean black outlines, expressive cartoon eyes and eyebrows, no nose, flat 2D vector background with soft muted colors, warm lighting, clean composition, high contrast, simple cel-shading, consistent line weight, no text, no watermarks.",
       stick_sketch: "Hand-drawn sketch style, simple black ink line art on a pure white background, no color, no text, no letters, no captions. Stick figure character with a round head, a few messy spiky hair strokes, two small dot eyes, thin line body, small simple hands, and small oval shoes, same character design in every image. Minimalist, loose pencil-sketch look, wide 16:9 composition.",
       dark_doc: "Dark cinematic documentary photography, 35mm film grain, moody chiaroscuro lighting, deep teal and warm amber shadows, hyper-detailed, no text",
       comic_noir: "Graphic novel noir illustration, bold ink shadows, dramatic rim lighting, muted palette with high-contrast highlights, consistent character design, no text",
@@ -3504,6 +3531,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    window.lastYTPinnedComment = "";
+    window.lastYTSeoDesc = "";
+
     function copyYTSelectedTitle() {
       const input = document.getElementById("ytBestTitleInput");
       const btn = document.getElementById("btnCopyYTTitle");
@@ -3516,10 +3546,33 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    function copyYTPinnedComment() {
+      if (!window.lastYTPinnedComment) return;
+      const btn = document.getElementById("btnCopyYTPinned");
+      navigator.clipboard.writeText(window.lastYTPinnedComment).catch(() => {});
+      if (btn) {
+        const prev = btn.textContent;
+        btn.textContent = "✅ ¡Comentario Copiado!";
+        setTimeout(() => { btn.textContent = prev; }, 1800);
+      }
+    }
+
+    function copyYTSeoDesc() {
+      if (!window.lastYTSeoDesc) return;
+      const btn = document.getElementById("btnCopyYTSeo");
+      navigator.clipboard.writeText(window.lastYTSeoDesc).catch(() => {});
+      if (btn) {
+        const prev = btn.textContent;
+        btn.textContent = "✅ ¡Descripción SEO Copiada!";
+        setTimeout(() => { btn.textContent = prev; }, 1800);
+      }
+    }
+
     async function searchAndGenerateYTScript(useRandomTopic = false) {
       const catEl = document.getElementById("ytSearchCategory");
       const durEl = document.getElementById("ytSearchDurationMode");
       const queryEl = document.getElementById("ytSearchQueryInput");
+      const loopEl = document.getElementById("ytSeamlessLoopChk");
       const btnSearch = document.getElementById("btnYTSearchScript");
       const btnRandom = document.getElementById("btnYTRandomScript");
       const errBox = document.getElementById("ytErrorAlert");
@@ -3527,6 +3580,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
       const category = catEl ? catEl.value : "historia_mexico";
       const durationMode = durEl ? durEl.value : "youtube_4_6m";
+      const seamlessLoop = loopEl ? loopEl.checked : true;
       let query = queryEl ? queryEl.value.trim() : "";
 
       if (!query || useRandomTopic) {
@@ -3550,7 +3604,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           body: JSON.stringify({
             category,
             query,
-            duration_mode: durationMode
+            duration_mode: durationMode,
+            seamless_loop: seamlessLoop
           })
         });
         if (!res.ok) {
@@ -3648,6 +3703,17 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           }
         }
 
+        const pinnedBox = document.getElementById("ytPinnedCommentBox");
+        const pinnedTxt = document.getElementById("ytPinnedCommentText");
+        window.lastYTPinnedComment = data.pinned_comment || "";
+        window.lastYTSeoDesc = data.seo_description || "";
+        if (pinnedBox && pinnedTxt && window.lastYTPinnedComment) {
+          pinnedTxt.textContent = `💬 Comentario fijado sugerido: ${window.lastYTPinnedComment}`;
+          pinnedBox.classList.remove("hidden");
+        } else if (pinnedBox) {
+          pinnedBox.classList.add("hidden");
+        }
+
         if (titleBox) titleBox.classList.remove("hidden");
 
         // 3. Ajustar automáticamente el formato (9:16 para Shorts/TikTok o 16:9 para YouTube 4-6 min), estilo visual y música sugerida
@@ -3656,8 +3722,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (aspectEl && rec.aspect_ratio) aspectEl.value = rec.aspect_ratio;
         const sceneModeEl = document.getElementById("ytSceneMode");
         if (sceneModeEl && rec.scene_mode) sceneModeEl.value = rec.scene_mode;
+        const stylePromptEl = document.getElementById("ytCustomStylePrompt");
+        const hasCustomMasterPrompt = Boolean(stylePromptEl && stylePromptEl.value.trim());
         const visStyleEl = document.getElementById("ytVisualStyle");
-        if (visStyleEl && rec.visual_style) visStyleEl.value = rec.visual_style;
+        if (visStyleEl && rec.visual_style && !hasCustomMasterPrompt) {
+          visStyleEl.value = rec.visual_style;
+        }
         const bgMusEl = document.getElementById("ytBgMusic");
         if (bgMusEl && rec.bg_music) {
           bgMusEl.value = rec.bg_music;
@@ -3665,10 +3735,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             document.getElementById("ytRenderBgMusic").value = rec.bg_music;
           }
         }
-        const stylePromptEl = document.getElementById("ytCustomStylePrompt");
-        if (stylePromptEl && rec.style_prompt && !stylePromptEl.value.trim()) {
+        if (stylePromptEl && rec.style_prompt && !hasCustomMasterPrompt) {
           stylePromptEl.value = rec.style_prompt;
         }
+        syncStyleLock();
       } catch (err) {
         if (errBox) {
           errBox.textContent = err.message;
@@ -4197,6 +4267,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
       try {
         const burnSubs = document.getElementById("ytBurnSubs").checked;
+        const badgesEl = document.getElementById("ytShowContextBadges");
+        const showContextBadges = badgesEl ? badgesEl.checked : true;
         const transEl = document.getElementById("ytRenderTransition");
         const durEl = document.getElementById("ytRenderDuration");
         const subStyleEl = document.getElementById("ytRenderSubtitleStyle") || document.getElementById("ytSubtitleStyle");
@@ -4216,6 +4288,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             burn_subtitles: burnSubs,
+            show_context_badges: showContextBadges,
             transition,
             transition_duration,
             subtitle_style,
