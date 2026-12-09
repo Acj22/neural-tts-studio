@@ -1655,9 +1655,9 @@ def get_latest_project_endpoint():
 
 
 class YouTubeScriptSearchRequest(BaseModel):
-    category: str = Field("historia_mexico", description="historia_mexico | misterio | terror | lugares_mundo")
-    query: str = Field("", max_length=500, description="Tema específico a buscar o vacío para descubrir un tema viral")
-    duration_mode: str = Field("youtube_4_6m", description="'shorts' (60-90s 9:16) o 'youtube_4_6m' (4-6 min 16:9)")
+    category: str = Field("datos_mexico", description="datos_mexico | cuerpo_humano | historia_mexico | curiosidades | ...")
+    query: str = Field("", max_length=500, description="Tema o pregunta específica a investigar o vacío para tema sugerido")
+    duration_mode: str = Field("shorts", description="'shorts' (60-78s 9:16), 'youtube_2_3m' (2-3 min 16:9) o 'youtube_4_6m' (4-6 min 16:9)")
     seamless_loop: bool = Field(True, description="Enlazar final con inicio en Shorts para bucle infinito")
 
 
@@ -1827,11 +1827,28 @@ def _mask_key(val: str) -> str:
     return (val[:4] + "…" + val[-3:]) if len(val) > 8 else ""
 
 
+def _sanitize_gemini_api_key(raw_val: str) -> str:
+    """Extrae únicamente una API Key real de Google AI Studio (AIza...), evitando que un comando cURL pegado por error rompa las URLs."""
+    m = re.search(r"\b(AIza[0-9A-Za-z_-]{28,48})\b", (raw_val or "").strip())
+    return m.group(1) if m else ""
+
+
+# Limpiar al arranque si settings.json tenía un cURL pegado por error en gemini_api_key
+if video_pipeline.IMAGE_SETTINGS.get("gemini_api_key"):
+    _cleaned_startup_key = _sanitize_gemini_api_key(str(video_pipeline.IMAGE_SETTINGS.get("gemini_api_key") or ""))
+    if _cleaned_startup_key != video_pipeline.IMAGE_SETTINGS.get("gemini_api_key"):
+        video_pipeline.IMAGE_SETTINGS["gemini_api_key"] = _cleaned_startup_key
+        try:
+            SETTINGS_FILE.write_text(json.dumps(video_pipeline.IMAGE_SETTINGS, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+
 @app.get("/api/settings")
 def get_settings_endpoint():
     s = video_pipeline.IMAGE_SETTINGS
     tok = s.get("hf_token") or ""
-    gem = s.get("gemini_api_key") or ""
+    gem = _sanitize_gemini_api_key(str(s.get("gemini_api_key") or ""))
     psid = s.get("gemini_1psid") or ""
     psidts = s.get("gemini_1psidts") or ""
     osid = s.get("gemini_osid") or ""
@@ -1995,13 +2012,24 @@ def _parse_cookie_block(raw_text: str) -> list[dict[str, str]]:
 def save_settings_endpoint(req: SettingsRequest):
     if req.provider is not None:
         video_pipeline.IMAGE_SETTINGS["provider"] = req.provider.strip()
+    routed_curl_from_gem: Optional[str] = None
     if req.gemini_api_key is not None:
         val_gem = req.gemini_api_key.strip()
         if val_gem.startswith("hf_"):
             video_pipeline.IMAGE_SETTINGS["hf_token"] = val_gem
             video_pipeline._EXHAUSTED_HF_TOKENS.clear()
+        elif not val_gem:
+            video_pipeline.IMAGE_SETTINGS["gemini_api_key"] = ""
         else:
-            video_pipeline.IMAGE_SETTINGS["gemini_api_key"] = val_gem
+            clean_aiza = _sanitize_gemini_api_key(val_gem)
+            if clean_aiza:
+                video_pipeline.IMAGE_SETTINGS["gemini_api_key"] = clean_aiza
+            elif _parse_cookie_block(val_gem):
+                # El usuario pegó su comando cURL / PowerShell en la caja de API Key: redirigirlo a las cookies de Gemini Pro
+                routed_curl_from_gem = val_gem
+                video_pipeline.IMAGE_SETTINGS["gemini_api_key"] = _sanitize_gemini_api_key(
+                    str(video_pipeline.IMAGE_SETTINGS.get("gemini_api_key") or "")
+                )
 
     cookie_updated = False
     existing = {
@@ -2011,7 +2039,7 @@ def save_settings_endpoint(req: SettingsRequest):
     }
 
     # 1. Si se envía comando cURL completo o bloque de cookies, tiene prioridad máxima
-    curl_candidates = [req.gemini_curl, req.gemini_osid, req.gemini_1psid, req.gemini_1psidts]
+    curl_candidates = [req.gemini_curl, routed_curl_from_gem, req.gemini_osid, req.gemini_1psid, req.gemini_1psidts]
     for raw_field in curl_candidates:
         if raw_field:
             val = raw_field.strip()

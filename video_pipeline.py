@@ -457,62 +457,212 @@ def _detect_recurring_character_brief(
     return ("", "")
 
 
+def _extract_valid_gemini_api_key() -> str:
+    raw = str(IMAGE_SETTINGS.get("gemini_api_key") or "").strip()
+    m = re.search(r"\b(AIza[0-9A-Za-z_-]{28,48})\b", raw)
+    return m.group(1) if m else ""
+
+
+def generate_free_llm_text(
+    user_prompt: str,
+    system_prompt: str = "",
+    json_mode: bool = False,
+    temperature: float = 0.45,
+    timeout_sec: int = 34,
+) -> Optional[str]:
+    """Cadena triple de IA gratuita y ultra-resiliente para Guiones y Director de Storyboard:
+    1. Google AI Studio oficial (si hay una API Key válida AIza...).
+    2. Sesión autenticada de Gemini Pro Web (gemini_webapi, solo si las cookies están vigentes; aborta en <0.5s si expiraron).
+    3. Endpoint gratuito OpenAI-compatible (Pollinations Text AI, sin llave ni cuenta, con auto-espera de cooldown si se llama seguido)."""
+    full_prompt = f"{system_prompt.strip()}\n\n{user_prompt.strip()}".strip() if system_prompt else user_prompt.strip()
+
+    # 1. Motor 1: Google AI Studio (si existe clave AIza... válida)
+    api_key = _extract_valid_gemini_api_key()
+    if api_key:
+        models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]
+        gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": 2800}
+        if json_mode:
+            gen_cfg["responseMimeType"] = "application/json"
+        for model_name in models:
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}",
+                    json={"contents": [{"parts": [{"text": full_prompt}]}], "generationConfig": gen_cfg},
+                    timeout=min(22, timeout_sec),
+                )
+                if r.status_code == 200:
+                    cands = r.json().get("candidates") or []
+                    if cands:
+                        parts = ((cands[0].get("content") or {}).get("parts")) or []
+                        txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                        if txt:
+                            return txt
+            except Exception:
+                continue
+
+    # 2. Motor 2: Gemini Pro Web (únicamente si hay cookies autenticadas vigentes; evita quedarse en watchdog si expiraron)
+    psid = str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+    psidts = str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+    if psid and psidts:
+        try:
+            import asyncio
+            import threading
+            from gemini_webapi import GeminiClient
+
+            extra_cookies = {
+                c["name"]: c["value"]
+                for c in (IMAGE_SETTINGS.get("gemini_cookies_list") or [])
+                if c.get("name") and c.get("value")
+            }
+            compact_prompt = full_prompt if len(full_prompt) <= 4500 else (full_prompt[:4450] + "\n}")
+
+            async def _ask_gweb_auth() -> Optional[str]:
+                client = GeminiClient(psid, psidts, cookies=extra_cookies or None)
+                try:
+                    await client.init(timeout=10, auto_close=False, auto_refresh=False)
+                    # Si la sesión expiró (account_status != authenticated / sin access_token válido), salir al instante
+                    if getattr(client, "_account_status", None) == "UNAUTHENTICATED" or not getattr(client, "access_token", None):
+                        return None
+                    # Si _fetch_quota no cargó créditos, la sesión bajó a guest -> salir rápido sin esperar 25s
+                    if not getattr(client, "_quota", None):
+                        return None
+                    resp = await client.generate_content(compact_prompt, temporary=True)
+                    return (resp.text or "").strip() or None
+                finally:
+                    try:
+                        await client.close()
+                    except Exception:
+                        pass
+
+            out_box: list[Optional[str]] = [None]
+
+            def _run_t():
+                try:
+                    out_box[0] = asyncio.run(_ask_gweb_auth())
+                except Exception:
+                    out_box[0] = None
+
+            th = threading.Thread(target=_run_t, daemon=True)
+            th.start()
+            th.join(timeout=18)
+            if out_box[0]:
+                return out_box[0]
+        except Exception:
+            pass
+
+    # 3. Motor 3: Endpoint gratuito OpenAI-compatible (Pollinations Text AI, sin llave ni cuenta)
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt.strip()})
+    messages.append({"role": "user", "content": user_prompt.strip()})
+    payload_p: dict[str, Any] = {
+        "model": "openai",
+        "messages": messages,
+        "temperature": temperature,
+    }
+    if json_mode:
+        payload_p["response_format"] = {"type": "json_object"}
+
+    for attempt_p in range(2):
+        try:
+            rp = requests.post(
+                "https://text.pollinations.ai/openai",
+                json=payload_p,
+                headers={"Content-Type": "application/json"},
+                timeout=max(25, timeout_sec),
+            )
+            if rp.status_code == 200:
+                pdata = rp.json()
+                choices = pdata.get("choices") or []
+                if choices:
+                    content = ((choices[0].get("message") or {}).get("content") or "").strip()
+                    if content:
+                        return content
+            elif rp.status_code in (402, 429) and attempt_p == 0:
+                # Si se hicieron 2 consultas seguidas en <45s, respetar el Retry after exacto una vez
+                m_wait = re.search(r"Retry after\s+(\d+)s", rp.text or "", flags=re.IGNORECASE)
+                wait_s = int(m_wait.group(1)) + 2 if m_wait else 15
+                if 1 <= wait_s <= 48:
+                    time.sleep(wait_s)
+                    continue
+            break
+        except Exception:
+            break
+
+    return None
+
+
 def _generate_storyboard_descriptions_with_gemini_llm(
     spanish_texts: list[str],
     style_key: str = "cinematic",
     custom_style_prompt: Optional[str] = None,
     ref_style_descriptor: Optional[str] = None,
 ) -> Optional[list[str]]:
-    """Usa el modelo gratuito de texto/visión de Google AI Studio (gemini-3.1-flash-lite / gemini-3-flash-preview)
-    como Director de Storyboard para convertir cada oración del guion en una composición visual icónica en inglés,
-    respetando el personaje/estilo maestro (ej. Stickman) y alternando planos cinematográficos."""
-    api_key = (IMAGE_SETTINGS.get("gemini_api_key") or "").strip()
-    if not api_key or not spanish_texts:
+    """Usa la cadena triple de IA gratuita como Director de Storyboard para convertir cada oración del guion
+    en una composición visual icónica en inglés, respetando el personaje/estilo maestro (ej. Stickman)
+    y alternando planos cinematográficos."""
+    if not spanish_texts:
         return None
 
     char_rule, _ = _detect_recurring_character_brief(style_key, custom_style_prompt, ref_style_descriptor)
     style_context = (custom_style_prompt or STYLE_PRESETS.get(style_key, "")).strip()[:240]
 
     results: list[str] = []
-    batch_size = 25
-    models = ["gemini-3.1-flash-lite-preview", "gemini-3-flash-preview", "gemma-4-31b-it"]
+    batch_size = 20
 
     for start_idx in range(0, len(spanish_texts), batch_size):
         batch = spanish_texts[start_idx : start_idx + batch_size]
         numbered = "\n".join(f"{i + 1}. {txt}" for i, txt in enumerate(batch))
-        prompt = (
-            "You are a world-class YouTube Storyboard Director (like Kurzgesagt / Paint Explainer / MinuteEarth / Fern) designing high-retention visual scenes.\n"
+        sys_p = (
+            "You are a world-class YouTube Storyboard Director (like Kurzgesagt / Paint Explainer / MinuteEarth) "
+            "designing high-retention visual scenes. Always output valid JSON."
+        )
+        user_p = (
             f"Visual Art Style Context: {style_context}\n"
             f"{char_rule + chr(10) if char_rule else ''}"
             f"Below are {len(batch)} consecutive Spanish narration lines from a script.\n"
             "For EACH numbered line, design ONE unmistakable, dynamic visual scene (20 to 32 English words max) that directly illustrates the exact point being spoken.\n"
             "CRITICAL RULES FOR IMAGE GENERATORS:\n"
             "1. Put the MAIN PHYSICAL SUBJECT or ICONIC PROP front and center in full view.\n"
-            "2. VARY CAMERA ANGLES across consecutive scenes so two adjacent scenes NEVER look repetitive (alternate between: monumental wide shot with tiny character for scale, medium character reaction/action shot, cross-section underground cutaway diagram, top-down aerial view, or dramatic low-angle close-up).\n"
+            "2. VARY CAMERA ANGLES across consecutive scenes so two adjacent scenes NEVER look repetitive (alternate between: monumental wide shot with tiny character for scale, medium character reaction/action shot, cross-section cutaway diagram, top-down aerial view, or dramatic low-angle close-up).\n"
             "3. NEVER use confusing abstract metaphors AND NEVER ask for red 'X' marks, checkmarks, UI icons, written words, text labels, letters, or numbers.\n"
-            f"Return ONLY a valid JSON array of {len(batch)} English strings in the exact same order.\n\n"
+            f'Return ONLY a JSON object with key "scenes" containing an array of {len(batch)} English strings in the exact same order:\n'
+            '{"scenes": ["scene 1...", "scene 2..."]}\n\n'
             f"{numbered}"
         )
 
+        raw_reply = generate_free_llm_text(
+            user_prompt=user_p,
+            system_prompt=sys_p,
+            json_mode=True,
+            temperature=0.32,
+            timeout_sec=28,
+        )
+        if not raw_reply:
+            return None
+
+        cand_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_reply.strip(), flags=re.DOTALL).strip()
         batch_out: Optional[list[str]] = None
-        for model_name in models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.3},
-            }
-            try:
-                r = requests.post(url, json=payload, timeout=30)
-                if r.status_code != 200:
-                    continue
-                cand_text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-                cand_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", cand_text, flags=re.DOTALL).strip()
-                parsed = json.loads(cand_text)
-                if isinstance(parsed, list) and len(parsed) == len(batch):
-                    batch_out = [str(item).strip() for item in parsed]
-                    break
-            except Exception:
-                continue
+        try:
+            parsed = json.loads(cand_text)
+            if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list):
+                arr = parsed["scenes"]
+            elif isinstance(parsed, list):
+                arr = parsed
+            else:
+                arr = []
+            if len(arr) == len(batch):
+                batch_out = [str(item).strip() for item in arr]
+        except Exception:
+            # Intentar extraer array JSON si vino envuelto en texto extra
+            m_arr = re.search(r"\[[\s\S]*\]", cand_text)
+            if m_arr:
+                try:
+                    arr2 = json.loads(m_arr.group(0))
+                    if isinstance(arr2, list) and len(arr2) == len(batch):
+                        batch_out = [str(item).strip() for item in arr2]
+                except Exception:
+                    batch_out = None
 
         if not batch_out:
             return None

@@ -1655,10 +1655,10 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 class="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                  🔍 Buscador y Generador Automático de Guiones + Mejor Título Viral
+                  🔍 Investigador y Generador Inteligente de Guiones + Mejor Título Viral
                 </h3>
                 <p class="text-[11px] text-slate-300">
-                  Elige una categoría (Historia de México, Misterio, Terror o Lugares del Mundo), selecciona si será para <strong>Shorts/TikTok (9:16)</strong> o <strong>Video de 4 a 6 Minutos de YouTube (16:9)</strong> y genera el guion investigado con su mejor título de alto CTR.
+                  Especializado en tu contenido (<strong>Datos de México</strong>, <strong>Cuerpo Humano</strong>, <strong>Historia de México</strong> y <strong>Curiosidades</strong>). Investiga datos reales verificados y redacta guiones ágiles y visuales listos para ilustrar con tu personaje.
                 </p>
               </div>
               <span id="ytScriptDurationEstimateBadge" class="hidden px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold mono"></span>
@@ -1668,24 +1668,28 @@
               <!-- Categoría Temática -->
               <div class="md:col-span-4">
                 <label class="block text-[11px] font-semibold uppercase tracking-wider text-indigo-200 mb-1">
-                  1. Categoría del Tema
+                  1. Categoría de tu Contenido ★
                 </label>
                 <select
                   id="ytSearchCategory"
                   onchange="onYTSearchCategoryChange(false)"
                   class="w-full rounded-xl bg-slate-950 border border-indigo-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
-                  <option value="historia_mexico" selected>🇲🇽 Historia & Arqueología de México</option>
-                  <option value="arqueologia_enigma">🏛️ Arqueología & Civilizaciones Antiguas</option>
-                  <option value="misterio">🕵️ Suceso de Misterio & Enigmas</option>
-                  <option value="expedientes_secretos">📁 Expedientes Clasificados & Secretos</option>
-                  <option value="terror">👻 Terror, Casos Oscuros & Lugares Malditos</option>
-                  <option value="anomalias_tierra">🌋 Anomalías Geológicas & Abismos</option>
-                  <option value="ingenieria_extrema">⚙️ Megaestructuras & Ingeniería Extrema</option>
-                  <option value="espacio_profundo">🪐 Espacio Profundo & Señales Cósmicas</option>
-                  <option value="misterios_maritimos">🚢 Naufragios & Misterios del Mar</option>
-                  <option value="ciencia_tecnologia">🔬 Ciencia Disruptiva & Paradojas</option>
-                  <option value="lugares_mundo">🌍 Lugares Asombrosos del Mundo</option>
+                  <optgroup label="⭐ Pilares Principales de tu Canal">
+                    <option value="datos_mexico" selected>🇲🇽 Datos Asombrosos y Maravillas de México ★</option>
+                    <option value="cuerpo_humano">🧬 Datos Increíbles del Cuerpo Humano ★</option>
+                    <option value="historia_mexico">📜 Historia y Secretos Reales de México ★</option>
+                    <option value="curiosidades">🧠 Curiosidades Asombrosas y Ciencia Cotidiana ★</option>
+                  </optgroup>
+                  <optgroup label="📚 Otras Categorías Documentales">
+                    <option value="arqueologia_enigma">🏛️ Arqueología y Civilizaciones Antiguas</option>
+                    <option value="anomalias_tierra">🌋 Fenómenos Extremos del Planeta</option>
+                    <option value="ingenieria_extrema">⚙️ Megaestructuras e Ingeniería</option>
+                    <option value="espacio_profundo">🪐 Espacio y Universo</option>
+                    <option value="misterios_maritimos">🚢 Océanos y Misterios del Mar</option>
+                    <option value="ciencia_tecnologia">🔬 Ciencia Disruptiva y Materiales</option>
+                    <option value="expedientes_secretos">🕵️ Casos Reales y Enigmas Históricos</option>
+                  </optgroup>
                 </select>
               </div>
 
@@ -1698,20 +1702,21 @@
                   id="ytSearchDurationMode"
                   class="w-full rounded-xl bg-slate-950 border border-amber-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
-                  <option value="youtube_4_6m" selected>📺 Video YouTube 4 a 6 Minutos (16:9 · Documental)</option>
-                  <option value="shorts">📱 Shorts / TikTok / Reels (60-90 seg · 9:16 Vertical)</option>
+                  <option value="shorts" selected>📱 Shorts / TikTok / Reels (60-78 seg · 9:16 Vertical) ★</option>
+                  <option value="youtube_2_3m">🎬 Video Corto YouTube 2 a 3 Min (16:9 Horizontal) ★</option>
+                  <option value="youtube_4_6m">📺 Video Largo YouTube 4 a 6 Min (16:9 Documental)</option>
                 </select>
               </div>
 
               <!-- Tema específico o aleatorio -->
               <div class="md:col-span-4">
                 <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                  3. Tema a Buscar (o déjalo vacío para sugerencia)
+                  3. Tema o Pregunta (o vacío para idea automática)
                 </label>
                 <input
                   id="ytSearchQueryInput"
                   type="text"
-                  placeholder="Ej: Río de mercurio en Teotihuacán, Isla de las Muñecas..."
+                  placeholder="Ej: Por qué se arrugan tus dedos en el agua, el ajolote de Xochimilco..."
                   class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400"
                 />
               </div>
@@ -3339,18 +3344,50 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     }
 
     const YT_SEARCH_SUGGESTIONS = {
+      datos_mexico: [
+        "Por qué el ajolote mexicano de Xochimilco regenera extremidades, corazón y partes del cerebro",
+        "Las Barrancas del Cobre en Chihuahua: cuatro veces más extensas y más profundas que el Gran Cañón",
+        "El desierto blanco de yeso de Cuatro Ciénegas en Coahuila con bacterias vivas de hace millones de años",
+        "Los ríos subterráneos y cenotes de Yucatán que desembocan cambiando el color del mar Caribe",
+        "Las Coloradas y las salinas de México donde el agua es rosa intenso y flotas sin esfuerzo",
+        "El Sótano de las Golondrinas en San Luis Potosí: un abismo vertical de 512 metros",
+        "El Pinacate en Sonora: los cráteres mexicanos donde entrenaron los astronautas del Apolo",
+        "Los Prismas Basálticos de Hidalgo: columnas geométricas perfectas formadas por lava",
+        "La laguna bioluminiscente de Manialtepec en Oaxaca que brilla en azul de noche",
+        "El Cuexcomate en Puebla: la formación de 13 metros llamada el volcán más pequeño del mundo"
+      ],
+      cuerpo_humano: [
+        "Por qué tus huesos están vivos y se destruyen y reconstruyen por completo cada diez años",
+        "Cómo el ácido de tu estómago corroe metales pero no te digiere por dentro gracias a su escudo de moco",
+        "La verdadera razón por la que se arrugan tus dedos en el agua: un reflejo nervioso para mejorar el agarre",
+        "Por qué es imposible hacerte cosquillas a ti mismo por la predicción de tu cerebelo",
+        "Tu córnea es la única parte viva de tu cuerpo sin sangre: respira oxígeno directo del aire",
+        "Cómo el hígado humano puede regenerar su tamaño completo a partir de una tercera parte",
+        "Por qué sientes que te caes al vacío justo cuando te estás quedando dormido",
+        "Los diminutos cristales de calcio en tu oído interno que controlan tu equilibrio",
+        "Qué ocurre realmente en tu cerebro durante un déjà vu",
+        "Cómo el cerebro 'lava' sus propias toxinas cada noche mientras duermes profundo"
+      ],
+      curiosidades: [
+        "Por qué la miel hallada en tumbas de hace 3,000 años nunca se pudre y sigue siendo comestible",
+        "Por qué los aviones comerciales vuelan en curva en el mapa en vez de ir en línea recta",
+        "Qué produce el olor a tierra mojada (petricor) y por qué tu nariz lo detecta al instante",
+        "Por qué una hormiga puede caer desde un rascacielos y salir caminando ilesa",
+        "Los tardígrados: animales microscópicos capaces de sobrevivir al vacío del espacio",
+        "Por qué los pulpos tienen tres corazones, sangre azul y neuronas en sus brazos",
+        "Por qué en Marte los atardeceres se ven de color azul brillante",
+        "Qué pasaría con la vida en la Tierra si el hielo se hundiera en vez de flotar"
+      ],
       historia_mexico: [
+        "Los corredores painani que llevaban pescado fresco de Veracruz a Moctezuma en 24 horas",
+        "El Albarradón de Nezahualcóyotl que separaba el agua salada de la dulce en Tenochtitlán",
+        "El traslado del monolito de Tláloc de 167 toneladas en 1964 bajo un aguacero histórico en CDMX",
+        "Cómo funcionaban las chinampas mexicas capaces de dar siete cosechas al año sobre el agua",
+        "La misteriosa Isla Bermeja de México que apareció en mapas durante siglos y desapareció",
         "El río de mercurio líquido bajo la Pirámide de Teotihuacán",
         "La ciudad maya de Valeriana descubierta con LiDAR en Campeche",
-        "El Tesoro Perdido de Moctezuma en la Noche Triste",
-        "Los túneles secretos y el Huey Tzompantli bajo el Centro Histórico de la CDMX",
-        "El Batallón de San Patricio: los irlandeses que lucharon por México",
-        "Hallazgos ocultos al excavar el Metro de la CDMX",
-        "El Escuadrón 201: las Águilas Aztecas en la Segunda Guerra Mundial",
-        "El Castillo de Chapultepec: único castillo real de América",
-        "El descubrimiento de Coyolxauhqui en 1978 y el renacer del Templo Mayor",
-        "La Gran Pirámide de Cholula: el basamento más voluminoso del planeta",
-        "El hallazgo del Mamut de Tultepec y las trampas prehistóricas",
+        "Hallazgos ocultos al excavar el Metro de la CDMX (Ehécatl y mamuts)",
+        "Cómo el rojo carmín más caro de Europa salía de un insecto mexicano: la grana cochinilla",
         "La Nao de China y la ruta transoceánica Acapulco-Manila"
       ],
       arqueologia_enigma: [
@@ -3469,10 +3506,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
     function discoverRandomYTTopic() {
       const catEl = document.getElementById("ytSearchCategory");
-      const category = catEl ? catEl.value : "historia_mexico";
+      const category = catEl ? catEl.value : "datos_mexico";
       const pool = (window.currentYTTopicsList && window.currentYTTopicsList.length)
         ? window.currentYTTopicsList
-        : (YT_SEARCH_SUGGESTIONS[category] || YT_SEARCH_SUGGESTIONS.historia_mexico || []);
+        : (YT_SEARCH_SUGGESTIONS[category] || YT_SEARCH_SUGGESTIONS.datos_mexico || []);
       const current = (document.getElementById("ytSearchQueryInput")?.value || "").trim();
       const candidates = pool.filter(t => t !== current);
       const chosen = (candidates.length ? candidates : pool)[Math.floor(Math.random() * (candidates.length ? candidates.length : pool.length))];
@@ -3518,12 +3555,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const catEl = document.getElementById("ytSearchCategory");
       const pillsBox = document.getElementById("ytSuggestedTopicsPills");
       if (!catEl || !pillsBox) return;
-      const cat = catEl.value || "historia_mexico";
+      const cat = catEl.value || "datos_mexico";
 
-      pillsBox.innerHTML = '<span class="text-[11px] text-amber-400/80 animate-pulse flex items-center gap-1.5 py-1"><span>🔍</span><span>Buscando temas documentados y en vivo...</span></span>';
+      pillsBox.innerHTML = '<span class="text-[11px] text-amber-400/80 animate-pulse flex items-center gap-1.5 py-1"><span>🔍</span><span>Buscando ideas verificadas para tu canal...</span></span>';
 
       try {
-        const res = await fetch(`/api/topics/diverse?category=${encodeURIComponent(cat)}&count=12&refresh=${forceRefresh}`);
+        const res = await fetch(`/api/topics/diverse?category=${encodeURIComponent(cat)}&count=10&refresh=${forceRefresh}`);
         if (res.ok) {
           const data = await res.json();
           if (data.status === "success" && Array.isArray(data.topics) && data.topics.length > 0) {
@@ -3537,7 +3574,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
 
       // Fallback local enriquecido
-      const list = YT_SEARCH_SUGGESTIONS[cat] || YT_SEARCH_SUGGESTIONS.historia_mexico || [];
+      const list = YT_SEARCH_SUGGESTIONS[cat] || YT_SEARCH_SUGGESTIONS.datos_mexico || [];
       window.currentYTTopicsList = [...list];
       renderYTPills(list);
     }
@@ -3598,15 +3635,15 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const errBox = document.getElementById("ytErrorAlert");
       if (errBox) errBox.classList.add("hidden");
 
-      const category = catEl ? catEl.value : "historia_mexico";
-      const durationMode = durEl ? durEl.value : "youtube_4_6m";
+      const category = catEl ? catEl.value : "datos_mexico";
+      const durationMode = durEl ? durEl.value : "shorts";
       const seamlessLoop = loopEl ? loopEl.checked : true;
       let query = queryEl ? queryEl.value.trim() : "";
 
       if (!query || useRandomTopic) {
         const pool = (window.currentYTTopicsList && window.currentYTTopicsList.length)
           ? window.currentYTTopicsList
-          : (YT_SEARCH_SUGGESTIONS[category] || YT_SEARCH_SUGGESTIONS.historia_mexico || []);
+          : (YT_SEARCH_SUGGESTIONS[category] || YT_SEARCH_SUGGESTIONS.datos_mexico || []);
         query = pool.length ? pool[Math.floor(Math.random() * pool.length)] : "";
         if (queryEl) queryEl.value = query;
       }
@@ -3654,7 +3691,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (fmtBadge) {
           fmtBadge.textContent = data.duration_mode === "shorts"
             ? "📱 Shorts / TikTok (9:16)"
-            : "📺 YouTube 4-6 Min (16:9)";
+            : (data.duration_mode === "youtube_2_3m" ? "🎬 YouTube 2-3 Min (16:9)" : "📺 YouTube 4-6 Min (16:9)");
         }
         if (durBadge) {
           durBadge.textContent = `⏱️ ${data.estimated_duration_label || ""}`;
