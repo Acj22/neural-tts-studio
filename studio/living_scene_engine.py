@@ -1,36 +1,75 @@
-"""Motor de Escenas Vivas 2.5D y Micro-Animación Procedural para Imágenes IA.
+"""Motor de Escenas Vivas 2.5D, Enfoque Inteligente (Smart Focus) y Micro-Animación Procedural.
 
-Módulo independiente y seguro que añade dinamismo procedural a las imágenes generadas:
-1. Mar y Barcos: Ondulación sinusoidal de superficie acuática + cabeceo pendular (heave & tilt) del barco/sujeto.
-2. Personajes y Asombro: Respiración orgánica, micro-desplazamiento gestual y viñeta focal dinámica.
-3. Líneas de Movimiento y Velocidad: Trazos cinéticos luminosos deslizantes y destellos anamórficos.
-4. Misterio y Arqueología: Mota de polvo atmosférico en suspensión, chispas doradas y rayos de luz oscilantes.
+Módulo independiente y optimizado para 30/60 FPS que añade profundidad óptica y vida procedural:
+1. Smart Focal Point: Detecta automáticamente la silueta/bordes del protagonista (ej. Stickman 2D, rostro o reliquia)
+   evitando bordes vacíos y la franja inferior de subtítulos.
+2. Parallax 2.5D y Vida en Personajes: Desplazamiento diferencial suave entre el plano focal del personaje y el fondo,
+   con respiración orgánica y foco lumínico sutil.
+3. Mar y Barcos: Balanceo pendular orgánico (heave & tilt) y reflejos especulares suaves en el agua.
+4. Velocidad y Acción: Trazos cinéticos translúcidos y destellos anamórficos suaves.
+5. Misterio e Iluminación Volumétrica: Haces de luz (God-Rays) difuminados con canal Alpha real y motas en suspensión.
 """
 
 from __future__ import annotations
 
 import math
-import re
-from typing import Any, Optional, Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+
+def detect_smart_focal_point(img: Image.Image) -> Tuple[float, float]:
+    """Detecta en <0.5ms el centro de interés visual (personaje Stickman, rostro o sujeto principal)
+    mediante energía de gradientes (bordes + contraste local) ponderada fuera del área de subtítulos."""
+    small_w, small_h = 160, 160
+    gray = np.asarray(img.convert("L").resize((small_w, small_h), Image.Resampling.BILINEAR), dtype=np.float32)
+
+    # Gradientes horizontales y verticales (detecta trazos negros sobre blanco y siluetas iluminadas)
+    gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
+    gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
+    edge_energy = gx + gy
+
+    # Contraste respecto al color dominante del fondo (útil para personajes blancos sobre fondos de color o viceversa)
+    bg_median = float(np.median(gray))
+    contrast_energy = np.abs(gray - bg_median) * 0.35
+    saliency = edge_energy + contrast_energy
+
+    # Ventana espacial: priorizar tercio superior/central y evitar la zona inferior de subtítulos (y > 0.74)
+    ys = np.linspace(0.0, 1.0, small_h, dtype=np.float32)[:, None]
+    xs = np.linspace(0.0, 1.0, small_w, dtype=np.float32)[None, :]
+    spatial_prior = np.exp(-((xs - 0.50) ** 2) / (2.0 * 0.28 ** 2)) * np.exp(-((ys - 0.42) ** 2) / (2.0 * 0.24 ** 2))
+    spatial_prior = np.where(ys > 0.75, spatial_prior * 0.15, spatial_prior)
+
+    weighted = saliency * spatial_prior
+    # Quedarse con el 15% de píxeles más salientes para localizar al sujeto con precisión
+    thresh = float(np.percentile(weighted, 85))
+    top_mask = np.maximum(0.0, weighted - thresh)
+    total = float(top_mask.sum())
+    if total <= 1e-3:
+        return (0.50, 0.44)
+
+    fx = float((top_mask * xs).sum() / total)
+    fy = float((top_mask * ys).sum() / total)
+
+    # Acotar con margen seguro para nunca cortar cabezas ni acercarse a los bordes
+    fx = max(0.34, min(0.66, fx))
+    fy = max(0.32, min(0.55, fy))
+    return (round(fx, 4), round(fy, 4))
 
 
 def classify_living_motif(text: str) -> str:
     """Clasifica el texto de la escena o su prompt en uno de los motivos de micro-animación procedural."""
     low = (text or "").lower()
 
-    # 1. Mar, barcos, agua, ríos, lagos, navegación
     if any(k in low for k in (
         "mar", "barco", "océano", "oceano", "agua", "ola", "olas", "río", "rio", "lago",
         "nave", "buque", "carabela", "bote", "pescador", "puerto", "costa", "playa",
-        "isla", "xochimilco", "chinampa", "canal", "trajinera", "marino", "navío",
-        "ship", "boat", "sea", "ocean", "water", "wave", "sailing", "river", "lake"
+        "isla", "xochimilco", "chinampa", "canal", "trajinera", "marino", "navío", "cascada",
+        "ship", "boat", "sea", "ocean", "water", "wave", "sailing", "river", "lake", "waterfall"
     )):
         return "water_marine"
 
-    # 2. Líneas de movimiento, velocidad, cohetes, disparos, impactos, energía
     if any(k in low for k in (
         "cohete", "athena", "velocidad", "rápido", "rapido", "vuelo", "bala", "disparo",
         "proyectil", "asteroide", "meteorito", "explosión", "explosion", "impacto",
@@ -39,74 +78,83 @@ def classify_living_motif(text: str) -> str:
     )):
         return "speed_kinetic"
 
-    # 3. Personaje, asombro, rostro, emoción, humanos
     if any(k in low for k in (
         "persona", "hombre", "mujer", "rostro", "cara", "asombrad", "sorprendid", "grit",
         "ojos", "manos", "científico", "cientifico", "ingeniero", "arqueólogo", "rey",
-        "emperador", "guerrero", "montezuma", "cuauhtémoc", "soldado", "personaje",
-        "man", "woman", "person", "face", "portrait", "scientist", "amazed", "shocked"
+        "emperador", "guerrero", "moctezuma", "montezuma", "cuauhtémoc", "soldado", "personaje",
+        "explorador", "stickman", "cortés", "cortes", "piloto", "capitán", "capitan",
+        "man", "woman", "person", "face", "portrait", "scientist", "amazed", "shocked", "explorer"
     )):
         return "character_portrait"
 
-    # 4. Misterio antiguo, pirámides, templos, oro, cavernas, reliquias
     if any(k in low for k in (
         "pirámide", "piramide", "templo", "ruina", "códice", "codice", "tumba", "tesoro",
         "cueva", "subsuelo", "cripta", "mineral", "magnetita", "silencio", "durango",
-        "sahara", "valeriana", "maya", "teotihuacán", "antiguo", "misterio", "secreto",
-        "pyramid", "temple", "ruin", "treasure", "ancient", "mystery", "tomb", "dossier"
+        "sahara", "valeriana", "maya", "teotihuacán", "antiguo", "misterio", "secreto", "oro",
+        "pyramid", "temple", "ruin", "treasure", "ancient", "mystery", "tomb", "dossier", "gold"
     )):
         return "ancient_mystery"
 
     return "ambient_living"
 
 
-_CACHED_MASKS: dict[Tuple[int, int], Image.Image] = {}
-_CACHED_VIGNETTES: dict[Tuple[int, int], Image.Image] = {}
+_CACHED_MASKS: dict[Tuple[int, int, int], Image.Image] = {}
+_CACHED_GODRAYS: dict[Tuple[int, int], Image.Image] = {}
 
 
-def _get_cached_subject_mask(bw: int, bh: int) -> Image.Image:
-    key = (bw, bh)
+def _get_cached_soft_mask(bw: int, bh: int, feather: int = 28) -> Image.Image:
+    key = (bw, bh, feather)
     if key not in _CACHED_MASKS:
         mask = Image.new("L", (bw, bh), 0)
         d_m = ImageDraw.Draw(mask)
-        d_m.ellipse([16, 16, bw - 16, bh - 16], fill=255)
-        _CACHED_MASKS[key] = mask.filter(ImageFilter.GaussianBlur(radius=16))
+        pad = max(12, feather)
+        d_m.ellipse([pad, pad, max(pad + 4, bw - pad), max(pad + 4, bh - pad)], fill=235)
+        _CACHED_MASKS[key] = mask.filter(ImageFilter.GaussianBlur(radius=max(8, feather // 2)))
     return _CACHED_MASKS[key]
 
 
-def _get_cached_portrait_vignette(width: int, height: int) -> Image.Image:
+def _get_cached_godray_sprite(width: int, height: int) -> Image.Image:
+    """Crea y cachea un haz de luz volumétrico suave (God-Ray) con transparencia real."""
     key = (width, height)
-    if key not in _CACHED_VIGNETTES:
-        overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        d_ov = ImageDraw.Draw(overlay)
-        v_pad = int(min(width, height) * 0.18)
-        d_ov.rectangle([0, 0, width, height], outline=(10, 15, 25, 140), width=v_pad)
-        _CACHED_VIGNETTES[key] = overlay.filter(ImageFilter.GaussianBlur(radius=v_pad // 2))
-    return _CACHED_VIGNETTES[key]
+    if key not in _CACHED_GODRAYS:
+        sw, sh = max(160, width // 4), max(160, height // 4)
+        ray = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ray)
+        # Haz diagonal cálido muy sutil (máximo alpha ~26/255 para no ensuciar estilos 2D ni tapar detalles)
+        poly1 = [(int(sw * 0.18), 0), (int(sw * 0.36), 0), (int(sw * 0.72), sh), (int(sw * 0.46), sh)]
+        poly2 = [(int(sw * 0.44), 0), (int(sw * 0.54), 0), (int(sw * 0.88), sh), (int(sw * 0.74), sh)]
+        d.polygon(poly1, fill=(255, 236, 185, 22))
+        d.polygon(poly2, fill=(255, 244, 210, 15))
+        ray = ray.filter(ImageFilter.GaussianBlur(radius=max(10, sw // 12)))
+        _CACHED_GODRAYS[key] = ray.resize((width, height), Image.Resampling.BILINEAR)
+    return _CACHED_GODRAYS[key]
+
+
 _RND = np.random.RandomState(42)
 _DUST_PARTICLES = [
     {
-        "x": float(_RND.uniform(0.05, 0.95)),
-        "y": float(_RND.uniform(0.05, 0.95)),
-        "speed_x": float(_RND.uniform(-0.015, 0.025)),
-        "speed_y": float(_RND.uniform(-0.035, -0.010)),
-        "size": float(_RND.uniform(2.0, 5.5)),
+        "x": float(_RND.uniform(0.06, 0.94)),
+        "y": float(_RND.uniform(0.08, 0.86)),
+        "speed_x": float(_RND.uniform(-0.012, 0.020)),
+        "speed_y": float(_RND.uniform(-0.028, -0.008)),
+        "size": float(_RND.uniform(1.8, 4.2)),
         "phase": float(_RND.uniform(0.0, 6.28)),
-        "color": (255, int(_RND.uniform(210, 245)), int(_RND.uniform(140, 190)), int(_RND.uniform(90, 160))),
+        "alpha": int(_RND.uniform(45, 115)),
+        "color": (255, int(_RND.uniform(220, 248)), int(_RND.uniform(165, 215))),
     }
-    for _ in range(32)
+    for _ in range(22)
 ]
 
 _SPEED_LINES = [
     {
-        "base_y": float(_RND.uniform(0.1, 0.9)),
-        "angle_deg": float(_RND.uniform(-18.0, -8.0)),
-        "length": float(_RND.uniform(140, 320)),
-        "speed": float(_RND.uniform(1.2, 2.5)),
-        "alpha": int(_RND.uniform(60, 140)),
-        "width": int(_RND.uniform(2, 4)),
+        "base_y": float(_RND.uniform(0.12, 0.85)),
+        "angle_deg": float(_RND.uniform(-16.0, -7.0)),
+        "length": float(_RND.uniform(130, 290)),
+        "speed": float(_RND.uniform(1.1, 2.2)),
+        "alpha": int(_RND.uniform(45, 105)),
+        "width": int(_RND.uniform(2, 3)),
     }
-    for _ in range(12)
+    for _ in range(10)
 ]
 
 
@@ -115,32 +163,35 @@ def apply_water_and_boat_bobbing(
     t: float,
     width: int,
     height: int,
+    focal_point: Tuple[float, float] = (0.5, 0.52),
 ) -> Image.Image:
-    """Aplica cabeceo y balanceo pendular orgánico al sujeto central y reflejo de agua (>60 FPS)."""
-    bw = int(width * 0.44)
-    bh = int(height * 0.28)
-    cx = width // 2
-    cy = int(height * 0.56)
+    """Aplica cabeceo pendular orgánico al sujeto y reflejos acuáticos translúcidos."""
+    bw = int(width * 0.46)
+    bh = int(height * 0.30)
+    cx = int(width * focal_point[0])
+    cy = int(height * max(0.45, focal_point[1]))
 
-    heave = int(7.0 * math.sin(t * 2.8))
-    tilt = 1.4 * math.sin(t * 2.1)
+    heave = int(5.5 * math.sin(t * 2.4))
+    tilt = 1.15 * math.sin(t * 1.9)
 
-    x1 = cx - bw // 2
-    y1 = cy - bh // 2
-    crop_box = (x1, y1, x1 + bw, y1 + bh)
-    subject_crop = img.crop(crop_box)
+    x1 = max(0, min(width - bw, cx - bw // 2))
+    y1 = max(0, min(height - bh, cy - bh // 2))
+    subject_crop = img.crop((x1, y1, x1 + bw, y1 + bh))
     actual_w, actual_h = subject_crop.size
-    rotated_sub = subject_crop.rotate(tilt, resample=Image.Resampling.BILINEAR)
+    rotated_sub = subject_crop.rotate(tilt, resample=Image.Resampling.BICUBIC)
 
-    mask = _get_cached_subject_mask(actual_w, actual_h)
-    img.paste(rotated_sub, (x1, y1 + heave), mask)
+    mask = _get_cached_soft_mask(actual_w, actual_h, feather=32)
+    paste_y = max(0, min(height - actual_h, y1 + heave))
+    img.paste(rotated_sub, (x1, paste_y), mask)
 
-    # Brillo de espuma en el horizonte de agua
-    d = ImageDraw.Draw(img)
-    y_water = int(height * 0.52)
-    shimmer_x = int((t * 50) % width)
-    d.line([(shimmer_x - 80, y_water), (shimmer_x + 80, y_water)], fill=(255, 255, 255), width=2)
-    return img
+    # Destellos especulares translúcidos suaves en el agua
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    for k in range(3):
+        y_w = int(height * (0.56 + k * 0.06))
+        sh_x = int(((t * (42 + k * 14)) + k * 310) % (width + 160) - 80)
+        d.line([(sh_x - 55, y_w), (sh_x + 55, y_w)], fill=(255, 255, 255, 48 - k * 10), width=2)
+    return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
 
 
 def apply_character_portrait_life(
@@ -148,9 +199,45 @@ def apply_character_portrait_life(
     t: float,
     width: int,
     height: int,
+    p_norm: float = 0.5,
+    motion_type: str = "zoom_in",
+    focal_point: Tuple[float, float] = (0.5, 0.44),
 ) -> Image.Image:
-    """Aplica micro-movimiento gestual a retratos (>60 FPS)."""
-    return img
+    """Efecto Parallax 2.5D Real + Respiración Viva del Personaje:
+    Separa suavemente el plano focal del protagonista respecto al fondo para que se desplace
+    con mayor presencia tridimensional y micro-respiración orgánica."""
+    pw = int(width * 0.56)
+    ph = int(height * 0.52)
+    cx = int(width * focal_point[0])
+    cy = int(height * focal_point[1])
+
+    x1 = max(0, min(width - pw, cx - pw // 2))
+    y1 = max(0, min(height - ph, cy - ph // 2))
+    fg_crop = img.crop((x1, y1, x1 + pw, y1 + ph))
+    aw, ah = fg_crop.size
+
+    # Escala diferencial Parallax (el primer plano avanza un ~2.2% extra respecto al fondo + micro-respiración)
+    fg_scale = 1.0 + 0.022 * p_norm + 0.006 * math.sin(t * 2.15)
+    sw = max(16, int(round(aw / fg_scale)))
+    sh = max(16, int(round(ah / fg_scale)))
+    sx = (aw - sw) / 2.0
+    sy = (ah - sh) / 2.0
+    fg_zoomed = fg_crop.resize((aw, ah), resample=Image.Resampling.BICUBIC, box=(sx, sy, sx + sw, sy + sh))
+
+    # Desplazamiento horizontal Parallax opuesto al paneo del fondo para sensación 2.5D real
+    shift_x = 0
+    if motion_type == "pan_right":
+        shift_x = int(round(-width * 0.012 * (p_norm - 0.5)))
+    elif motion_type == "pan_left":
+        shift_x = int(round(width * 0.012 * (p_norm - 0.5)))
+    shift_y = int(round(2.5 * math.sin(t * 2.15)))
+
+    mask = _get_cached_soft_mask(aw, ah, feather=44)
+    px = max(0, min(width - aw, x1 + shift_x))
+    py = max(0, min(height - ah, y1 + shift_y))
+    out = img.copy()
+    out.paste(fg_zoomed, (px, py), mask)
+    return out
 
 
 def apply_speed_kinetic_lines(
@@ -159,25 +246,22 @@ def apply_speed_kinetic_lines(
     width: int,
     height: int,
 ) -> Image.Image:
-    """Aplica líneas de velocidad luminosas cinéticas deslizantes (>100 FPS)."""
-    draw = ImageDraw.Draw(img)
+    """Aplica líneas cinéticas translúcidas con canal Alpha real."""
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ov)
 
     for sl in _SPEED_LINES:
-        p_x = int(((sl["base_y"] * 1000.0) - (t * sl["speed"] * width * 0.9)) % (width + 400) - 200)
+        p_x = int(((sl["base_y"] * 1000.0) - (t * sl["speed"] * width * 0.85)) % (width + 400) - 200)
         p_y = int(sl["base_y"] * height + (p_x * math.tan(math.radians(sl["angle_deg"]))))
         line_len = sl["length"]
-
         x2 = int(p_x + line_len * math.cos(math.radians(sl["angle_deg"])))
         y2 = int(p_y + line_len * math.sin(math.radians(sl["angle_deg"])))
 
-        draw.line([(p_x, p_y), (x2, y2)], fill=(255, 230, 160), width=sl["width"] + 1)
-        draw.line([(p_x, p_y), (x2, y2)], fill=(255, 255, 255), width=max(1, sl["width"] - 1))
+        a = sl["alpha"]
+        draw.line([(p_x, p_y), (x2, y2)], fill=(255, 232, 170, a // 2), width=sl["width"] + 2)
+        draw.line([(p_x, p_y), (x2, y2)], fill=(255, 255, 255, a), width=max(1, sl["width"]))
 
-    flare_x = int((t * 0.22 * width) % (width + 300) - 150)
-    flare_y = int(height * 0.42)
-    draw.line([(flare_x - 120, flare_y), (flare_x + 120, flare_y)], fill=(180, 220, 255), width=2)
-    draw.ellipse([flare_x - 6, flare_y - 6, flare_x + 6, flare_y + 6], fill=(255, 255, 255))
-    return img
+    return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
 
 
 def apply_ancient_dust_and_embers(
@@ -186,21 +270,29 @@ def apply_ancient_dust_and_embers(
     width: int,
     height: int,
 ) -> Image.Image:
-    """Aplica partículas flotantes doradas / motas de polvo atmosférico en suspensión viva (>100 FPS)."""
-    draw = ImageDraw.Draw(img)
+    """Aplica iluminación volumétrica suave (God-Rays) y motas atmosféricas translúcidas con Alpha real."""
+    base_rgba = img.convert("RGBA")
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
 
+    # 1. Haz volumétrico suave (oscila lentamente sin líneas duras)
+    godray = _get_cached_godray_sprite(width, height)
+    drift_x = int(round(math.sin(t * 0.55) * (width * 0.035)))
+    ov.paste(godray, (drift_x, 0), godray)
+
+    # 2. Motas atmosféricas translúcidas con parpadeo orgánico
+    draw = ImageDraw.Draw(ov)
     for p in _DUST_PARTICLES:
-        cur_x = int(((p["x"] + t * p["speed_x"] + 0.008 * math.sin(t * 1.8 + p["phase"])) % 1.0) * width)
+        cur_x = int(((p["x"] + t * p["speed_x"] + 0.007 * math.sin(t * 1.6 + p["phase"])) % 1.0) * width)
         cur_y = int(((p["y"] + t * p["speed_y"]) % 1.0) * height)
+        pulse = 0.65 + 0.35 * math.sin(t * 2.6 + p["phase"])
+        rad = max(1, int(round(p["size"] * pulse)))
+        alpha = max(15, int(round(p["alpha"] * pulse)))
+        r, g, b = p["color"]
+        # Halo exterior suave + núcleo luminoso
+        draw.ellipse([cur_x - rad * 2, cur_y - rad * 2, cur_x + rad * 2, cur_y + rad * 2], fill=(r, g, b, alpha // 3))
+        draw.ellipse([cur_x - rad, cur_y - rad, cur_x + rad, cur_y + rad], fill=(r, g, b, alpha))
 
-        rad = int(p["size"] * (0.8 + 0.4 * math.sin(t * 3.0 + p["phase"])))
-        r, g, b, _ = p["color"]
-        draw.ellipse([cur_x - rad, cur_y - rad, cur_x + rad, cur_y + rad], fill=(r, g, b))
-
-    # Rayo sutil en el fondo
-    flare_x = int((t * 0.15 * width) % (width + 200) - 100)
-    draw.line([(flare_x, 0), (flare_x + int(width * 0.4), height)], fill=(255, 235, 180), width=2)
-    return img
+    return Image.alpha_composite(base_rgba, ov).convert("RGB")
 
 
 def render_living_scene_frame(
@@ -212,60 +304,67 @@ def render_living_scene_frame(
     height: int,
     motion_type: str = "zoom_in",
     vignette_overlay: Optional[Image.Image] = None,
+    focal_point: Tuple[float, float] = (0.50, 0.44),
 ) -> Image.Image:
-    """Renderiza un fotograma completo a 30/60 FPS integrando movimiento de cámara suave y micro-animación temática (>50 FPS)."""
+    """Renderiza un fotograma en alta precisión sub-píxel desde el lienzo maestro 2K con Smart Focus y Parallax 2.5D."""
     dur = max(0.5, scene_duration)
     p = max(0.0, min(1.0, t / dur))
     smooth_p = p * p * (3.0 - 2.0 * p)
 
-    # 1. Cámara continua suave (Zoom / Pan)
+    fx, fy = focal_point
+    # Interpolar suavemente desde el encuadre general (0.50, 0.47) hacia el punto focal del sujeto
     if motion_type == "zoom_in":
-        zoom = 1.0 + 0.12 * smooth_p
-        cx, cy = 0.5, 0.49
+        zoom = 1.0 + 0.135 * smooth_p
+        cx = 0.50 + (fx - 0.50) * (0.35 + 0.65 * smooth_p)
+        cy = 0.48 + (fy - 0.48) * (0.35 + 0.65 * smooth_p)
     elif motion_type == "zoom_out":
-        zoom = 1.12 - 0.11 * smooth_p
-        cx, cy = 0.5, 0.49
+        zoom = 1.135 - 0.125 * smooth_p
+        cx = fx + (0.50 - fx) * smooth_p
+        cy = fy + (0.48 - fy) * smooth_p
     elif motion_type == "pan_right":
-        zoom = 1.10
-        cx = 0.45 + 0.10 * smooth_p
-        cy = 0.49
+        zoom = 1.11
+        span = 0.055
+        cx = max(0.32, min(0.68, (fx - span) + (2.0 * span * smooth_p)))
+        cy = 0.47 + (fy - 0.47) * 0.6
     elif motion_type == "pan_left":
-        zoom = 1.10
-        cx = 0.55 - 0.10 * smooth_p
-        cy = 0.49
+        zoom = 1.11
+        span = 0.055
+        cx = max(0.32, min(0.68, (fx + span) - (2.0 * span * smooth_p)))
+        cy = 0.47 + (fy - 0.47) * 0.6
     else:
         zoom = 1.0
-        cx, cy = 0.5, 0.5
+        cx, cy = 0.50, 0.50
 
     motif = classify_living_motif(scene_text)
     if motif == "character_portrait":
-        # Integrar respiración gestual en la transformación de cámara sin re-escalados adicionales
-        breathe = 1.015 + 0.010 * math.sin(t * 1.9)
+        breathe = 1.008 + 0.006 * math.sin(t * 1.85)
         zoom = max(1.0, zoom * breathe)
-        cx += 0.004 * math.cos(t * 1.5)
 
+    src_w, src_h = base_img.size
     zoom = max(1.0, zoom)
-    crop_w = min(float(width), width / zoom)
-    crop_h = min(float(height), height / zoom)
-    left = max(0.0, min(float(width - crop_w), (width * cx) - (crop_w / 2.0)))
-    top = max(0.0, min(float(height - crop_h), (height * cy) - (crop_h / 2.0)))
-    right = min(float(width), left + crop_w)
-    bottom = min(float(height), top + crop_h)
+    crop_w = min(float(src_w), src_w / zoom)
+    crop_h = min(float(src_h), src_h / zoom)
+    left = max(0.0, min(float(src_w - crop_w), (src_w * cx) - (crop_w / 2.0)))
+    top = max(0.0, min(float(src_h - crop_h), (src_h * cy) - (crop_h / 2.0)))
 
     framed = base_img.resize(
         (width, height),
-        resample=Image.Resampling.BILINEAR,
-        box=(left, top, right, bottom),
+        resample=Image.Resampling.BICUBIC,
+        box=(left, top, left + crop_w, top + crop_h),
     )
 
-    # 2. Aplicar micro-animación temática de alto rendimiento
     if motif == "water_marine":
-        framed = apply_water_and_boat_bobbing(framed, t, width, height)
+        framed = apply_water_and_boat_bobbing(framed, t, width, height, focal_point=focal_point)
     elif motif == "speed_kinetic":
         framed = apply_speed_kinetic_lines(framed, t, width, height)
     elif motif == "character_portrait":
-        framed = apply_character_portrait_life(framed, t, width, height)
+        framed = apply_character_portrait_life(
+            framed, t, width, height, p_norm=smooth_p, motion_type=motion_type, focal_point=focal_point
+        )
     else:
         framed = apply_ancient_dust_and_embers(framed, t, width, height)
+
+    if vignette_overlay is not None:
+        framed = Image.alpha_composite(framed.convert("RGBA"), vignette_overlay).convert("RGB")
 
     return framed

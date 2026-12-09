@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -1559,8 +1560,8 @@ def _group_words_for_dynamic_subs(words: list[str], max_words: int = 5, max_char
     con sentido gramatical natural para lectura cómoda en pantalla sin cortes bruscos."""
     if not words:
         return []
-    groups: list[list[str]] = []
-    current: list[str] = []
+    groups: list[list[Any]] = []
+    current: list[Any] = []
     curr_len = 0
 
     BREAK_AFTER_PUNCT = (",", ";", ":", ".", "!", "?", "…")
@@ -1572,7 +1573,7 @@ def _group_words_for_dynamic_subs(words: list[str], max_words: int = 5, max_char
         low_w = w.lower().strip(".,;:!?()\"'")
         is_punct = any(w.endswith(p) for p in BREAK_AFTER_PUNCT)
 
-        current.append(w)
+        current.append(item)
         curr_len += (1 + w_len) if curr_len > 0 else w_len
 
         should_split = False
@@ -1599,34 +1600,50 @@ def _group_words_for_dynamic_subs(words: list[str], max_words: int = 5, max_char
     return groups
 
 
+def _detect_best_ass_font_name() -> str:
+    """Selecciona la mejor tipografía display extra-bold instalada en el sistema para subtítulos virales HD."""
+    fonts_dir = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    candidates = [
+        ("Montserrat-ExtraBold.ttf", "Montserrat ExtraBold"),
+        ("Montserrat-Black.ttf", "Montserrat Black"),
+        ("seguibl.ttf", "Segoe UI Black"),
+        ("ariblk.ttf", "Arial Black"),
+        ("trebucbd.ttf", "Trebuchet MS"),
+    ]
+    for fname, family in candidates:
+        if (fonts_dir / fname).exists():
+            return family
+    return "Segoe UI Black"
+
+
 def generate_ass_subtitles(
     scenes: list[dict[str, Any]],
     width: int = 1920,
     height: int = 1080,
     subtitle_style: str = "hormozi_yellow",
 ) -> str:
-    """Genera un archivo de subtítulos Advanced SubStation Alpha (.ASS) con resaltado palabra por palabra,
-    animación Pop suave y bordes gruesos de alto contraste para atrapar la atención del espectador."""
+    """Genera un archivo de subtítulos Advanced SubStation Alpha (.ASS) sincronizado al milisegundo con WordBoundary,
+    tipografía Extra-Bold moderna, halo/sombra suave multicapa (Layer 0 + Layer 1) y opción de Cápsula Activa."""
     is_vertical = height > width
-    font_size = int(height * 0.052) if not is_vertical else int(width * 0.068)
-    margin_v = int(height * 0.095) if not is_vertical else int(height * 0.16)
-    margin_h = int(width * 0.08)
+    font_family = _detect_best_ass_font_name()
+    font_size = int(height * 0.050) if not is_vertical else int(width * 0.064)
+    margin_v = int(height * 0.095) if not is_vertical else int(height * 0.165)
+    margin_h = int(width * 0.075)
 
     # Colores en formato ASS (&HAABBGGRR)
-    # Blanco puro: &H00FFFFFF
-    # Amarillo vibrante (#FACC15 -> R=FA, G=CC, B=15): &H0015CCFA
-    # Cyan neón (#38BDF8 -> R=38, G=BD, B=F8): &H00F8BD38
-    # Verde esmeralda (#4ADE80 -> R=4A, G=DE, B=80): &H0080DE4A
     highlight_map = {
-        "hormozi_yellow": "&H0015CCFA&",
-        "hormozi_cyan": "&H00F8BD38&",
-        "hormozi_green": "&H0080DE4A&",
+        "hormozi_yellow": "&H0015CCFA&",  # Amarillo vibrante (#FACC15)
+        "hormozi_cyan": "&H00F8BD38&",    # Cyan neón (#38BDF8)
+        "hormozi_green": "&H0080DE4A&",   # Verde esmeralda (#4ADE80)
+        "viral_pill": "&H0015CCFA&",      # Cápsula dorada activa estilo Submagic/CapCut Pro
     }
     active_color = highlight_map.get(subtitle_style, "&H0015CCFA&")
     base_white = "&H00FFFFFF&"
+    dark_ink = "&H00140E0A&"
+    base_outline = "&H00080808&"
 
     header = f"""[Script Info]
-Title: Dynamic YouTube Subtitles
+Title: Dynamic YouTube Subtitles Pro
 ScriptType: v4.00+
 PlayResX: {width}
 PlayResY: {height}
@@ -1635,90 +1652,123 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: ViralSub,Arial,{font_size},&H00FFFFFF,&H0015CCFA,&H00080808,&H88000000,-1,0,0,0,100,100,1.2,0,1,5.0,2.8,2,{margin_h},{margin_h},{margin_v},1
+Style: ViralGlow,{font_family},{font_size},&H40000000,&H40000000,&H68000000,&H00000000,-1,0,0,0,100,100,1.0,0,1,8.5,0.0,2,{margin_h},{margin_h},{margin_v},1
+Style: ViralSub,{font_family},{font_size},&H00FFFFFF,&H0015CCFA,&H00080808,&H78000000,-1,0,0,0,100,100,1.0,0,1,4.6,2.2,2,{margin_h},{margin_h},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events: list[str] = []
 
-    max_words_per_chunk = 5 if is_vertical else 6
-    max_chars_per_chunk = 30 if is_vertical else 38
+    max_words_per_chunk = 4 if is_vertical else 6
+    max_chars_per_chunk = 27 if is_vertical else 36
 
     for sc in scenes:
         raw_text = _escape_ass_text(sc.get("text", ""))
         if not raw_text:
             continue
-        words = [w for w in raw_text.split() if w]
-        if not words:
-            continue
 
         start_sec = float(sc.get("start_sec", 0.0))
         end_sec = float(sc.get("end_sec", start_sec + 2.0))
         scene_dur = max(0.3, end_sec - start_sec)
-        # Descontar la pequeña pausa de silencio al final de cada escena para que las palabras sincronicen con la voz
-        speak_dur = max(0.25, scene_dur - min(0.22, scene_dur * 0.12))
 
-        # Peso temporal proporcional a la longitud de cada palabra (+ pequeña pausa tras comas/puntos)
-        weights: list[float] = []
-        for w in words:
-            base_w = max(2.2, float(len(w)))
-            if w.endswith((",", ";", ":")):
-                base_w += 2.2
-            elif w.endswith((".", "!", "?", "…")):
-                base_w += 3.0
-            weights.append(base_w)
-        total_weight = sum(weights) or 1.0
+        # 1. Usar marcas exactas al milisegundo (WordBoundary) si la escena las posee;
+        #    de lo contrario, usar estimación fonética inteligente (números/cifras expandidos)
+        raw_wt = sc.get("word_timings") or []
+        timed_words: list[dict[str, Any]] = []
+        if isinstance(raw_wt, list) and len(raw_wt) > 0:
+            for item in raw_wt:
+                w_clean = _escape_ass_text(str(item.get("word", "")))
+                if not w_clean:
+                    continue
+                ws = min(end_sec - 0.02, start_sec + max(0.0, float(item.get("start", 0.0))))
+                we = min(end_sec, start_sec + max(float(item.get("start", 0.0)) + 0.04, float(item.get("end", 0.1))))
+                timed_words.append({"word": w_clean, "start": ws, "end": we})
+            # Extender suavemente el fin de cada palabra hasta el inicio de la siguiente (sin parpadeos <140ms)
+            for idx_w in range(len(timed_words) - 1):
+                gap = timed_words[idx_w + 1]["start"] - timed_words[idx_w]["end"]
+                if 0.0 < gap < 0.22:
+                    timed_words[idx_w]["end"] = timed_words[idx_w + 1]["start"]
 
-        groups = _group_words_for_dynamic_subs(words, max_words=max_words_per_chunk, max_chars=max_chars_per_chunk)
+        if not timed_words:
+            words = [w for w in raw_text.split() if w]
+            if not words:
+                continue
+            speak_dur = max(0.25, scene_dur - min(0.22, scene_dur * 0.12))
+            weights: list[float] = []
+            for w in words:
+                digits = sum(ch.isdigit() for ch in w)
+                # Los años y números ("1520", "12,262") tardan mucho más en pronunciarse que su longitud escrita
+                phonetic_len = float(len(w)) + (digits * 3.4)
+                base_w = max(2.4, phonetic_len)
+                if w.endswith((",", ";", ":")):
+                    base_w += 2.2
+                elif w.endswith((".", "!", "?", "…")):
+                    base_w += 3.0
+                weights.append(base_w)
+            total_weight = sum(weights) or 1.0
+            t_cur = start_sec
+            for w, w_weight in zip(words, weights):
+                wd = speak_dur * (w_weight / total_weight)
+                timed_words.append({"word": w, "start": t_cur, "end": min(end_sec, t_cur + wd)})
+                t_cur = min(end_sec, t_cur + wd)
 
-        word_cursor = 0
-        curr_t = start_sec
+        groups = _group_words_for_dynamic_subs(
+            timed_words, max_words=max_words_per_chunk, max_chars=max_chars_per_chunk
+        )
 
         for grp in groups:
-            grp_len = len(grp)
-            grp_weights = weights[word_cursor : word_cursor + grp_len]
-            grp_dur = speak_dur * (sum(grp_weights) / total_weight)
-            grp_start = curr_t
-            grp_end = min(end_sec, grp_start + grp_dur)
+            if not grp:
+                continue
+            grp_start = float(grp[0]["start"])
+            grp_end = max(grp_start + 0.08, float(grp[-1]["end"]))
+            plain_words = [str(item["word"]) for item in grp]
+            phrase_str = " ".join(plain_words)
+
+            # Capa 0: Halo difuminado suave de fondo (despega el texto de fondos blancos o complejos)
+            glow_tag = r"{\blur7\fad(45,45)}"
+            events.append(
+                f"Dialogue: 0,{_format_ass_time(grp_start)},{_format_ass_time(grp_end)},ViralGlow,,0,0,0,,{glow_tag}{phrase_str}"
+            )
 
             if subtitle_style == "cinematic_pop":
-                # Frase corta completa con entrada Pop elástica
-                phrase_str = " ".join(grp)
-                pop_tag = r"{\fscx88\fscy88\t(0,110,\fscx103\fscy103)\t(110,200,\fscx100\fscy100)}"
+                pop_tag = r"{\fscx88\fscy88\t(0,105,\fscx103\fscy103)\t(105,190,\fscx100\fscy100)}"
                 events.append(
-                    f"Dialogue: 0,{_format_ass_time(grp_start)},{_format_ass_time(grp_end)},ViralSub,,0,0,0,,{pop_tag}{phrase_str}"
+                    f"Dialogue: 1,{_format_ass_time(grp_start)},{_format_ass_time(grp_end)},ViralSub,,0,0,0,,{pop_tag}{phrase_str}"
                 )
             else:
-                # Resaltado palabra por palabra estilo Hormozi / Viral con color activo y escala 112%
-                w_time = grp_start
-                grp_w_sum = sum(grp_weights) or 1.0
-                for j, w_active in enumerate(grp):
-                    w_dur = grp_dur * (grp_weights[j] / grp_w_sum)
-                    w_start = w_time
-                    w_end = grp_end if j == grp_len - 1 else min(grp_end, w_start + w_dur)
-                    w_time = w_end
-
-                    if w_end - w_start < 0.03:
+                grp_len = len(grp)
+                for j, item in enumerate(grp):
+                    w_start = float(item["start"])
+                    w_end = grp_end if j == grp_len - 1 else float(grp[j + 1]["start"])
+                    if w_end - w_start < 0.025:
+                        w_end = min(grp_end, w_start + 0.03)
+                    if w_end <= w_start:
                         continue
 
                     rendered_tokens: list[str] = []
-                    for k, token in enumerate(grp):
+                    for k, tok_obj in enumerate(grp):
+                        token = str(tok_obj["word"])
                         if k == j:
-                            rendered_tokens.append(
-                                f"{{\\c{active_color}\\fscx112\\fscy112}}{token}{{\\c{base_white}\\fscx100\\fscy100}}"
-                            )
+                            if subtitle_style == "viral_pill":
+                                # Cápsula luminosa redondeada con tinta oscura y micro-pop 110%
+                                rendered_tokens.append(
+                                    f"{{\\c{dark_ink}\\3c{active_color}\\bord8.5\\blur0.8\\fscx110\\fscy110}}{token}"
+                                    f"{{\\c{base_white}\\3c{base_outline}\\bord4.6\\blur0\\fscx100\\fscy100}}"
+                                )
+                            else:
+                                # Resaltado con micro-glow en el borde y escala 113%
+                                rendered_tokens.append(
+                                    f"{{\\c{active_color}\\fscx113\\fscy113}}{token}{{\\c{base_white}\\fscx100\\fscy100}}"
+                                )
                         else:
                             rendered_tokens.append(token)
 
-                    line_prefix = r"{\fscx93\fscy93\t(0,85,\fscx100\fscy100)}" if j == 0 else ""
+                    line_prefix = r"{\fscx93\fscy93\t(0,80,\fscx100\fscy100)}" if j == 0 else ""
                     line_text = line_prefix + " ".join(rendered_tokens)
                     events.append(
-                        f"Dialogue: 0,{_format_ass_time(w_start)},{_format_ass_time(w_end)},ViralSub,,0,0,0,,{line_text}"
+                        f"Dialogue: 1,{_format_ass_time(w_start)},{_format_ass_time(w_end)},ViralSub,,0,0,0,,{line_text}"
                     )
-
-            curr_t = grp_end
-            word_cursor += grp_len
 
     return header + "\n".join(events) + "\n"
 
@@ -2115,6 +2165,164 @@ def _build_vignette_overlay(width: int, height: int, strength: float = 0.36) -> 
     return Image.fromarray(rgba, mode="RGBA")
 
 
+def _is_2d_illustration_style(style_hint: str) -> bool:
+    low = (style_hint or "").lower()
+    return any(
+        k in low
+        for k in (
+            "stickman",
+            "stick figure",
+            "2d",
+            "cartoon",
+            "vector",
+            "cel-shading",
+            "anime",
+            "sketch",
+            "comic",
+            "line art",
+            "illustration",
+        )
+    )
+
+
+def _prepare_master_2k_canvas(img: Image.Image, target_w: int, target_h: int, is_2d_style: bool = False) -> Image.Image:
+    """Pre-escala cada escena a un lienzo maestro 2K (1.30x) con realce adaptativo de líneas/detalle
+    para que los zooms y paneos a 1080p conserven máxima nitidez sin bordes borrosos ni vibración sub-píxel."""
+    scale_2k = 1.30
+    master_w = int(round(target_w * scale_2k))
+    master_h = int(round(target_h * scale_2k))
+    upscaled = img.resize((master_w, master_h), Image.Resampling.LANCZOS)
+    if is_2d_style:
+        # Realce limpio de contornos de tinta sin crear halos en áreas planas
+        return upscaled.filter(ImageFilter.UnsharpMask(radius=0.95, percent=70, threshold=4))
+    return upscaled.filter(ImageFilter.UnsharpMask(radius=1.15, percent=55, threshold=2))
+
+
+def _build_cinema_mastering_lut(is_2d_style: bool = False) -> list[int]:
+    """Construye una LUT RGB de 768 entradas (<0.15ms por frame en C) con curva S suave de cine
+    y balance cálido/limpio en altas luces."""
+    x = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+    # Curva S sutil (más delicada en 2D para preservar blancos limpios del Stickman)
+    strength = 0.10 if is_2d_style else 0.16
+    s_curve = x - strength * np.sin(2.0 * np.pi * x) / (2.0 * np.pi)
+    s_curve = np.clip(s_curve, 0.0, 1.0)
+
+    r_lut = np.clip(s_curve * 1.008, 0.0, 1.0)
+    g_lut = s_curve
+    b_lut = np.clip(s_curve * (0.996 if is_2d_style else 0.992) + 0.003 * (1.0 - s_curve), 0.0, 1.0)
+
+    lut: list[int] = []
+    for ch_arr in (r_lut, g_lut, b_lut):
+        lut.extend(int(round(v * 255.0)) for v in ch_arr)
+    return lut
+
+
+def _build_film_light_leak_frame(width: int, height: int) -> Image.Image:
+    """Crea un fotograma orgánico de Light-Leak / destello cálido de cine para la transición 'film_flash'."""
+    x = np.linspace(0.0, 1.0, width, dtype=np.float32)
+    y = np.linspace(0.0, 1.0, height, dtype=np.float32)
+    xx, yy = np.meshgrid(x, y)
+    glow = np.exp(-(((xx - 0.42) ** 2) / 0.28 + ((yy - 0.38) ** 2) / 0.32))
+    r = np.clip(215 + 40 * glow, 0, 255).astype(np.uint8)
+    g = np.clip(165 + 78 * glow, 0, 255).astype(np.uint8)
+    b = np.clip(105 + 115 * (glow ** 1.4), 0, 255).astype(np.uint8)
+    return Image.fromarray(np.stack([r, g, b], axis=-1), mode="RGB")
+
+
+def _apply_fast_horizontal_motion_blur(img: Image.Image, intensity: float) -> Image.Image:
+    """Desenfoque direccional horizontal ultrarrápido (<0.8ms) para transiciones Whip-Pan."""
+    amt = max(0.0, min(1.0, float(intensity)))
+    if amt < 0.06:
+        return img
+    w, h = img.size
+    factor = max(2, int(round(2 + 12 * amt)))
+    small_w = max(32, w // factor)
+    squashed = img.resize((small_w, h), Image.Resampling.BILINEAR)
+    return squashed.resize((w, h), Image.Resampling.BICUBIC)
+
+
+def _render_transition_frame(
+    end_curr: Image.Image,
+    start_next: Image.Image,
+    transition: str,
+    raw_a: float,
+    width: int,
+    height: int,
+    black_img: Optional[Image.Image] = None,
+    white_img: Optional[Image.Image] = None,
+    light_leak_img: Optional[Image.Image] = None,
+) -> Image.Image:
+    """Renderiza transiciones modernas de edición profesional (Zoom-Through, Whip-Pan Blur, Film Flash, etc.)."""
+    p = max(0.0, min(1.0, float(raw_a)))
+    alpha = p * p * (3.0 - 2.0 * p)
+
+    if transition == "zoom_through":
+        # Curva quintic ease-in-out para inmersión óptica fluida
+        q = p * p * p * (p * (p * 6.0 - 15.0) + 10.0)
+        # Escena A acelera hacia adentro (1.0 -> 1.36x)
+        z_a = 1.0 + 0.36 * q
+        cw_a, ch_a = width / z_a, height / z_a
+        la, ta = (width - cw_a) * 0.5, (height - ch_a) * 0.46
+        zoomed_a = end_curr.resize((width, height), Image.Resampling.BICUBIC, box=(la, ta, la + cw_a, ta + ch_a))
+        # Escena B aterriza desacelerando desde un plano abierto/cercano (1.24x -> 1.0x)
+        z_b = 1.0 + 0.24 * (1.0 - q)
+        cw_b, ch_b = width / z_b, height / z_b
+        lb, tb = (width - cw_b) * 0.5, (height - ch_b) * 0.46
+        zoomed_b = start_next.resize((width, height), Image.Resampling.BICUBIC, box=(lb, tb, lb + cw_b, tb + ch_b))
+        blended = Image.blend(zoomed_a, zoomed_b, q)
+        blur_peak = math.sin(p * math.pi)
+        if blur_peak > 0.25:
+            blended = blended.filter(ImageFilter.GaussianBlur(radius=1.8 * blur_peak))
+        return blended
+
+    if transition == "whip_pan":
+        q = p * p * p * (p * (p * 6.0 - 15.0) + 10.0)
+        canvas = Image.new("RGB", (width, height))
+        shift = int(round(width * q))
+        canvas.paste(end_curr, (-shift, 0))
+        canvas.paste(start_next, (width - shift, 0))
+        blur_strength = math.sin(p * math.pi) ** 0.85
+        return _apply_fast_horizontal_motion_blur(canvas, blur_strength)
+
+    if transition == "film_flash" and light_leak_img is not None:
+        base_mix = Image.blend(end_curr, start_next, alpha)
+        flash_amt = (math.sin(p * math.pi) ** 1.7) * 0.82
+        return Image.blend(base_mix, light_leak_img, flash_amt)
+
+    if transition == "fade_black" and black_img is not None:
+        if alpha <= 0.5:
+            return Image.blend(end_curr, black_img, alpha * 2.0)
+        return Image.blend(black_img, start_next, (alpha - 0.5) * 2.0)
+
+    if transition == "fade_white" and white_img is not None:
+        if alpha <= 0.5:
+            return Image.blend(end_curr, white_img, alpha * 2.0)
+        return Image.blend(white_img, start_next, (alpha - 0.5) * 2.0)
+
+    if transition == "slide_left":
+        blended = Image.new("RGB", (width, height))
+        shift = int(round(width * alpha))
+        blended.paste(end_curr, (-shift, 0))
+        blended.paste(start_next, (width - shift, 0))
+        return blended
+
+    return Image.blend(end_curr, start_next, alpha)
+
+
+def _draw_minimal_progress_bar(frame: Image.Image, global_progress: float, width: int, height: int) -> Image.Image:
+    """Dibuja una barra de progreso minimalista luminosa (6px) en el borde inferior para retención en Shorts."""
+    p = max(0.0, min(1.0, float(global_progress)))
+    bar_h = 6 if height > width else 5
+    fill_w = max(2, int(round(width * p)))
+    draw = ImageDraw.Draw(frame)
+    y0 = height - bar_h
+    draw.rectangle([0, y0, width, height], fill=(15, 23, 42))
+    draw.rectangle([0, y0, fill_w, height], fill=(250, 204, 21))
+    if fill_w > 6:
+        draw.rectangle([max(0, fill_w - 8), y0, fill_w, height], fill=(255, 248, 210))
+    return frame
+
+
 def _render_camera_motion_frame(
     base_img: Image.Image,
     progress: float,
@@ -2122,69 +2330,90 @@ def _render_camera_motion_frame(
     width: int,
     height: int,
     vignette_overlay: Optional[Image.Image] = None,
+    focal_point: tuple[float, float] = (0.50, 0.45),
 ) -> Image.Image:
-    """Aplica movimiento continuo de cámara (Ken Burns Zoom-In, Zoom-Out, Pan Lateral)
-    con impacto visual cinemático: zoom-punch en transiciones, micro-paneo orgánico
-    y viñeta de alto contraste."""
-    import math
-
+    """Aplica movimiento continuo de cámara sub-píxel desde el lienzo maestro 2K apuntando al Smart Focal Point."""
     p = float(np.clip(progress, 0.0, 1.0))
-    smooth_p = 0.35 * p + 0.65 * (p * p * (3.0 - 2.0 * p))
+    smooth_p = 0.30 * p + 0.70 * (p * p * (3.0 - 2.0 * p))
 
-    # Zoom-punch dinámico en el primer 15% del corte para enganchar la vista
-    punch = 0.038 * math.exp(-p * 14.0)
+    # Zoom-punch suave en el corte inicial
+    punch = 0.028 * math.exp(-p * 13.0)
+    shake_x = 0.0022 * math.sin(p * 18.0)
+    shake_y = 0.0022 * math.cos(p * 23.0)
 
-    # Micro-movimiento documental (handheld micro-shake sutil)
-    shake_x = 0.003 * math.sin(p * 22.0)
-    shake_y = 0.003 * math.cos(p * 28.0)
-
+    fx, fy = focal_point
     if motion_type == "zoom_in":
         zoom = 1.0 + 0.14 * smooth_p + punch
-        cx, cy = 0.5 + shake_x, 0.48 + shake_y
+        cx = (0.50 + (fx - 0.50) * (0.35 + 0.65 * smooth_p)) + shake_x
+        cy = (0.48 + (fy - 0.48) * (0.35 + 0.65 * smooth_p)) + shake_y
     elif motion_type == "zoom_out":
         zoom = (1.14 - 0.13 * smooth_p) + punch
-        cx, cy = 0.5 + shake_x, 0.48 + shake_y
+        cx = (fx + (0.50 - fx) * smooth_p) + shake_x
+        cy = (fy + (0.48 - fy) * smooth_p) + shake_y
     elif motion_type == "pan_right":
         zoom = 1.12 + punch
-        cx = 0.44 + 0.12 * smooth_p + shake_x
-        cy = 0.49 + shake_y
+        cx = max(0.32, min(0.68, (fx - 0.055) + 0.11 * smooth_p)) + shake_x
+        cy = (0.48 + (fy - 0.48) * 0.6) + shake_y
     elif motion_type == "pan_left":
         zoom = 1.12 + punch
-        cx = 0.56 - 0.12 * smooth_p + shake_x
-        cy = 0.49 + shake_y
+        cx = max(0.32, min(0.68, (fx + 0.055) - 0.11 * smooth_p)) + shake_x
+        cy = (0.48 + (fy - 0.48) * 0.6) + shake_y
     else:
+        if base_img.size != (width, height):
+            return base_img.resize((width, height), Image.Resampling.LANCZOS)
         return base_img
 
-    crop_w = width / zoom
-    crop_h = height / zoom
-    left = max(0.0, min(width - crop_w, (width * cx) - (crop_w / 2.0)))
-    top = max(0.0, min(height - crop_h, (height * cy) - (crop_h / 2.0)))
+    src_w, src_h = base_img.size
+    crop_w = min(float(src_w), src_w / zoom)
+    crop_h = min(float(src_h), src_h / zoom)
+    left = max(0.0, min(float(src_w - crop_w), (src_w * cx) - (crop_w / 2.0)))
+    top = max(0.0, min(float(src_h - crop_h), (src_h * cy) - (crop_h / 2.0)))
 
     framed = base_img.resize(
         (width, height),
-        resample=Image.Resampling.BILINEAR,
+        resample=Image.Resampling.BICUBIC,
         box=(left, top, left + crop_w, top + crop_h),
     )
 
     if vignette_overlay is not None:
-        framed_rgba = framed.convert("RGBA")
-        framed = Image.alpha_composite(framed_rgba, vignette_overlay).convert("RGB")
+        framed = Image.alpha_composite(framed.convert("RGBA"), vignette_overlay).convert("RGB")
 
     return framed
 
 
-def _build_closeup_cut_image(base_img: Image.Image, width: int, height: int, scene_idx: int) -> Image.Image:
-    """Pre-recorta en alta calidad (LANCZOS + enfoque ligero) un plano detalle (Close-Up 1.23x)
-    para alternar automáticamente de plano general a primer plano cuando una escena supere los 5.2s."""
-    zoom_cut = 1.23
-    cw = width / zoom_cut
-    ch = height / zoom_cut
-    cx = 0.52 if scene_idx % 2 == 1 else 0.48
-    cy = 0.43
-    left = max(0.0, min(width - cw, (width * cx) - (cw / 2.0)))
-    top = max(0.0, min(height - ch, (height * cy) - (ch / 2.0)))
-    cropped = base_img.resize((width, height), resample=Image.Resampling.LANCZOS, box=(left, top, left + cw, top + ch))
-    return cropped.filter(ImageFilter.UnsharpMask(radius=1.0, percent=45, threshold=2))
+def _build_closeup_cut_image(
+    base_img: Image.Image,
+    width: int,
+    height: int,
+    scene_idx: int,
+    focal_point: Optional[tuple[float, float]] = None,
+) -> Image.Image:
+    """Pre-recorta en alta calidad (LANCZOS + profundidad de campo óptica sutil) un plano detalle (Close-Up 1.24x)
+    centrado exactamente en el protagonista o punto focal detectado."""
+    src_w, src_h = base_img.size
+    zoom_cut = 1.24
+    cw = src_w / zoom_cut
+    ch = src_h / zoom_cut
+    if focal_point is not None:
+        cx, cy = focal_point
+    else:
+        cx = 0.52 if scene_idx % 2 == 1 else 0.48
+        cy = 0.43
+    left = max(0.0, min(float(src_w - cw), (src_w * cx) - (cw / 2.0)))
+    top = max(0.0, min(float(src_h - ch), (src_h * cy) - (ch / 2.0)))
+    target_w, target_h = src_w, src_h
+    cropped = base_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS, box=(left, top, left + cw, top + ch))
+    sharpened = cropped.filter(ImageFilter.UnsharpMask(radius=1.0, percent=48, threshold=3))
+
+    # Sutil efecto de profundidad de campo óptica (bokeh periférico ligero manteniendo el sujeto ultra nítido)
+    blurred_bg = cropped.filter(ImageFilter.GaussianBlur(radius=2.4))
+    focus_mask = Image.new("L", (target_w, target_h), 0)
+    d_m = ImageDraw.Draw(focus_mask)
+    rx, ry = int(target_w * 0.36), int(target_h * 0.34)
+    mcx, mcy = target_w // 2, int(target_h * 0.47)
+    d_m.ellipse([mcx - rx, mcy - ry, mcx + rx, mcy + ry], fill=255)
+    focus_mask = focus_mask.filter(ImageFilter.GaussianBlur(radius=max(18, target_w // 18)))
+    return Image.composite(sharpened, blurred_bg, focus_mask)
 
 
 def render_project_video(
@@ -2201,12 +2430,24 @@ def render_project_video(
     bg_music_volume: float = 0.14,
     custom_music_path: Optional[Path] = None,
     show_context_badges: bool = True,
+    fps: int = 60,
+    cinema_mastering: bool = True,
+    show_progress_bar: bool = True,
+    style_hint: str = "",
 ) -> Path:
     # Forzar salida en Full HD 1080p manteniendo la relación de aspecto (1920x1080 horizontal o 1080x1920 vertical)
     if width >= height and width < 1920:
         width, height = 1920, 1080
     elif height > width and height < 1920:
         width, height = 1080, 1920
+
+    is_vertical = height > width
+    render_fps = 60 if int(fps) >= 50 else 30
+
+    # Detectar si el proyecto es estilo ilustración 2D / Stickman para activar -tune animation y nitidez vectorial
+    first_prompt = (scenes[0].get("image_prompt", "") if scenes else "")
+    is_2d_style = _is_2d_illustration_style(f"{style_hint} {first_prompt}")
+    cinema_lut = _build_cinema_mastering_lut(is_2d_style=is_2d_style) if cinema_mastering else None
 
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     frames_dir = project_dir / "render_frames"
@@ -2221,31 +2462,40 @@ def render_project_video(
     use_ass_subs = burn_subtitles and subtitle_style != "classic_box"
     burn_static_box = burn_subtitles and subtitle_style == "classic_box"
 
-    # 1. Cargar fotogramas base + pre-calcular planos detalle (Punch-In >5.2s) y tarjetas documentales HD
-    raw_scene_images: list[tuple[Image.Image, Optional[Image.Image], float, str, str, Optional[Image.Image]]] = []
+    # 1. Cargar fotogramas en Lienzo Maestro 2K + Smart Focal Point + Planos Close-Up + Tarjetas Roll-Up HD
+    raw_scene_images: list[
+        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, tuple[float, float]]
+    ] = []
     motion_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
 
     badge_map: dict[int, dict[str, str]] = {}
     if show_context_badges:
         try:
-            from studio.context_badges import extract_scene_context_badges, render_badge_sprite
+            from studio.context_badges import build_animated_badge_sprites, extract_scene_context_badges
             badge_map = extract_scene_context_badges(scenes)
         except Exception as e_bdg:
             logger.debug(f"Aviso en extracción de tarjetas documentales: {e_bdg}")
+
+    from studio.living_scene_engine import detect_smart_focal_point
 
     for idx, sc in enumerate(scenes, start=1):
         img_file = project_dir / "images" / f"scene_{idx:03d}.png"
         sc_text = sc.get("text", "")
         if img_file.exists():
-            base_img = Image.open(img_file).convert("RGB")
-            if base_img.size != (width, height):
-                base_img = base_img.resize((width, height), Image.Resampling.LANCZOS)
-                base_img = base_img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=60, threshold=2))
+            orig_img = Image.open(img_file).convert("RGB")
+            focal_pt = detect_smart_focal_point(orig_img)
             if burn_static_box:
+                base_img = orig_img.resize((width, height), Image.Resampling.LANCZOS)
                 base_img = _draw_subtitle_on_image(base_img, sc_text)
+            elif cinema_mastering and camera_effect != "none":
+                base_img = _prepare_master_2k_canvas(orig_img, width, height, is_2d_style=is_2d_style)
+            else:
+                base_img = orig_img.resize((width, height), Image.Resampling.LANCZOS)
+                base_img = base_img.filter(ImageFilter.UnsharpMask(radius=1.1, percent=55, threshold=2))
         else:
             ts_label = f"{format_mm_ss(sc['start_sec'])} - {format_mm_ss(sc['end_sec'])}"
             base_img = _create_placeholder_image(width, height, idx, sc_text, ts_label, draw_sub=burn_static_box)
+            focal_pt = (0.50, 0.45)
 
         duration = max(0.4, float(sc.get("duration_sec", 1.0)))
         if camera_effect in ("living_ai_motion", "ken_burns_mix"):
@@ -2258,27 +2508,29 @@ def render_project_video(
             m_type = "none"
 
         closeup_img = (
-            _build_closeup_cut_image(base_img, width, height, idx)
+            _build_closeup_cut_image(base_img, width, height, idx, focal_point=focal_pt)
             if (duration > 5.2 and camera_effect != "none" and not burn_static_box)
             else None
         )
 
-        badge_sprite = None
+        badge_sprites = None
         if show_context_badges and (idx - 1) in badge_map:
             try:
-                from studio.context_badges import render_badge_sprite
-                badge_sprite = render_badge_sprite(badge_map[idx - 1], width, height)
+                from studio.context_badges import build_animated_badge_sprites
+                badge_sprites = build_animated_badge_sprites(badge_map[idx - 1], width, height)
             except Exception:
-                badge_sprite = None
+                badge_sprites = None
 
-        raw_scene_images.append((base_img, closeup_img, duration, m_type, sc_text, badge_sprite))
+        raw_scene_images.append((base_img, closeup_img, duration, m_type, sc_text, badge_sprites, focal_pt))
 
-    vignette_overlay = _build_vignette_overlay(width, height, strength=0.32) if camera_effect != "none" else None
+    vignette_strength = 0.20 if is_2d_style else 0.30
+    vignette_overlay = _build_vignette_overlay(width, height, strength=vignette_strength) if camera_effect != "none" else None
 
     black_img = Image.new("RGB", (width, height), (0, 0, 0)) if transition == "fade_black" else None
     white_img = Image.new("RGB", (width, height), (255, 255, 255)) if transition == "fade_white" else None
+    light_leak_img = _build_film_light_leak_frame(width, height) if transition == "film_flash" else None
 
-    # 2. Preparar pista de audio final (Narración + Música Sin Copyright con Auto-Ducking; SIN efectos sonoros molestos)
+    # 2. Preparar pista de audio final (Narración + Música Sin Copyright con Auto-Ducking + Arco en 3 Actos)
     narration_path = project_dir / "narracion_completa.wav"
     mixed_audio_path = project_dir / "audio_mezclado_final.wav"
     final_audio_path = mix_narration_with_bg_music(
@@ -2288,7 +2540,7 @@ def render_project_video(
         bg_music_volume=bg_music_volume,
         custom_music_path=custom_music_path,
         scenes=scenes,
-        enable_foley=False,  # Quitar efectos de sonido procedimentales manteniendo la música
+        enable_foley=False,
     )
 
     # 3. Generar archivo de subtítulos dinámicos .ASS si está activado
@@ -2306,10 +2558,16 @@ def render_project_video(
     output_mp4 = project_dir / "video_youtube.mp4"
     tmp_mp4 = project_dir / f"video_youtube_tmp_{os.getpid()}_{int(time.time()*1000)}.mp4"
 
-    # 4. Renderizado 100% fluido a 30 FPS continuos por pipe directo a FFmpeg (cero congelamientos, cero stepped judder)
-    render_fps = 30
+    # 4. Renderizado continuo a 30/60 FPS con perfil optimizado (animation para 2D/Stickman, film para documental) + anti-banding
     num_scenes = len(raw_scene_images)
     log_err_path = project_dir / "render_ffmpeg.log"
+
+    vf_filters: list[str] = []
+    if cinema_mastering:
+        # Suavizado anti-banding de gradientes antes de compresión H.264 para evitar bloques de color en YouTube
+        vf_filters.append("gradfun=strength=1.1:radius=8")
+    if use_ass_subs and ass_path.exists():
+        vf_filters.append(f"ass={ass_filename}")
 
     cmd = [
         ffmpeg_exe,
@@ -2322,9 +2580,10 @@ def render_project_video(
         "-i", "-",
         "-i", str(final_audio_path.resolve()),
     ]
-    if use_ass_subs and ass_path.exists():
-        cmd.extend(["-vf", f"ass={ass_filename}"])
+    if vf_filters:
+        cmd.extend(["-vf", ",".join(vf_filters)])
 
+    x264_tune = "animation" if is_2d_style else "film"
     cmd.extend(
         [
             "-map",
@@ -2337,10 +2596,12 @@ def render_project_video(
             "high",
             "-level",
             "4.2",
+            "-tune",
+            x264_tune,
             "-crf",
-            "18",
+            "17",
             "-preset",
-            "veryfast",
+            "faster",
             "-pix_fmt",
             "yuv420p",
             "-movflags",
@@ -2366,21 +2627,24 @@ def render_project_video(
         dur_s: float,
         m_dir: str,
         text_s: str,
-        badge_spr: Optional[Image.Image] = None,
+        badge_spr: Any = None,
+        focal_pt: tuple[float, float] = (0.50, 0.45),
     ) -> Image.Image:
         active_base = base
         active_p = p_norm
         active_dur = dur_s
         active_t = t_sec
         active_motion = m_dir
+        active_focal = focal_pt
 
-        # Cambio de plano dinámico (Wide -> Close-Up Punch-In) al 52% si la escena dura > 5.2s
+        # Cambio de plano dinámico (Wide -> Close-Up Punch-In centrado en el sujeto) al 52% si la escena dura > 5.2s
         if closeup is not None and p_norm >= 0.52:
             active_base = closeup
             active_p = (p_norm - 0.52) / 0.48
             active_t = max(0.0, t_sec - (dur_s * 0.52))
             active_dur = max(1.0, dur_s * 0.48)
             active_motion = "zoom_in" if m_dir != "zoom_in" else "pan_left"
+            active_focal = (0.50, 0.46)
 
         if camera_effect == "living_ai_motion":
             try:
@@ -2394,16 +2658,20 @@ def render_project_video(
                     height=height,
                     motion_type=active_motion,
                     vignette_overlay=vignette_overlay,
+                    focal_point=active_focal,
                 )
             except Exception as e_liv:
                 logger.debug(f"Aviso en living motion: {e_liv}")
                 out_frame = _render_camera_motion_frame(
-                    active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay
+                    active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay, focal_point=active_focal
                 )
         else:
             out_frame = _render_camera_motion_frame(
-                active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay
+                active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay, focal_point=active_focal
             )
+
+        if cinema_lut is not None:
+            out_frame = out_frame.point(cinema_lut)
 
         if badge_spr is not None:
             try:
@@ -2412,6 +2680,25 @@ def render_project_video(
             except Exception:
                 pass
         return out_frame
+
+    # Calcular el total aproximado de fotogramas para la barra de progreso continua
+    total_planned_frames = 0
+    scene_frame_plan: list[tuple[int, int, float]] = []
+    for i in range(num_scenes):
+        dur_i = raw_scene_images[i][2]
+        has_next_i = i < num_scenes - 1
+        t_dur_i = (
+            min(float(transition_duration), dur_i * 0.40, 0.85)
+            if (has_next_i and transition and transition != "none")
+            else 0.0
+        )
+        sc_f = max(1, int(round(dur_i * render_fps)))
+        tr_f = max(2, int(round(t_dur_i * render_fps))) if t_dur_i >= 0.12 else 0
+        hd_f = max(1, sc_f - tr_f)
+        scene_frame_plan.append((sc_f, tr_f, t_dur_i))
+        total_planned_frames += hd_f + (tr_f if has_next_i else 0)
+    total_planned_frames = max(1, total_planned_frames)
+    emitted_frames = 0
 
     with open(log_err_path, "wb") as err_file:
         proc = subprocess.Popen(
@@ -2424,60 +2711,57 @@ def render_project_video(
         assert proc.stdin is not None
         try:
             for i in range(num_scenes):
-                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge = raw_scene_images[i]
+                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_focal = raw_scene_images[i]
                 has_next = i < num_scenes - 1
-                t_dur = (
-                    min(float(transition_duration), dur * 0.40, 0.85)
-                    if (has_next and transition and transition != "none")
-                    else 0.0
-                )
-                scene_frames = max(1, int(round(dur * render_fps)))
-                trans_frames = max(2, int(round(t_dur * render_fps))) if t_dur >= 0.12 else 0
+                scene_frames, trans_frames, t_dur = scene_frame_plan[i]
                 hold_frames = max(1, scene_frames - trans_frames)
 
                 # Fotogramas principales de la escena
                 for f in range(hold_frames):
                     t_sec = f / float(render_fps)
                     p_prog = f / float(max(1, scene_frames))
-                    frame = _get_rendered_scene_frame(curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text, curr_badge)
+                    frame = _get_rendered_scene_frame(
+                        curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text, curr_badge, curr_focal
+                    )
+                    emitted_frames += 1
+                    if show_progress_bar and is_vertical:
+                        frame = _draw_minimal_progress_bar(frame, emitted_frames / float(total_planned_frames), width, height)
                     proc.stdin.write(frame.tobytes())
 
                 # Transición fluida con la siguiente escena
                 if trans_frames > 0 and has_next:
-                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge = raw_scene_images[i + 1]
+                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_focal = raw_scene_images[i + 1]
                     for s in range(trans_frames):
                         f_cur = hold_frames + s
                         t_sec_cur = f_cur / float(render_fps)
                         p_cur = f_cur / float(max(1, scene_frames))
-                        end_curr = _get_rendered_scene_frame(curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text, curr_badge)
+                        end_curr = _get_rendered_scene_frame(
+                            curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text, curr_badge, curr_focal
+                        )
 
                         t_sec_next = s / float(render_fps)
                         p_next = (s / float(max(1, trans_frames))) * (t_dur / max(0.5, next_dur))
-                        start_next = _get_rendered_scene_frame(next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text, next_badge)
+                        start_next = _get_rendered_scene_frame(
+                            next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text, next_badge, next_focal
+                        )
 
                         raw_a = (s + 1) / float(trans_frames)
-                        alpha = raw_a * raw_a * (3.0 - 2.0 * raw_a)
-
-                        if transition == "crossfade":
-                            blended = Image.blend(end_curr, start_next, alpha)
-                        elif transition == "fade_black" and black_img:
-                            if alpha <= 0.5:
-                                blended = Image.blend(end_curr, black_img, alpha * 2.0)
-                            else:
-                                blended = Image.blend(black_img, start_next, (alpha - 0.5) * 2.0)
-                        elif transition == "fade_white" and white_img:
-                            if alpha <= 0.5:
-                                blended = Image.blend(end_curr, white_img, alpha * 2.0)
-                            else:
-                                blended = Image.blend(white_img, start_next, (alpha - 0.5) * 2.0)
-                        elif transition == "slide_left":
-                            blended = Image.new("RGB", (width, height))
-                            shift = int(round(width * alpha))
-                            blended.paste(end_curr, (-shift, 0))
-                            blended.paste(start_next, (width - shift, 0))
-                        else:
-                            blended = Image.blend(end_curr, start_next, alpha)
-
+                        blended = _render_transition_frame(
+                            end_curr=end_curr,
+                            start_next=start_next,
+                            transition=transition,
+                            raw_a=raw_a,
+                            width=width,
+                            height=height,
+                            black_img=black_img,
+                            white_img=white_img,
+                            light_leak_img=light_leak_img,
+                        )
+                        emitted_frames += 1
+                        if show_progress_bar and is_vertical:
+                            blended = _draw_minimal_progress_bar(
+                                blended, emitted_frames / float(total_planned_frames), width, height
+                            )
                         proc.stdin.write(blended.tobytes())
 
             proc.stdin.close()

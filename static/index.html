@@ -1967,8 +1967,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 Formato del Video
               </label>
               <select id="ytAspectRatio" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white">
-                <option value="16:9">📺 16:9 Full HD YouTube (1920×1080 · 30fps)</option>
-                <option value="9:16">📱 9:16 Full HD Shorts/TikTok (1080×1920 · 30fps)</option>
+                <option value="16:9">📺 16:9 Full HD YouTube (1920×1080 · hasta 60fps)</option>
+                <option value="9:16">📱 9:16 Full HD Shorts/TikTok (1080×1920 · hasta 60fps)</option>
               </select>
             </div>
 
@@ -1977,6 +1977,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 ✨ Transición entre Imágenes
               </label>
               <select id="ytTransition" onchange="if(document.getElementById('ytRenderTransition')) document.getElementById('ytRenderTransition').value = this.value;" class="w-full rounded-xl bg-slate-900 border border-indigo-500/50 px-3 py-2 text-xs text-white">
+                <option value="zoom_through">🚀 Zoom-Through Óptico (Inmersión Cine ★ NUEVO)</option>
+                <option value="whip_pan">💨 Whip-Pan con Motion Blur (Dinámico ★ NUEVO)</option>
+                <option value="film_flash">🎞️ Light-Leak / Destello Cálido de Cine ★ NUEVO</option>
                 <option value="crossfade" selected>🔀 Disolución suave (Crossfade)</option>
                 <option value="fade_black">🌑 Fundido a negro (Cine)</option>
                 <option value="fade_white">⚪ Flash blanco (Storyboard)</option>
@@ -2020,9 +2023,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   onchange="if(document.getElementById('ytRenderSubtitleStyle')) document.getElementById('ytRenderSubtitleStyle').value = this.value;"
                   class="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
-                  <option value="hormozi_yellow" selected>🔥 Karaoke Viral Amarillo + Pop (Hormozi ★)</option>
-                  <option value="hormozi_cyan">💎 Karaoke Documental Cyan Neón + Pop</option>
-                  <option value="hormozi_green">⚡ Karaoke Verde Esmeralda + Pop</option>
+                  <option value="hormozi_yellow" selected>🔥 Karaoke Viral Amarillo + Glow (WordBoundary ★)</option>
+                  <option value="viral_pill">💊 Cápsula Dorada Activa + Glow (Submagic / Pro ★ NUEVO)</option>
+                  <option value="hormozi_cyan">💎 Karaoke Documental Cyan Neón + Glow</option>
+                  <option value="hormozi_green">⚡ Karaoke Verde Esmeralda + Glow</option>
                   <option value="cinematic_pop">🎬 Frases Cortas con Efecto Pop (Blanco Puro)</option>
                   <option value="classic_box">📺 Caja Clásica Oscura Tradicional</option>
                 </select>
@@ -2462,17 +2466,18 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <div>
                   <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">💬 Subtítulos Dinámicos</label>
                   <select id="ytRenderSubtitleStyle" onchange="if(document.getElementById('ytSubtitleStyle')) document.getElementById('ytSubtitleStyle').value = this.value;" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white">
-                    <option value="hormozi_yellow" selected>🔥 Karaoke Amarillo + Pop ★</option>
-                    <option value="hormozi_cyan">💎 Karaoke Cyan Neón + Pop</option>
-                    <option value="hormozi_green">⚡ Karaoke Verde + Pop</option>
+                    <option value="hormozi_yellow" selected>🔥 Karaoke Amarillo + Glow ★</option>
+                    <option value="viral_pill">💊 Cápsula Dorada Activa ★ NUEVO</option>
+                    <option value="hormozi_cyan">💎 Karaoke Cyan Neón + Glow</option>
+                    <option value="hormozi_green">⚡ Karaoke Verde + Glow</option>
                     <option value="cinematic_pop">🎬 Frases Cortas con Pop</option>
                     <option value="classic_box">📺 Caja Clásica Oscura</option>
                   </select>
                 </div>
                 <div>
-                  <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">🎥 Movimiento de Imagen</label>
+                  <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">🎥 Movimiento + Parallax 2.5D</label>
                   <select id="ytRenderCameraEffect" onchange="if(document.getElementById('ytCameraEffect')) document.getElementById('ytCameraEffect').value = this.value;" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white">
-                    <option value="living_ai_motion" selected>🌟 Escenas Vivas 2.5D (Barco que flota, agua que ondea, partículas y líneas vivas ★ NUEVO)</option>
+                    <option value="living_ai_motion" selected>🌟 Escenas Vivas 2.5D + Parallax + Smart Focus ★</option>
                     <option value="ken_burns_mix">✨ Cámara Viva Clásica (Zoom + Paneo)</option>
                     <option value="zoom_in_dramatic">🔍 Zoom-In Dramático</option>
                     <option value="pan_cinema">🎞️ Paneo Lateral Cine</option>
@@ -2492,19 +2497,26 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   </select>
                 </div>
                 <div>
-                  <label class="block text-[10px] font-bold uppercase tracking-wider text-indigo-300 mb-1">✨ Transición entre Escenas</label>
+                  <label class="block text-[10px] font-bold uppercase tracking-wider text-indigo-300 mb-1">✨ Transición &amp; Fluidez FPS</label>
                   <div class="flex items-center gap-1">
                     <select id="ytRenderTransition" onchange="if(document.getElementById('ytTransition')) document.getElementById('ytTransition').value = this.value;" class="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                      <option value="zoom_through">🚀 Zoom-Through ★</option>
+                      <option value="whip_pan">💨 Whip-Pan Blur ★</option>
+                      <option value="film_flash">🎞️ Light-Leak Cine ★</option>
                       <option value="crossfade" selected>🔀 Crossfade</option>
                       <option value="fade_black">🌑 Fundido Negro</option>
                       <option value="fade_white">⚪ Flash Blanco</option>
                       <option value="slide_left">⬅️ Slide</option>
                       <option value="none">✂️ Corte</option>
                     </select>
-                    <select id="ytRenderDuration" class="rounded-lg bg-slate-900 border border-slate-700 px-1.5 py-1.5 text-xs text-slate-300">
+                    <select id="ytRenderDuration" class="rounded-lg bg-slate-900 border border-slate-700 px-1.5 py-1.5 text-xs text-slate-300" title="Duración de la transición">
                       <option value="0.3">0.3s</option>
                       <option value="0.5" selected>0.5s</option>
                       <option value="0.8">0.8s</option>
+                    </select>
+                    <select id="ytRenderFps" class="rounded-lg bg-slate-900 border border-emerald-500/40 px-1.5 py-1.5 text-xs text-emerald-300 font-semibold" title="Fotogramas por segundo del video MP4">
+                      <option value="60" selected>60 FPS ★</option>
+                      <option value="30">30 FPS</option>
                     </select>
                   </div>
                 </div>
@@ -2530,9 +2542,17 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     <input id="ytBurnSubs" type="checkbox" checked class="rounded accent-indigo-500" />
                     Activar subtítulos en el video (.MP4)
                   </label>
-                  <label class="flex items-center gap-1.5 text-xs text-amber-200/90 cursor-pointer" title="Superpone tarjetas tipográficas limpias en Full HD con ubicaciones, fechas y cifras reales verificadas">
+                  <label class="flex items-center gap-1.5 text-xs text-amber-200/90 cursor-pointer" title="Superpone tarjetas tipográficas limpias en Full HD con ubicaciones, fechas y cifras reales con conteo animado">
                     <input id="ytShowContextBadges" type="checkbox" checked class="rounded accent-amber-500" />
-                    📍 Tarjetas Documentales HD (Ubicación/Cifras)
+                    📍 Tarjetas HD + Conteo Animado
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-emerald-200/90 cursor-pointer" title="Lienzo maestro 2K super-nítido, enfoque automático al protagonista, anti-banding y perfil Animation/Film">
+                    <input id="ytCinemaMastering" type="checkbox" checked class="rounded accent-emerald-500" />
+                    ✨ Lienzo 2K + Cinema Mastering
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-cyan-200/90 cursor-pointer" title="Muestra una barra de progreso luminosa minimalista en el borde inferior en videos verticales (Shorts)">
+                    <input id="ytShowProgressBar" type="checkbox" checked class="rounded accent-cyan-400" />
+                    📊 Barra Progreso (Shorts)
                   </label>
                   <input id="ytRenderBgMusicVol" type="hidden" value="0.14" />
                 </div>
@@ -4269,6 +4289,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const burnSubs = document.getElementById("ytBurnSubs").checked;
         const badgesEl = document.getElementById("ytShowContextBadges");
         const showContextBadges = badgesEl ? badgesEl.checked : true;
+        const cinemaEl = document.getElementById("ytCinemaMastering");
+        const cinemaMastering = cinemaEl ? cinemaEl.checked : true;
+        const progBarEl = document.getElementById("ytShowProgressBar");
+        const showProgressBar = progBarEl ? progBarEl.checked : true;
+        const fpsEl = document.getElementById("ytRenderFps");
+        const fps = fpsEl ? parseInt(fpsEl.value, 10) : (currentProject.fps || 60);
         const transEl = document.getElementById("ytRenderTransition");
         const durEl = document.getElementById("ytRenderDuration");
         const subStyleEl = document.getElementById("ytRenderSubtitleStyle") || document.getElementById("ytSubtitleStyle");
@@ -4289,6 +4315,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           body: JSON.stringify({
             burn_subtitles: burnSubs,
             show_context_badges: showContextBadges,
+            cinema_mastering: cinemaMastering,
+            show_progress_bar: showProgressBar,
+            fps,
             transition,
             transition_duration,
             subtitle_style,

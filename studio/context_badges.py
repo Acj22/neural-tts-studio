@@ -241,18 +241,101 @@ def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: i
     return canvas.resize((final_w, final_h), Image.Resampling.LANCZOS)
 
 
+def _interpolate_badge_number_text(value_txt: str, kind: str, progress: float) -> str:
+    """Anima el conteo numérico (Number Roll-Up) hacia la cifra documental verificada."""
+    p = max(0.0, min(1.0, float(progress)))
+    if p >= 0.995:
+        return value_txt
+
+    m = re.search(r"\d[\d.,]*", value_txt)
+    if not m:
+        return value_txt
+
+    num_str = m.group(0)
+    clean_digits = re.sub(r"[^\d]", "", num_str)
+    if not clean_digits:
+        return value_txt
+
+    target_val = int(clean_digits)
+    if target_val <= 1:
+        return value_txt
+
+    ease = 1.0 - (1.0 - p) ** 3
+    if kind == "date" and 1000 <= target_val <= 2100:
+        # En años históricos, contar los últimos 60 años (ej. 1460 -> 1520) para lectura cinematográfica
+        start_val = max(1, target_val - 60)
+        cur_val = int(round(start_val + (target_val - start_val) * ease))
+        formatted = str(cur_val)
+    else:
+        start_val = max(0, int(round(target_val * 0.08)))
+        cur_val = int(round(start_val + (target_val - start_val) * ease))
+        if "," in num_str and len(clean_digits) >= 4:
+            formatted = f"{cur_val:,}"
+        elif "." in num_str and len(clean_digits) >= 4:
+            formatted = f"{cur_val:,}".replace(",", ".")
+        else:
+            formatted = str(cur_val)
+
+    return value_txt[: m.start()] + formatted + value_txt[m.end() :]
+
+
+def build_animated_badge_sprites(badge: dict[str, str], video_width: int, video_height: int, steps: int = 14) -> list[Image.Image]:
+    """Pre-renderiza una secuencia ligera de sprites para animar el conteo de cifras (Number Roll-Up)
+    a 30/60 FPS con cero costo durante el bucle de codificación de video."""
+    final_sprite = render_badge_sprite(badge, video_width, video_height)
+    val = badge.get("value", "")
+    if not re.search(r"\d", val):
+        return [final_sprite]
+
+    kind = badge.get("kind", "metric")
+    frames: list[Image.Image] = []
+    last_txt = None
+    last_img = final_sprite
+    for s in range(steps):
+        prog = s / float(max(1, steps - 1))
+        anim_txt = _interpolate_badge_number_text(val, kind, prog)
+        if anim_txt == val:
+            img_s = final_sprite
+        elif anim_txt == last_txt:
+            img_s = last_img
+        else:
+            b_copy = dict(badge)
+            b_copy["value"] = anim_txt
+            img_s = render_badge_sprite(b_copy, video_width, video_height)
+            last_txt = anim_txt
+            last_img = img_s
+        frames.append(img_s)
+    frames[-1] = final_sprite
+    return frames
+
+
 def overlay_badge_on_frame(
     frame_rgb: Image.Image,
-    sprite_rgba: Image.Image,
+    sprite_rgba: Any,
     t_sec: float,
     scene_dur: float,
     video_width: int,
     video_height: int,
 ) -> Image.Image:
-    """Superpone la tarjeta con animación fluida de entrada (slide + fade-in) y salida (fade-out)."""
-    start_t = 0.22
-    end_t = min(max(1.8, scene_dur - 0.25), 3.15)
+    """Superpone la tarjeta con animación fluida de entrada (slide + fade-in), conteo numérico (Number Roll-Up)
+    y salida suave (fade-out). Acepta tanto un sprite RGBA único como una lista pre-renderizada de Roll-Up."""
+    start_t = 0.20
+    end_t = min(max(1.85, scene_dur - 0.25), 3.25)
     if t_sec < start_t or t_sec > end_t:
+        return frame_rgb
+
+    if isinstance(sprite_rgba, list) and len(sprite_rgba) > 0:
+        if len(sprite_rgba) == 1:
+            active_sprite = sprite_rgba[0]
+        else:
+            roll_dur = 0.64
+            roll_p = max(0.0, min(1.0, (t_sec - start_t) / roll_dur))
+            idx_s = min(len(sprite_rgba) - 1, int(round(roll_p * (len(sprite_rgba) - 1))))
+            active_sprite = sprite_rgba[idx_s]
+    else:
+        active_sprite = sprite_rgba
+
+    if active_sprite is None:
         return frame_rgb
 
     fade_in_dur = 0.28
@@ -280,11 +363,11 @@ def overlay_badge_on_frame(
     pos_y = base_y
 
     if opacity < 0.99:
-        r, g, b, a = sprite_rgba.split()
+        r, g, b, a = active_sprite.split()
         a = a.point(lambda px: int(px * opacity))
         cur_sprite = Image.merge("RGBA", (r, g, b, a))
     else:
-        cur_sprite = sprite_rgba
+        cur_sprite = active_sprite
 
     out = frame_rgb.copy()
     out.paste(cur_sprite, (pos_x, pos_y), mask=cur_sprite)

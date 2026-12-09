@@ -744,13 +744,16 @@ class SettingsRequest(BaseModel):
 class RenderVideoRequest(BaseModel):
     burn_subtitles: bool = Field(True, description="Incrustar subtítulos en el video MP4")
     show_context_badges: bool = Field(True, description="Mostrar tarjetas documentales limpias de ubicación, año y cifras clave")
-    transition: str = Field("crossfade", description="Tipo de transición: 'crossfade', 'fade_black', 'fade_white', 'slide_left', 'none'")
+    transition: str = Field("crossfade", description="Tipo de transición: 'crossfade', 'zoom_through', 'whip_pan', 'film_flash', 'fade_black', 'fade_white', 'slide_left', 'none'")
     transition_duration: float = Field(0.5, ge=0.1, le=1.5, description="Duración de la transición en segundos")
     subtitle_style: str = Field("hormozi_yellow", description="Estilo de subtítulos dinámicos")
     camera_effect: str = Field("living_ai_motion", description="Efecto de cámara o micro-animación en cada escena")
     bg_music: str = Field("doc_mystery", description="Música de fondo sin copyright")
     bg_music_volume: float = Field(0.14, ge=0.0, le=0.55, description="Volumen de música de fondo")
     custom_music_b64: Optional[str] = Field(None, description="Música personalizada opcional en base64")
+    fps: int = Field(60, ge=24, le=60, description="Fotogramas por segundo del video (30 o 60 FPS)")
+    cinema_mastering: bool = Field(True, description="Acabado Cinema Mastering + Lienzo 2K + Enfoque Inteligente al Sujeto")
+    show_progress_bar: bool = Field(True, description="Barra de progreso luminosa minimalista en el borde inferior para Shorts")
 
 
 def _decode_b64_image(b64_str: str) -> bytes:
@@ -812,30 +815,36 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
-def apply_studio_voice_mastering(samples: np.ndarray, sr: int = 24000) -> np.ndarray:
+def apply_studio_voice_mastering(
+    samples: np.ndarray,
+    sr: int = 24000,
+    return_trim_offset: bool = False,
+) -> Any:
     """Cadena DSP de estudio ('Shure SM7B Broadcast Warmth & De-Esser'):
     1. Recorta silencios muertos al inicio/final con micro-fade suave (evita cortes robóticos).
     2. Ecualización FFT: filtro paso-alto <65Hz, cuerpo cálido en 115-230Hz (+1.8dB),
        limpieza nasal en 420Hz (-1.2dB), presencia clara en 3.2kHz (+1.0dB) y De-Esser en 6.5-10.5kHz (-3.0dB).
     3. Saturación suave de tubo/cinta (soft-knee tanh) y normalización uniforme de volumen."""
     if samples is None or len(samples) < 400:
-        return samples
+        return (samples, 0.0) if return_trim_offset else samples
     arr = np.asarray(samples, dtype=np.float32)
     if arr.ndim > 1:
         arr = arr.mean(axis=1)
 
     # 1. Recorte de silencio muerto en extremos (conservando 30ms de aire natural)
+    trim_start_sec = 0.0
     abs_arr = np.abs(arr)
     active_idx = np.where(abs_arr > 0.0035)[0]
     if len(active_idx) > 100:
         pad = int(sr * 0.03)
         start_i = max(0, int(active_idx[0]) - pad)
         end_i = min(len(arr), int(active_idx[-1]) + pad)
+        trim_start_sec = float(start_i) / float(max(1, sr))
         arr = arr[start_i:end_i]
 
     n = len(arr)
     if n < 400:
-        return arr
+        return (arr, trim_start_sec) if return_trim_offset else arr
 
     # 2. Ecualización de estudio + De-Esser en dominio de frecuencia
     freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
@@ -880,7 +889,59 @@ def apply_studio_voice_mastering(samples: np.ndarray, sr: int = 24000) -> np.nda
     except Exception:
         pass
 
-    return processed
+    return (processed, trim_start_sec) if return_trim_offset else processed
+
+
+def _align_original_tokens_with_word_boundaries(
+    original_text: str,
+    raw_boundaries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Empareja los tokens originales del guion (conservando ¿?, ¡!, comas y tildes)
+    con las marcas de tiempo exactas al milisegundo emitidas por WordBoundary de Edge Neural."""
+    orig_tokens = [tok for tok in (original_text or "").strip().split() if tok]
+    if not orig_tokens or not raw_boundaries:
+        return []
+
+    def _norm(s: str) -> str:
+        return re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ]", "", s).lower()
+
+    aligned: list[dict[str, Any]] = []
+    b_idx = 0
+    n_b = len(raw_boundaries)
+
+    for tok in orig_tokens:
+        norm_tok = _norm(tok)
+        if b_idx >= n_b:
+            last_end = aligned[-1]["end"] if aligned else 0.0
+            aligned.append({"word": tok, "start": last_end, "end": last_end + 0.12})
+            continue
+
+        # Buscar coincidencia exacta o prefijo en una ventana corta de WordBoundary
+        matched_i = None
+        for look in range(b_idx, min(n_b, b_idx + 4)):
+            nb = _norm(str(raw_boundaries[look].get("text", "")))
+            if nb and norm_tok and (nb == norm_tok or norm_tok.startswith(nb) or nb.startswith(norm_tok)):
+                matched_i = look
+                break
+
+        if matched_i is None:
+            matched_i = b_idx
+
+        start_s = float(raw_boundaries[matched_i]["start"])
+        end_s = float(raw_boundaries[matched_i]["end"])
+
+        # Caso especial: "%" se pronuncia "por ciento" (2 eventos WordBoundary para 1 token "99%")
+        if "%" in tok and matched_i + 2 < n_b:
+            next1 = _norm(str(raw_boundaries[matched_i + 1].get("text", "")))
+            next2 = _norm(str(raw_boundaries[matched_i + 2].get("text", "")))
+            if next1 == "por" and next2.startswith("cient"):
+                end_s = float(raw_boundaries[matched_i + 2]["end"])
+                matched_i += 2
+
+        aligned.append({"word": tok, "start": round(start_s, 4), "end": round(max(start_s + 0.04, end_s), 4)})
+        b_idx = matched_i + 1
+
+    return aligned
 
 
 def _synthesize_with_edge_neural(
@@ -889,9 +950,11 @@ def _synthesize_with_edge_neural(
     speed: float = 1.0,
     pitch_hz: int = 1,
     volume: str = "+15%",
-) -> tuple[np.ndarray, int]:
-    """Sintetiza voz ultra-natural y expresiva con Microsoft Edge Neural HD."""
+    return_word_timings: bool = False,
+) -> Any:
+    """Sintetiza voz ultra-natural y expresiva con Microsoft Edge Neural HD y captura WordBoundary exactos."""
     import asyncio
+    import inspect
     import edge_tts
 
     target_voice = voice_id if voice_id in EDGE_NEURAL_VOICE_CATALOG else "es-MX-JorgeNeural"
@@ -902,31 +965,54 @@ def _synthesize_with_edge_neural(
     pitch_str = f"{pitch_val:+d}Hz"
 
     clean_text = enhance_spanish_prosody_for_youtube(text, for_local_onnx=False, expressive_mode=True)
+    supports_boundary = "boundary" in inspect.signature(edge_tts.Communicate.__init__).parameters
 
-    async def _run_edge() -> bytes:
+    async def _run_edge() -> tuple[bytes, list[dict[str, Any]]]:
         last_err: Optional[Exception] = None
         for attempt in range(1, 6):
             try:
-                comm = edge_tts.Communicate(clean_text, target_voice, rate=rate_str, pitch=pitch_str, volume=volume)
+                comm_kwargs: dict[str, Any] = {
+                    "rate": rate_str,
+                    "pitch": pitch_str,
+                    "volume": volume,
+                }
+                if supports_boundary:
+                    comm_kwargs["boundary"] = "WordBoundary"
+                comm = edge_tts.Communicate(clean_text, target_voice, **comm_kwargs)
                 audio_buf = bytearray()
+                boundaries: list[dict[str, Any]] = []
                 async for chunk in comm.stream():
-                    if chunk.get("type") == "audio":
+                    ctype = chunk.get("type")
+                    if ctype == "audio":
                         audio_buf.extend(chunk["data"])
+                    elif ctype == "WordBoundary":
+                        off_s = float(chunk.get("offset", 0)) / 1e7
+                        dur_s = float(chunk.get("duration", 0)) / 1e7
+                        boundaries.append(
+                            {
+                                "text": str(chunk.get("text", "")),
+                                "start": off_s,
+                                "end": off_s + max(0.03, dur_s),
+                            }
+                        )
                 if audio_buf:
-                    return bytes(audio_buf)
+                    return bytes(audio_buf), boundaries
             except Exception as exc:
                 last_err = exc
             await asyncio.sleep(0.45 * attempt)
         if last_err is not None:
             raise last_err
-        return b""
+        return b"", []
 
     box: list[Optional[bytes]] = [None]
+    bounds_box: list[list[dict[str, Any]]] = [[]]
     err_box: list[Optional[Exception]] = [None]
 
     def _thread_target():
         try:
-            box[0] = asyncio.run(_run_edge())
+            audio_b, b_list = asyncio.run(_run_edge())
+            box[0] = audio_b
+            bounds_box[0] = b_list
         except Exception as e:
             err_box[0] = e
 
@@ -943,7 +1029,62 @@ def _synthesize_with_edge_neural(
     samples, sr = sf.read(io.BytesIO(box[0]), dtype="float32")
     if samples.ndim > 1:
         samples = samples.mean(axis=1)
-    return samples.astype(np.float32), int(sr)
+    out_samples = samples.astype(np.float32)
+    if return_word_timings:
+        aligned_words = _align_original_tokens_with_word_boundaries(text, bounds_box[0])
+        return out_samples, int(sr), aligned_words
+    return out_samples, int(sr)
+
+
+def _synthesize_segment_with_word_timings(
+    text: str,
+    engine: str = "edge",
+    voice_id: str = "es-MX-JorgeNeural",
+    lang: Optional[str] = None,
+    speed: float = 1.0,
+    sentence_pause: float = 0.15,
+    noise_scale: float = 0.667,
+    pitch_hz: int = 1,
+    studio_mastering: bool = True,
+) -> tuple[np.ndarray, int, list[dict[str, Any]]]:
+    """Sintetiza un segmento de escena devolviendo (samples, sample_rate, word_timings_relativos_al_audio)."""
+    if engine == "edge":
+        try:
+            samples, sr, word_timings = _synthesize_with_edge_neural(
+                text=text,
+                voice_id=voice_id,
+                speed=speed,
+                pitch_hz=pitch_hz,
+                return_word_timings=True,
+            )
+            trim_sec = 0.0
+            if studio_mastering:
+                samples, trim_sec = apply_studio_voice_mastering(samples, sr, return_trim_offset=True)
+            dur_after = len(samples) / float(max(1, sr))
+            adjusted: list[dict[str, Any]] = []
+            for wt in word_timings:
+                st = max(0.0, float(wt["start"]) - trim_sec)
+                en = min(dur_after, max(st + 0.035, float(wt["end"]) - trim_sec))
+                adjusted.append({"word": wt["word"], "start": round(st, 4), "end": round(en, 4)})
+            return samples, sr, adjusted
+        except Exception as exc:
+            print(f"Aviso: fallo temporal en Edge Neural HD ({exc}), usando Kokoro local como respaldo...")
+            engine = "kokoro"
+            if voice_id not in KOKORO_VOICE_CATALOG:
+                voice_id = "es_m_mateo"
+
+    samples, sr = _synthesize_segment_samples(
+        text=text,
+        engine=engine,
+        voice_id=voice_id,
+        lang=lang,
+        speed=speed,
+        sentence_pause=sentence_pause,
+        noise_scale=noise_scale,
+        pitch_hz=pitch_hz,
+        studio_mastering=studio_mastering,
+    )
+    return samples, sr, []
 
 
 def _synthesize_segment_samples(
@@ -1137,7 +1278,7 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
             base_pause=req.sentence_pause,
             dynamic_enabled=req.studio_mastering,
         )
-        samples, sample_rate = _synthesize_segment_samples(
+        samples, sample_rate, sc_word_timings = _synthesize_segment_with_word_timings(
             text=sc_text,
             engine=req.engine,
             voice_id=req.voice,
@@ -1148,11 +1289,13 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
             pitch_hz=sc_pitch,
             studio_mastering=req.studio_mastering,
         )
+        lead_trim_sec = 0.0
         if idx == 1 and len(samples) > 400:
             # Ataque inmediato en el Hook (recortar aire inicial a <8ms para atrapar en el segundo 0.0)
             active_h = np.where(np.abs(samples) > 0.008)[0]
             if len(active_h) > 10:
                 lead_keep = max(0, int(active_h[0]) - int(sample_rate * 0.008))
+                lead_trim_sec = float(lead_keep) / float(max(1, sample_rate))
                 samples = samples[lead_keep:]
 
         parts_sc = []
@@ -1171,10 +1314,17 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
         end_sec = round(current_time_sec + dur_sec, 3)
         current_time_sec = end_sec
 
+        final_word_timings = []
+        for wt in sc_word_timings:
+            wst = max(0.0, float(wt["start"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0))
+            wen = min(dur_sec, max(wst + 0.035, float(wt["end"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0)))
+            final_word_timings.append({"word": wt["word"], "start": round(wst, 4), "end": round(wen, 4)})
+
         sc["start_sec"] = start_sec
         sc["end_sec"] = end_sec
         sc["duration_sec"] = dur_sec
         sc["narrative_role"] = sc_role
+        sc["word_timings"] = final_word_timings
         sc["timestamp_label"] = f"{format_mm_ss(start_sec)} → {format_mm_ss(end_sec)}"
         sc["audio_url"] = f"/projects/{project_id}/audio/scene_{idx:03d}.wav?t={cache_bust}"
 
@@ -1244,7 +1394,7 @@ def create_youtube_project(req: YouTubeProjectRequest):
             base_pause=req.sentence_pause,
             dynamic_enabled=req.studio_mastering,
         )
-        samples, sample_rate = _synthesize_segment_samples(
+        samples, sample_rate, sc_word_timings = _synthesize_segment_with_word_timings(
             text=sc_text,
             engine=req.engine,
             voice_id=req.voice,
@@ -1255,10 +1405,12 @@ def create_youtube_project(req: YouTubeProjectRequest):
             pitch_hz=sc_pitch,
             studio_mastering=req.studio_mastering,
         )
+        lead_trim_sec = 0.0
         if idx == 1 and len(samples) > 400:
             active_h = np.where(np.abs(samples) > 0.008)[0]
             if len(active_h) > 10:
                 lead_keep = max(0, int(active_h[0]) - int(sample_rate * 0.008))
+                lead_trim_sec = float(lead_keep) / float(max(1, sample_rate))
                 samples = samples[lead_keep:]
 
         parts_sc = []
@@ -1277,6 +1429,12 @@ def create_youtube_project(req: YouTubeProjectRequest):
         end_sec = round(current_time_sec + dur_sec, 3)
         current_time_sec = end_sec
 
+        final_word_timings = []
+        for wt in sc_word_timings:
+            wst = max(0.0, float(wt["start"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0))
+            wen = min(dur_sec, max(wst + 0.035, float(wt["end"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0)))
+            final_word_timings.append({"word": wt["word"], "start": round(wst, 4), "end": round(wen, 4)})
+
         scenes_meta.append(
             {
                 "index": idx,
@@ -1285,6 +1443,7 @@ def create_youtube_project(req: YouTubeProjectRequest):
                 "end_sec": end_sec,
                 "duration_sec": dur_sec,
                 "narrative_role": sc_role,
+                "word_timings": final_word_timings,
                 "timestamp_label": f"{format_mm_ss(start_sec)} → {format_mm_ss(end_sec)}",
                 "audio_url": f"/projects/{project_id}/audio/scene_{idx:03d}.wav",
                 "translated_en": "",
@@ -2277,6 +2436,10 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             bg_music_volume=req.bg_music_volume,
             custom_music_path=custom_music_file if custom_music_file.exists() else None,
             show_context_badges=req.show_context_badges,
+            fps=req.fps,
+            cinema_mastering=req.cinema_mastering,
+            show_progress_bar=req.show_progress_bar,
+            style_hint=f"{meta.get('style', '')} {meta.get('custom_style_prompt', '')}",
         )
 
         # Re-leer project.json fresco bajo lock para NO borrar imágenes que se hayan generado mientras se renderizaba el video
@@ -2289,6 +2452,9 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             fresh_meta["camera_effect"] = req.camera_effect
             fresh_meta["bg_music"] = req.bg_music
             fresh_meta["bg_music_volume"] = req.bg_music_volume
+            fresh_meta["fps"] = req.fps
+            fresh_meta["cinema_mastering"] = req.cinema_mastering
+            fresh_meta["show_progress_bar"] = req.show_progress_bar
             fresh_meta["video_url"] = f"/projects/{project_id}/video_youtube.mp4?t={int(time.time())}"
             create_project_zip(proj_dir, fresh_meta)
             meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
