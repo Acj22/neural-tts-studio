@@ -725,6 +725,20 @@ class SceneImageRequest(BaseModel):
     only_if_missing: bool = Field(False, description="True para conservar intacta la imagen si ya existe en disco")
 
 
+class UpdateSceneTextRequest(BaseModel):
+    text: str = Field(..., min_length=2, max_length=1200, description="Nuevo texto de narración para esta escena")
+    refresh_prompt: bool = Field(True, description="Actualizar también el prompt visual sugerido para esta escena")
+
+
+class UploadSceneImageRequest(BaseModel):
+    image_b64: str = Field(..., description="Imagen subida manualmente en base64 para esta escena")
+
+
+class GenerateThumbnailRequest(BaseModel):
+    hook_text: Optional[str] = Field(None, max_length=60, description="Texto corto de 2 a 4 palabras para la miniatura")
+    scene_index: Optional[int] = Field(None, description="Número de escena a usar como fondo (o automático)")
+
+
 class SettingsRequest(BaseModel):
     provider: Optional[str] = Field(None, description="Motor de imágenes: 'auto', 'gemini_pro', 'gemini', 'runware', 'together', 'fal', 'hf_dev', 'hf_fast', 'pollinations'")
     gemini_api_key: Optional[str] = Field(None, description="API Key gratuita de Google AI Studio")
@@ -1668,12 +1682,72 @@ def get_youtube_script_search_catalog():
     return {"categories": YOUTUBE_SEARCH_CATEGORIES}
 
 
+def _collect_created_project_keywords() -> list[set[str]]:
+    """Extrae huellas léxicas de los proyectos ya creados en disco para detectar qué temas sugeridos ya hizo el creador."""
+    stop_w = {
+        "el", "la", "los", "las", "un", "una", "de", "del", "en", "por", "que", "qué", "como", "cómo",
+        "para", "con", "sin", "sus", "tus", "mas", "más", "sobre", "este", "esta", "pero", "donde",
+        "cuando", "existe", "existen", "parece", "parecen", "mexico", "méxico", "cuerpo", "humano",
+    }
+    fingerprints: list[set[str]] = []
+    if not PROJECTS_DIR.exists():
+        return fingerprints
+    for pdir in PROJECTS_DIR.iterdir():
+        if not (pdir.is_dir() and pdir.name.startswith("yt_")):
+            continue
+        mfile = pdir / "project.json"
+        if not mfile.exists():
+            continue
+        try:
+            data = json.loads(mfile.read_text(encoding="utf-8"))
+            scenes = data.get("scenes") or []
+            sample_txt = " ".join((s.get("text") or "") for s in scenes[:5]).lower()
+            toks = {t for t in re.findall(r"\b[a-záéíóúüñ]{4,}\b", sample_txt) if t not in stop_w}
+            if len(toks) >= 3:
+                fingerprints.append(toks)
+        except Exception:
+            continue
+    return fingerprints
+
+
+def _is_topic_already_created(topic_title: str, fingerprints: list[set[str]]) -> bool:
+    if not topic_title or not fingerprints:
+        return False
+    stop_w = {
+        "el", "la", "los", "las", "un", "una", "de", "del", "en", "por", "que", "qué", "como", "cómo",
+        "para", "con", "sin", "sus", "tus", "mas", "más", "sobre", "este", "esta", "pero", "donde",
+        "cuando", "existe", "existen", "parece", "parecen", "mexico", "méxico", "cuerpo", "humano",
+    }
+    t_toks = {t for t in re.findall(r"\b[a-záéíóúüñ]{4,}\b", topic_title.lower()) if t not in stop_w}
+    if len(t_toks) < 2:
+        return False
+    threshold = 2 if len(t_toks) <= 4 else 3
+    for fp in fingerprints:
+        if len(t_toks & fp) >= threshold:
+            return True
+    return False
+
+
 @app.get("/api/topics/diverse")
 def get_diverse_topics_endpoint(category: Optional[str] = None, count: int = 8, refresh: bool = False):
-    """Devuelve una lista variada y no repetitiva de temas documentados, consultando Wikipedia en vivo si refresh=True."""
+    """Devuelve una lista variada de temas priorizando ideas frescas que el creador aún no ha convertido en proyecto."""
     from studio.dynamic_topic_service import get_diverse_topics
-    topics = get_diverse_topics(category=category, count=count, refresh=refresh)
-    return {"status": "success", "topics": topics}
+    # Pedimos unos cuantos temas extra para poder priorizar los NO creados al inicio
+    raw_topics = get_diverse_topics(category=category, count=max(count + 6, 14), refresh=refresh)
+    fingerprints = _collect_created_project_keywords()
+    fresh_list = []
+    used_list = []
+    for item in raw_topics:
+        title_str = item.get("title", "") if isinstance(item, dict) else str(item)
+        already = _is_topic_already_created(title_str, fingerprints)
+        obj = dict(item) if isinstance(item, dict) else {"title": title_str}
+        obj["already_created"] = already
+        if already:
+            used_list.append(obj)
+        else:
+            fresh_list.append(obj)
+    ordered = (fresh_list + used_list)[:count]
+    return {"status": "success", "topics": ordered}
 
 
 @app.get("/api/topics/categories")
@@ -1718,6 +1792,226 @@ def get_project_endpoint(project_id: str):
         if _sync_project_images_from_disk(proj_dir, meta):
             meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         return meta
+
+
+@app.post("/api/project/{project_id}/scene/{scene_index}/update-text")
+def update_single_scene_text_endpoint(project_id: str, scene_index: int, req: UpdateSceneTextRequest):
+    """Edita el texto de UNA SOLA escena, regenera únicamente su voz y WordBoundary,
+    recompone el audio maestro y recalcula los timestamps del proyecto CONSERVANDO TODAS las imágenes."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    new_text = req.text.strip()
+    if not new_text:
+        raise HTTPException(status_code=400, detail="El texto de la escena no puede estar vacío.")
+
+    with _get_project_meta_lock(project_id):
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        _sync_project_images_from_disk(proj_dir, meta)
+        scenes = meta.get("scenes") or []
+        target_sc = next((s for s in scenes if int(s.get("index", 0)) == scene_index), None)
+        if not target_sc:
+            raise HTTPException(status_code=404, detail="Escena no encontrada.")
+        engine_used = meta.get("engine") or "edge"
+        voice_used = meta.get("voice") or "es-MX-JorgeNeural"
+        total_sc = len(scenes)
+        style_key = meta.get("style") or "none"
+        custom_style = meta.get("custom_style_prompt") or ""
+        ref_desc = meta.get("ref_style_descriptor") or ""
+
+    # 1. Sintetizar únicamente la escena editada con prosodia dinámica y WordBoundary exactos
+    sc_speed, sc_pitch, pre_pause_s, post_pause_s, sc_role = _compute_scene_dynamic_prosody(
+        idx=scene_index,
+        total_scenes=total_sc,
+        sc_text=new_text,
+        base_speed=1.0,
+        base_pitch_hz=1,
+        base_pause=0.18,
+        dynamic_enabled=True,
+    )
+    samples, sample_rate, sc_word_timings = _synthesize_segment_with_word_timings(
+        text=new_text,
+        engine=engine_used,
+        voice_id=voice_used,
+        speed=sc_speed,
+        pitch_hz=sc_pitch,
+        studio_mastering=True,
+    )
+    lead_trim_sec = 0.0
+    if scene_index == 1 and len(samples) > 400:
+        active_h = np.where(np.abs(samples) > 0.008)[0]
+        if len(active_h) > 10:
+            lead_keep = max(0, int(active_h[0]) - int(sample_rate * 0.008))
+            lead_trim_sec = float(lead_keep) / float(max(1, sample_rate))
+            samples = samples[lead_keep:]
+
+    parts_sc = []
+    if pre_pause_s > 0.01:
+        parts_sc.append(np.zeros(int(sample_rate * pre_pause_s), dtype=np.float32))
+    parts_sc.append(samples)
+    parts_sc.append(np.zeros(int(sample_rate * post_pause_s), dtype=np.float32))
+    scene_full_samples = np.concatenate(parts_sc)
+
+    audio_dir = proj_dir / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    scene_wav_path = audio_dir / f"scene_{scene_index:03d}.wav"
+    sf.write(scene_wav_path, scene_full_samples, sample_rate, format="WAV", subtype="PCM_16")
+
+    new_dur_sec = round(len(scene_full_samples) / float(sample_rate), 3)
+    final_word_timings = []
+    for wt in sc_word_timings:
+        wst = max(0.0, float(wt["start"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0))
+        wen = min(new_dur_sec, max(wst + 0.035, float(wt["end"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0)))
+        final_word_timings.append({"word": wt["word"], "start": round(wst, 4), "end": round(wen, 4)})
+
+    # 2. Actualizar prompt visual de esa escena si se pidió refresh_prompt
+    new_translated_en: Optional[str] = None
+    if req.refresh_prompt:
+        sb_single = video_pipeline._generate_storyboard_descriptions_with_gemini_llm(
+            [new_text],
+            style_key=style_key,
+            custom_style_prompt=custom_style,
+            ref_style_descriptor=ref_desc,
+        )
+        if sb_single and len(sb_single) == 1:
+            new_translated_en = sb_single[0]
+        else:
+            new_translated_en = video_pipeline.translate_es_to_en(new_text)
+
+    # 3. Recomponer narracion_completa.wav desde los WAV individuales y recalcular timestamps bajo lock
+    cache_bust = int(time.time())
+    with _get_project_meta_lock(project_id):
+        fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        _sync_project_images_from_disk(proj_dir, fresh_meta)
+
+        master_chunks: list[np.ndarray] = []
+        master_sr = sample_rate
+        running_t = 0.0
+
+        for sc in fresh_meta.get("scenes", []):
+            idx_i = int(sc["index"])
+            wav_i = audio_dir / f"scene_{idx_i:03d}.wav"
+            if wav_i.exists():
+                arr_i, sr_i = sf.read(wav_i, dtype="float32")
+                if arr_i.ndim > 1:
+                    arr_i = arr_i.mean(axis=1)
+                if sr_i != master_sr and len(arr_i) > 10:
+                    # Re-muestreo lineal rápido si alguna escena antigua tenía otro sample rate
+                    new_len = int(round(len(arr_i) * (master_sr / float(sr_i))))
+                    arr_i = np.interp(
+                        np.linspace(0.0, 1.0, new_len, dtype=np.float32),
+                        np.linspace(0.0, 1.0, len(arr_i), dtype=np.float32),
+                        arr_i,
+                    ).astype(np.float32)
+                master_chunks.append(arr_i)
+                dur_i = round(len(arr_i) / float(master_sr), 3)
+            else:
+                dur_i = float(sc.get("duration_sec", 2.0))
+                master_chunks.append(np.zeros(int(master_sr * dur_i), dtype=np.float32))
+
+            st_i = round(running_t, 3)
+            en_i = round(running_t + dur_i, 3)
+            running_t = en_i
+
+            sc["start_sec"] = st_i
+            sc["end_sec"] = en_i
+            sc["duration_sec"] = dur_i
+            sc["timestamp_label"] = f"{format_mm_ss(st_i)} → {format_mm_ss(en_i)}"
+
+            if idx_i == scene_index:
+                sc["text"] = new_text
+                sc["narrative_role"] = sc_role
+                sc["word_timings"] = final_word_timings
+                sc["audio_url"] = f"/projects/{project_id}/audio/scene_{idx_i:03d}.wav?t={cache_bust}"
+                if new_translated_en:
+                    sc["translated_en"] = new_translated_en
+                    sc["image_prompt"] = build_scene_prompt(
+                        scene_text=new_text,
+                        style_key=style_key,
+                        custom_style_prompt=custom_style,
+                        ref_style_descriptor=ref_desc,
+                        translated_en=new_translated_en,
+                        timestamp_label=sc["timestamp_label"],
+                    )
+
+        full_master = np.concatenate(master_chunks) if master_chunks else np.zeros(2400, dtype=np.float32)
+        sf.write(proj_dir / "narracion_completa.wav", full_master, master_sr, format="WAV", subtype="PCM_16")
+
+        srt_txt = generate_srt_content(fresh_meta.get("scenes", []))
+        (proj_dir / "subtitulos_timestamps.srt").write_text(srt_txt, encoding="utf-8")
+
+        fresh_meta["total_duration_sec"] = round(running_t, 2)
+        fresh_meta["master_audio_url"] = f"/projects/{project_id}/narracion_completa.wav?t={cache_bust}"
+        fresh_meta["srt_url"] = f"/projects/{project_id}/subtitulos_timestamps.srt?t={cache_bust}"
+        meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return fresh_meta
+
+
+@app.post("/api/project/{project_id}/scene/{scene_index}/upload-image")
+def upload_single_scene_image_endpoint(project_id: str, scene_index: int, req: UploadSceneImageRequest):
+    """Permite subir o reemplazar manualmente la imagen de cualquier escena sin afectar las demás."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    try:
+        raw_bytes = _decode_b64_image(req.image_b64)
+        uploaded_im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Archivo de imagen no válido: {exc}") from exc
+
+    with _get_project_meta_lock(project_id):
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        target_w = int(meta.get("width", 1080))
+        target_h = int(meta.get("height", 1920))
+        target_sc = next((s for s in meta.get("scenes", []) if int(s.get("index", 0)) == scene_index), None)
+        if not target_sc:
+            raise HTTPException(status_code=404, detail="Escena no encontrada.")
+
+        fitted = video_pipeline._crop_and_resize_to_target(uploaded_im, target_w, target_h)
+        images_dir = proj_dir / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+        dest_img = images_dir / f"scene_{scene_index:03d}.png"
+        tmp_img = images_dir / f".tmp_upload_{scene_index:03d}_{uuid.uuid4().hex[:6]}.png"
+        fitted.save(tmp_img, format="PNG")
+        tmp_img.replace(dest_img)
+
+        ts = int(time.time())
+        target_sc["image_url"] = f"/projects/{project_id}/images/scene_{scene_index:03d}.png?t={ts}"
+        _sync_project_images_from_disk(proj_dir, meta)
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return target_sc
+
+
+@app.post("/api/project/{project_id}/thumbnail")
+def generate_project_thumbnail_endpoint(project_id: str, req: GenerateThumbnailRequest):
+    """Genera miniatura viral HD (1280x720) y portada de Short (1080x1920) listas para descargar."""
+    from studio.thumbnail_generator import generate_project_thumbnails
+
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    with _get_project_meta_lock(project_id):
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        _sync_project_images_from_disk(proj_dir, meta)
+        thumb_info = generate_project_thumbnails(
+            proj_dir=proj_dir,
+            meta=meta,
+            hook_text=req.hook_text,
+            scene_index=req.scene_index,
+        )
+        meta["thumbnail_hook"] = thumb_info["hook_text"]
+        meta["thumbnail_16_9_url"] = thumb_info["thumbnail_16_9_url"]
+        meta["cover_9_16_url"] = thumb_info["cover_9_16_url"]
+        meta["thumbnail_primary_url"] = thumb_info["primary_url"]
+        create_project_zip(proj_dir, meta)
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return thumb_info
 
 
 @app.post("/api/project/{project_id}/scene/{scene_index}/image")

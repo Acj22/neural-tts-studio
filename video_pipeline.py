@@ -1766,6 +1766,52 @@ def _detect_best_ass_font_name() -> str:
     return "Segoe UI Black"
 
 
+_SEMANTIC_DANGER_WORDS = {
+    "ciego", "ciegos", "ciega", "imposible", "jamás", "jamas", "nunca", "peligro", "peligroso",
+    "secreto", "secretos", "secreta", "oculto", "oculta", "ocultos", "destruye", "destruyen",
+    "corroe", "corroer", "ácido", "acido", "veneno", "letal", "silencio", "silenciosa",
+    "extremo", "extrema", "desapareció", "desaparecieron", "prohibido", "prohibida",
+    "error", "trampa", "rompe", "colapso", "colapsado", "extinción", "critico", "crítico",
+}
+
+_SEMANTIC_SCIENCE_OR_MEXICO_WORDS = {
+    "méxico", "mexico", "xochimilco", "oaxaca", "chihuahua", "yucatán", "yucatan", "chiapas",
+    "cdmx", "tenochtitlan", "tenochtitlán", "moctezuma", "ajolote", "cenote", "cenotes",
+    "cerebro", "corazón", "corazon", "hueso", "huesos", "esqueleto", "sangre", "nervioso",
+    "neuronas", "células", "celulas", "córnea", "cornea", "retina", "hígado", "higado",
+    "estómago", "estomago", "cerebelo", "oído", "oido", "oxígeno", "oxigeno",
+}
+
+_SEMANTIC_METRIC_UNITS = {
+    "metros", "kilómetros", "kilometros", "km", "años", "anos", "días", "dias", "horas",
+    "segundos", "milisegundos", "toneladas", "grados", "decibelios", "decibeles", "litros",
+    "millones", "mil", "ciento", "veces",
+}
+
+
+def _resolve_semantic_ass_highlight(token: str, default_color: str, full_semantic_mode: bool = False) -> tuple[str, int]:
+    """Determina el color ASS (&HAABBGGRR) y escala Pop según la semántica de la palabra:
+    - Cifras y unidades -> Verde Esmeralda / Oro con Pop 118%
+    - Contraste / Peligro / Impacto -> Rojo Coral vibrante (#FB7185 -> &H008571FB&) con Pop 116%
+    - Órganos / Regiones de México -> Cyan Neón (&H00F8BD38&) en modo semántico completo."""
+    clean_w = re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ%]", "", token or "").lower()
+    has_digit = any(ch.isdigit() for ch in token) or "%" in token
+
+    if has_digit or clean_w in _SEMANTIC_METRIC_UNITS:
+        # Verde esmeralda vibrante en modo semántico/amarillo, o amarillo oro si la base ya es verde
+        metric_col = "&H0080DE4A&" if default_color != "&H0080DE4A&" else "&H0015CCFA&"
+        return (metric_col, 118)
+
+    if clean_w in _SEMANTIC_DANGER_WORDS:
+        # Rojo coral vibrante (#FB7185 -> B=85, G=71, R=FB)
+        return ("&H008571FB&", 116)
+
+    if full_semantic_mode and clean_w in _SEMANTIC_SCIENCE_OR_MEXICO_WORDS:
+        return ("&H00F8BD38&", 115)
+
+    return (default_color, 113)
+
+
 def generate_ass_subtitles(
     scenes: list[dict[str, Any]],
     width: int = 1920,
@@ -1773,21 +1819,34 @@ def generate_ass_subtitles(
     subtitle_style: str = "hormozi_yellow",
 ) -> str:
     """Genera un archivo de subtítulos Advanced SubStation Alpha (.ASS) sincronizado al milisegundo con WordBoundary,
-    tipografía Extra-Bold moderna, halo/sombra suave multicapa (Layer 0 + Layer 1) y opción de Cápsula Activa."""
+    coloreado semántico inteligente, Zona Segura Oficial de YouTube Shorts/TikTok y doble capa Glow."""
     is_vertical = height > width
     font_family = _detect_best_ass_font_name()
-    font_size = int(height * 0.050) if not is_vertical else int(width * 0.064)
-    margin_v = int(height * 0.095) if not is_vertical else int(height * 0.165)
-    margin_h = int(width * 0.075)
+    font_size = int(height * 0.050) if not is_vertical else int(width * 0.062)
+
+    # Zona Segura Oficial de YouTube Shorts / TikTok:
+    # - Evita el cajón inferior de título/canal/música (~22% inferior en vertical)
+    # - Evita la columna derecha de iconos de Like/Comentarios/Compartir (~13% derecho en vertical)
+    if is_vertical:
+        margin_v = int(height * 0.218)
+        margin_l = int(width * 0.068)
+        margin_r = int(width * 0.132)
+    else:
+        margin_v = int(height * 0.095)
+        margin_l = int(width * 0.075)
+        margin_r = int(width * 0.075)
 
     # Colores en formato ASS (&HAABBGGRR)
     highlight_map = {
         "hormozi_yellow": "&H0015CCFA&",  # Amarillo vibrante (#FACC15)
+        "semantic_pro": "&H0015CCFA&",    # Multicolor Semántico Inteligente ★
         "hormozi_cyan": "&H00F8BD38&",    # Cyan neón (#38BDF8)
         "hormozi_green": "&H0080DE4A&",   # Verde esmeralda (#4ADE80)
         "viral_pill": "&H0015CCFA&",      # Cápsula dorada activa estilo Submagic/CapCut Pro
     }
     active_color = highlight_map.get(subtitle_style, "&H0015CCFA&")
+    use_semantic = subtitle_style in ("semantic_pro", "hormozi_yellow", "hormozi_cyan")
+    full_semantic = subtitle_style == "semantic_pro"
     base_white = "&H00FFFFFF&"
     dark_ink = "&H00140E0A&"
     base_outline = "&H00080808&"
@@ -1802,8 +1861,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: ViralGlow,{font_family},{font_size},&H40000000,&H40000000,&H68000000,&H00000000,-1,0,0,0,100,100,1.0,0,1,8.5,0.0,2,{margin_h},{margin_h},{margin_v},1
-Style: ViralSub,{font_family},{font_size},&H00FFFFFF,&H0015CCFA,&H00080808,&H78000000,-1,0,0,0,100,100,1.0,0,1,4.6,2.2,2,{margin_h},{margin_h},{margin_v},1
+Style: ViralGlow,{font_family},{font_size},&H40000000,&H40000000,&H68000000,&H00000000,-1,0,0,0,100,100,1.0,0,1,8.5,0.0,2,{margin_l},{margin_r},{margin_v},1
+Style: ViralSub,{font_family},{font_size},&H00FFFFFF,&H0015CCFA,&H00080808,&H78000000,-1,0,0,0,100,100,1.0,0,1,4.6,2.2,2,{margin_l},{margin_r},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -1900,16 +1959,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     for k, tok_obj in enumerate(grp):
                         token = str(tok_obj["word"])
                         if k == j:
+                            w_col, w_pop = (
+                                _resolve_semantic_ass_highlight(token, active_color, full_semantic_mode=full_semantic)
+                                if use_semantic
+                                else (active_color, 113)
+                            )
                             if subtitle_style == "viral_pill":
-                                # Cápsula luminosa redondeada con tinta oscura y micro-pop 110%
+                                pill_col, _ = _resolve_semantic_ass_highlight(token, active_color, full_semantic_mode=True)
                                 rendered_tokens.append(
-                                    f"{{\\c{dark_ink}\\3c{active_color}\\bord8.5\\blur0.8\\fscx110\\fscy110}}{token}"
+                                    f"{{\\c{dark_ink}\\3c{pill_col}\\bord8.5\\blur0.8\\fscx110\\fscy110}}{token}"
                                     f"{{\\c{base_white}\\3c{base_outline}\\bord4.6\\blur0\\fscx100\\fscy100}}"
                                 )
                             else:
-                                # Resaltado con micro-glow en el borde y escala 113%
                                 rendered_tokens.append(
-                                    f"{{\\c{active_color}\\fscx113\\fscy113}}{token}{{\\c{base_white}\\fscx100\\fscy100}}"
+                                    f"{{\\c{w_col}\\fscx{w_pop}\\fscy{w_pop}}}{token}{{\\c{base_white}\\fscx100\\fscy100}}"
                                 )
                         else:
                             rendered_tokens.append(token)
@@ -2756,6 +2819,8 @@ def render_project_video(
             "yuv420p",
             "-movflags",
             "+faststart",
+            "-af",
+            "loudnorm=I=-14:TP=-1.0:LRA=11",
             "-c:a",
             "aac",
             "-b:a",
@@ -2990,5 +3055,13 @@ def create_project_zip(project_dir: Path, meta: dict[str, Any]) -> Path:
         mp4_path = project_dir / "video_youtube.mp4"
         if mp4_path.exists():
             zf.write(mp4_path, arcname="video_youtube.mp4")
+
+        thumb_16_9 = project_dir / "miniatura_youtube_1280x720.png"
+        if thumb_16_9.exists():
+            zf.write(thumb_16_9, arcname="miniatura_youtube_1280x720.png")
+
+        cover_9_16 = project_dir / "portada_short_1080x1920.png"
+        if cover_9_16.exists():
+            zf.write(cover_9_16, arcname="portada_short_1080x1920.png")
 
     return zip_path

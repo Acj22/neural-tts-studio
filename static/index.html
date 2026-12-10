@@ -1754,12 +1754,21 @@
                   <span>🔍 Buscar y Generar Guion + Mejor Título</span>
                 </button>
                 <button
+                  id="btnYTOneClickScriptProject"
+                  type="button"
+                  onclick="generateScriptAndCreateProjectOneClick()"
+                  class="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 transition flex items-center gap-1.5"
+                  title="Genera el guion verificado y crea de inmediato todas las escenas con voz neuronal y prompts Stickman"
+                >
+                  <span>⚡ Guion + Crear Proyecto en 1 Clic</span>
+                </button>
+                <button
                   id="btnYTRandomScript"
                   type="button"
                   onclick="discoverRandomYTTopic()"
                   class="px-3.5 py-2.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 font-semibold text-xs transition flex items-center gap-1.5"
                 >
-                  <span>🎲 Descubrir Tema Viral Aleatorio de esta Categoría</span>
+                  <span>🎲 Sugerir Idea Fresca</span>
                 </button>
               </div>
               <label class="flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer bg-slate-950/70 px-2.5 py-1.5 rounded-lg border border-amber-500/30">
@@ -2028,8 +2037,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   onchange="if(document.getElementById('ytRenderSubtitleStyle')) document.getElementById('ytRenderSubtitleStyle').value = this.value;"
                   class="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
-                  <option value="hormozi_yellow" selected>🔥 Karaoke Viral Amarillo + Glow (WordBoundary ★)</option>
-                  <option value="viral_pill">💊 Cápsula Dorada Activa + Glow (Submagic / Pro ★ NUEVO)</option>
+                  <option value="hormozi_yellow" selected>🔥 Karaoke Viral Amarillo + Semántico + Zona Segura ★</option>
+                  <option value="semantic_pro">🎨 Semántico Multicolor (Cifras=Verde · Impacto=Coral · Zona Segura ★ NUEVO)</option>
+                  <option value="viral_pill">💊 Cápsula Dorada Activa + Glow (Submagic / Pro ★)</option>
                   <option value="hormozi_cyan">💎 Karaoke Documental Cyan Neón + Glow</option>
                   <option value="hormozi_green">⚡ Karaoke Verde Esmeralda + Glow</option>
                   <option value="cinematic_pop">🎬 Frases Cortas con Efecto Pop (Blanco Puro)</option>
@@ -2471,8 +2481,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <div>
                   <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">💬 Subtítulos Dinámicos</label>
                   <select id="ytRenderSubtitleStyle" onchange="if(document.getElementById('ytSubtitleStyle')) document.getElementById('ytSubtitleStyle').value = this.value;" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white">
-                    <option value="hormozi_yellow" selected>🔥 Karaoke Amarillo + Glow ★</option>
-                    <option value="viral_pill">💊 Cápsula Dorada Activa ★ NUEVO</option>
+                    <option value="hormozi_yellow" selected>🔥 Karaoke Amarillo + Semántico ★</option>
+                    <option value="semantic_pro">🎨 Semántico Multicolor + Zona Segura ★ NUEVO</option>
+                    <option value="viral_pill">💊 Cápsula Dorada Activa ★</option>
                     <option value="hormozi_cyan">💎 Karaoke Cyan Neón + Glow</option>
                     <option value="hormozi_green">⚡ Karaoke Verde + Glow</option>
                     <option value="cinematic_pop">🎬 Frases Cortas con Pop</option>
@@ -2581,6 +2592,48 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 </a>
               </div>
               <video id="ytVideoPlayer" controls class="w-full max-h-[460px] rounded-xl bg-black border border-slate-800"></video>
+            </div>
+
+            <!-- 🖼️ Estudio Automático de Miniatura Viral HD (1280x720 + Portada Short 1080x1920) -->
+            <div class="pt-3 border-t border-slate-800 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                  <span>🖼️ Miniatura Viral HD (1280×720) y Portada de Short (1080×1920)</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    id="ytThumbCustomHookInput"
+                    type="text"
+                    maxlength="42"
+                    placeholder="Texto corto (ej: ¡ESTÁN VIVOS! o automático)"
+                    class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 w-56 focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    id="btnGenYTThumbnail"
+                    onclick="generateCurrentProjectThumbnail()"
+                    class="px-3.5 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-500/40 text-amber-200 font-bold text-xs transition"
+                  >
+                    🖼️ Generar Miniatura HD
+                  </button>
+                </div>
+              </div>
+              <div id="ytThumbResultBox" class="hidden grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                <div class="sm:col-span-7">
+                  <img id="ytThumbPreviewImg" src="" alt="Miniatura generada" class="w-full max-h-48 object-contain rounded-lg border border-slate-700 bg-slate-900" />
+                </div>
+                <div class="sm:col-span-5 space-y-2 text-xs">
+                  <div class="text-slate-300 font-semibold">Descarga directa lista para YouTube:</div>
+                  <div class="flex flex-col gap-2">
+                    <a id="ytThumb16x9Link" href="#" download="miniatura_youtube_1280x720.png" class="px-3 py-2 rounded-lg bg-amber-500 text-slate-950 font-bold text-center hover:bg-amber-400 transition">
+                      ⬇ Miniatura YouTube (1280×720)
+                    </a>
+                    <a id="ytThumb9x16Link" href="#" download="portada_short_1080x1920.png" class="px-3 py-2 rounded-lg bg-indigo-500/30 border border-indigo-500/40 text-indigo-100 font-semibold text-center hover:bg-indigo-500/45 transition">
+                      ⬇ Portada Short / TikTok (1080×1920)
+                    </a>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -3504,12 +3557,20 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    window.currentYTTopicsObjects = [];
+
     function discoverRandomYTTopic() {
       const catEl = document.getElementById("ytSearchCategory");
       const category = catEl ? catEl.value : "datos_mexico";
-      const pool = (window.currentYTTopicsList && window.currentYTTopicsList.length)
-        ? window.currentYTTopicsList
-        : (YT_SEARCH_SUGGESTIONS[category] || YT_SEARCH_SUGGESTIONS.datos_mexico || []);
+      const objPool = (window.currentYTTopicsObjects && window.currentYTTopicsObjects.length)
+        ? window.currentYTTopicsObjects
+        : [];
+      const freshOnly = objPool.filter(o => !o.already_created).map(o => o.title);
+      const pool = freshOnly.length
+        ? freshOnly
+        : ((window.currentYTTopicsList && window.currentYTTopicsList.length)
+            ? window.currentYTTopicsList
+            : (YT_SEARCH_SUGGESTIONS[category] || YT_SEARCH_SUGGESTIONS.datos_mexico || []));
       const current = (document.getElementById("ytSearchQueryInput")?.value || "").trim();
       const candidates = pool.filter(t => t !== current);
       const chosen = (candidates.length ? candidates : pool)[Math.floor(Math.random() * (candidates.length ? candidates.length : pool.length))];
@@ -3519,8 +3580,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const btnRandom = document.getElementById("btnYTRandomScript");
       if (btnRandom) {
         const orig = btnRandom.innerHTML;
-        btnRandom.innerHTML = "<span>✨ ¡Tema listo! Haz clic en 'Buscar y Generar'</span>";
-        setTimeout(() => { btnRandom.innerHTML = orig; }, 2200);
+        btnRandom.innerHTML = "<span>✨ ¡Idea fresca lista!</span>";
+        setTimeout(() => { btnRandom.innerHTML = orig; }, 2000);
       }
     }
 
@@ -3528,11 +3589,13 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const pillsBox = document.getElementById("ytSuggestedTopicsPills");
       if (!pillsBox) return;
       pillsBox.innerHTML = "";
+      window.currentYTTopicsObjects = topics.map(it => typeof it === "object" ? it : { title: it, already_created: false });
       const currentQuery = (document.getElementById("ytSearchQueryInput")?.value || "").trim().toLowerCase();
 
       topics.forEach((item) => {
         const topic = typeof item === "object" ? (item.title || "") : item;
         const icon = typeof item === "object" && item.icon ? item.icon : "•";
+        const alreadyCreated = Boolean(typeof item === "object" && item.already_created);
         if (!topic) return;
 
         const isSelected = currentQuery && currentQuery === topic.toLowerCase();
@@ -3541,9 +3604,14 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         btn.setAttribute("data-topic", topic);
         btn.className = isSelected
           ? "px-2.5 py-1 rounded-lg bg-amber-500/25 border border-amber-400 text-amber-200 text-[11px] font-semibold transition shadow-sm shadow-amber-500/20 flex items-center gap-1 text-left"
-          : "px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left";
-        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span>`;
-        btn.title = topic;
+          : (alreadyCreated
+              ? "px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-emerald-500/30 text-[11px] text-slate-400 hover:text-slate-200 transition flex items-center gap-1 text-left"
+              : "px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left");
+        const createdTag = alreadyCreated
+          ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold shrink-0">✅ Ya creado</span>`
+          : "";
+        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${createdTag}`;
+        btn.title = alreadyCreated ? `${topic} (Ya tienes un proyecto sobre este tema)` : topic;
         btn.onclick = () => {
           selectYTTopic(topic);
         };
@@ -3933,32 +4001,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (fullAuto) {
           const btnRenderMid = document.getElementById("btnRenderMP4");
           if (btnRenderMid) btnRenderMid.disabled = true;
-          isGeneratingYTImages = true;
-          _setBatchImageButtonsDisabled(true);
-          const totalScenes = currentProject.scenes.length;
-          let consecutiveFails = 0;
-          try {
-            for (let i = 0; i < totalScenes; i++) {
-              const sc = currentProject.scenes[i];
-              if (sc.image_url) continue;
-              const pct = 25 + ((i / totalScenes) * 55);
-              setYTProgress(true, `Paso 2: Generando imagen IA para Escena ${sc.index} de ${totalScenes} [${sc.timestamp_label}]...`, pct);
-              const ok = await generateSceneImage(sc.index, false, true);
-              if (ok) {
-                consecutiveFails = 0;
-              } else {
-                consecutiveFails++;
-                const curErr = (errBox.textContent || "").toLowerCase();
-                if (consecutiveFails >= 2 || curErr.includes("1psidts") || curErr.includes("batchexecute") || curErr.includes("sincronizar sesión") || curErr.includes("cookies")) {
-                  break;
-                }
-              }
-            }
-          } finally {
-            isGeneratingYTImages = false;
-            _setBatchImageButtonsDisabled(false);
-          }
+          await generateAllMissingImages(false);
 
+          const totalScenes = currentProject.scenes.length;
           const generatedCount = currentProject.scenes.filter((s) => !!s.image_url).length;
           if (generatedCount === 0) {
             const existingErr = errBox.textContent.trim();
@@ -3968,7 +4013,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           if (generatedCount < totalScenes) {
             const missingCount = totalScenes - generatedCount;
             const existingErr = errBox.textContent.trim();
-            errBox.textContent = `${existingErr ? existingErr + " · " : ""}Se conservaron ${generatedCount} de ${totalScenes} imágenes generadas. Haz clic en '🎨 Generar Imágenes Faltantes' para completar solo las ${missingCount} escenas pendientes.`;
+            errBox.textContent = `${existingErr ? existingErr + " · " : ""}Se conservaron ${generatedCount} de ${totalScenes} imágenes generadas tras los reintentos automáticos. Haz clic en '🎨 Generar Imágenes Faltantes' para completar solo las ${missingCount} escenas pendientes.`;
             errBox.classList.remove("hidden");
           } else {
             setYTProgress(true, "Paso 3: Ensamblando video Full HD 1080p (.MP4) con narración, imágenes y transiciones...", 90);
@@ -4032,6 +4077,21 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         document.getElementById("ytVideoContainer").classList.add("hidden");
       }
 
+      const thumbBox = document.getElementById("ytThumbResultBox");
+      if (thumbBox) {
+        if (currentProject.thumbnail_primary_url) {
+          document.getElementById("ytThumbPreviewImg").src = currentProject.thumbnail_primary_url;
+          document.getElementById("ytThumb16x9Link").href = currentProject.thumbnail_16_9_url || currentProject.thumbnail_primary_url;
+          document.getElementById("ytThumb9x16Link").href = currentProject.cover_9_16_url || currentProject.thumbnail_primary_url;
+          if (currentProject.thumbnail_hook && document.getElementById("ytThumbCustomHookInput")) {
+            document.getElementById("ytThumbCustomHookInput").value = currentProject.thumbnail_hook;
+          }
+          thumbBox.classList.remove("hidden");
+        } else {
+          thumbBox.classList.add("hidden");
+        }
+      }
+
       const listEl = document.getElementById("ytScenesList");
       listEl.innerHTML = "";
 
@@ -4061,10 +4121,45 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             </div>
 
             <div class="bg-slate-950/70 p-3 rounded-lg border border-slate-800/80 space-y-1.5">
-              <div class="text-[11px] font-semibold text-slate-400">🗣️ Lo que dice la narración en este Timestamp:</div>
-              <p class="text-sm text-slate-100 leading-relaxed">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[11px] font-semibold text-slate-400">🗣️ Lo que dice la narración en este Timestamp:</div>
+                <button
+                  type="button"
+                  onclick="toggleSceneTextEditor(${sc.index})"
+                  class="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-[10px] font-semibold transition"
+                >
+                  ✏️ Editar Texto / Voz
+                </button>
+              </div>
+              <p id="sceneTextDisplay_${sc.index}" class="text-sm text-slate-100 leading-relaxed">
                 "${sc.text.replace(/</g, "&lt;")}"
               </p>
+              <div id="editSceneBox_${sc.index}" class="hidden pt-2 space-y-2 border-t border-slate-800">
+                <textarea
+                  id="editSceneTextarea_${sc.index}"
+                  rows="2"
+                  class="w-full rounded-lg bg-slate-900 border border-amber-500/40 p-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                >${sc.text.replace(/</g, "&lt;")}</textarea>
+                <div class="flex items-center justify-between gap-2">
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                    <input id="editSceneRefreshPrompt_${sc.index}" type="checkbox" checked class="rounded accent-amber-400" />
+                    Actualizar también prompt visual
+                  </label>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="toggleSceneTextEditor(${sc.index})" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300">
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      id="btnSaveSceneText_${sc.index}"
+                      onclick="saveSingleSceneText(${sc.index})"
+                      class="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] transition"
+                    >
+                      💾 Guardar y Regenerar Solo Este Audio
+                    </button>
+                  </div>
+                </div>
+              </div>
               ${sc.translated_en ? `
               <div class="pt-1 border-t border-slate-800/80 text-[11px] text-indigo-300">
                 <span class="font-semibold text-indigo-400">🎯 Escena alusiva traducida (EN):</span> ${sc.translated_en.replace(/</g, "&lt;")}
@@ -4088,15 +4183,19 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             <div id="imgPreviewWrapper_${sc.index}">
               ${imgHtml}
             </div>
-            <div id="sceneActions_${sc.index}" class="flex items-center justify-between gap-2">
+            <div id="sceneActions_${sc.index}" class="flex items-center justify-between gap-1.5">
               <button
                 id="btnGenImg_${sc.index}"
                 onclick="generateSceneImage(${sc.index}, false, false)"
-                class="w-full py-2 px-3 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition"
+                class="flex-1 py-2 px-2.5 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition"
               >
-                🎨 ${sc.image_url ? "Regenerar Imagen IA" : "Generar Imagen IA"}
+                🎨 ${sc.image_url ? "Regenerar IA" : "Generar Imagen IA"}
               </button>
-              ${sc.image_url ? `<a id="btnDlImg_${sc.index}" href="${sc.image_url}" download="escena_${sc.index}.png" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">⬇</a>` : ""}
+              <label class="py-2 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer transition shrink-0" title="Subir imagen propia desde tu PC para esta escena">
+                📤 Subir
+                <input type="file" accept="image/*" class="hidden" onchange="uploadManualSceneImage(${sc.index}, this)" />
+              </label>
+              ${sc.image_url ? `<a id="btnDlImg_${sc.index}" href="${sc.image_url}" download="escena_${sc.index}.png" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">⬇</a>` : ""}
             </div>
           </div>
         `;
@@ -4250,6 +4349,165 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    function _isFatalAuthCookieError(msg) {
+      const m = (msg || "").toLowerCase();
+      return (
+        m.includes("1psidts") ||
+        m.includes("batchexecute") ||
+        m.includes("sincronizar sesión") ||
+        m.includes("cookies guardadas deben actualizarse") ||
+        m.includes("modo invitado")
+      );
+    }
+
+    async function generateScriptAndCreateProjectOneClick() {
+      const btnOne = document.getElementById("btnYTOneClickScriptProject");
+      if (btnOne) {
+        btnOne.disabled = true;
+        btnOne.innerHTML = "<span>⏳ Redactando guion y creando escenas...</span>";
+      }
+      try {
+        await searchAndGenerateYTScript(false);
+        const scriptVal = (document.getElementById("ytScriptInput")?.value || "").trim();
+        if (scriptVal) {
+          await runYouTubePipeline(false);
+          onYTSearchCategoryChange(false);
+        }
+      } finally {
+        if (btnOne) {
+          btnOne.disabled = false;
+          btnOne.innerHTML = "<span>⚡ Guion + Crear Proyecto en 1 Clic</span>";
+        }
+      }
+    }
+
+    function toggleSceneTextEditor(sceneIndex) {
+      const box = document.getElementById(`editSceneBox_${sceneIndex}`);
+      if (box) box.classList.toggle("hidden");
+    }
+
+    async function saveSingleSceneText(sceneIndex) {
+      if (!currentProject) return;
+      const txtEl = document.getElementById(`editSceneTextarea_${sceneIndex}`);
+      const chkEl = document.getElementById(`editSceneRefreshPrompt_${sceneIndex}`);
+      const btn = document.getElementById(`btnSaveSceneText_${sceneIndex}`);
+      const errBox = document.getElementById("ytErrorAlert");
+      if (!txtEl || !txtEl.value.trim()) return;
+      if (errBox) errBox.classList.add("hidden");
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Sintetizando audio...";
+      }
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/scene/${sceneIndex}/update-text`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: txtEl.value.trim(),
+            refresh_prompt: chkEl ? chkEl.checked : true
+          })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(parseErrorDetail(errData, res.status));
+        }
+        currentProject = await res.json();
+        renderProjectUI();
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Error al actualizar Escena #${sceneIndex}: ${err.message}`;
+          errBox.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "💾 Guardar y Regenerar Solo Este Audio";
+        }
+      }
+    }
+
+    async function uploadManualSceneImage(sceneIndex, inputEl) {
+      if (!currentProject || !inputEl || !inputEl.files || !inputEl.files[0]) return;
+      const file = inputEl.files[0];
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
+
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        try {
+          setYTProgress(true, `Subiendo y ajustando imagen para Escena #${sceneIndex}...`, 50);
+          const res = await fetch(`/api/project/${currentProject.project_id}/scene/${sceneIndex}/upload-image`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ image_b64: ev.target.result })
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(parseErrorDetail(errData, res.status));
+          }
+          const updatedSc = await res.json();
+          const idx = currentProject.scenes.findIndex((s) => s.index === sceneIndex);
+          if (idx !== -1) currentProject.scenes[idx] = updatedSc;
+          updateSingleSceneCardUI(updatedSc);
+        } catch (err) {
+          if (errBox) {
+            errBox.textContent = `Error al subir imagen en Escena #${sceneIndex}: ${err.message}`;
+            errBox.classList.remove("hidden");
+          }
+        } finally {
+          setYTProgress(false);
+          inputEl.value = "";
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function generateCurrentProjectThumbnail() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnGenYTThumbnail");
+      const hookInput = document.getElementById("ytThumbCustomHookInput");
+      const box = document.getElementById("ytThumbResultBox");
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Creando Miniatura HD...";
+      }
+      try {
+        const defaultHook = document.getElementById("ytThumbHookBadge")?.textContent?.trim() || "";
+        const customHook = (hookInput && hookInput.value.trim()) ? hookInput.value.trim() : defaultHook;
+        const res = await fetch(`/api/project/${currentProject.project_id}/thumbnail`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hook_text: customHook || null })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(parseErrorDetail(errData, res.status));
+        }
+        const data = await res.json();
+        if (hookInput && data.hook_text && !hookInput.value.trim()) {
+          hookInput.value = data.hook_text;
+        }
+        document.getElementById("ytThumbPreviewImg").src = data.primary_url;
+        document.getElementById("ytThumb16x9Link").href = data.thumbnail_16_9_url;
+        document.getElementById("ytThumb9x16Link").href = data.cover_9_16_url;
+        if (box) box.classList.remove("hidden");
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Error al generar miniatura: ${err.message}`;
+          errBox.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🖼️ Generar Miniatura HD";
+        }
+      }
+    }
+
     async function generateAllMissingImages(forceAll = false) {
       if (!currentProject) return;
       if (isGeneratingYTImages) {
@@ -4266,7 +4524,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         // Primero sincronizar con el servidor para recuperar cualquier imagen que ya exista en disco
         await syncCurrentProjectImagesFromServer();
 
-        const targets = forceAll
+        let targets = forceAll
           ? [...currentProject.scenes]
           : currentProject.scenes.filter((s) => !s.image_url);
 
@@ -4280,30 +4538,63 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         }
 
         const provLabel = _getActiveProviderLabel();
-        setYTProgress(true, `Generando ${targets.length} imágenes faltantes con ${provLabel}...`, 10);
-        let done = 0;
-        let consecutiveFails = 0;
+        const maxPasses = 3; // 1 pasada principal + hasta 2 rondas automáticas con enfriamiento para errores temporales 1155
+        let fatalAuthStop = false;
 
-        for (const sc of targets) {
-          // Doble verificación en vivo: si la escena ya tiene imagen y no es forceAll, saltarla sin tocarla
-          const liveSc = currentProject.scenes.find((s) => s.index === sc.index);
-          if (!forceAll && liveSc && liveSc.image_url) {
-            done++;
-            continue;
-          }
-
-          done++;
-          const pct = 10 + (done / targets.length) * 85;
-          setYTProgress(true, `Generando con ${provLabel}: imagen ${done} de ${targets.length} (Escena #${sc.index} [${sc.timestamp_label}])...`, pct);
-          const ok = await generateSceneImage(sc.index, false, !forceAll);
-          if (ok) {
-            consecutiveFails = 0;
-          } else {
-            consecutiveFails++;
-            const curErr = (errBox ? errBox.textContent : "").toLowerCase();
-            if (consecutiveFails >= 2 || curErr.includes("1psidts") || curErr.includes("batchexecute") || curErr.includes("sincronizar sesión") || curErr.includes("cookies")) {
+        for (let pass = 1; pass <= maxPasses; pass++) {
+          if (pass > 1) {
+            await syncCurrentProjectImagesFromServer();
+            targets = currentProject.scenes.filter((s) => !s.image_url);
+            if (targets.length === 0) {
+              if (errBox) errBox.classList.add("hidden");
               break;
             }
+            const waitSecs = pass === 2 ? 5 : 8;
+            for (let s = waitSecs; s >= 1; s--) {
+              setYTProgress(
+                true,
+                `⏳ Enfriamiento anti-1155 (${s}s) antes de reintentar automáticamente ${targets.length} escena(s) pendiente(s) [Ronda ${pass}/${maxPasses}]...`,
+                15
+              );
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+          }
+
+          let done = 0;
+          const onlyMissingFlag = pass > 1 ? true : !forceAll;
+
+          for (const sc of targets) {
+            const liveSc = currentProject.scenes.find((s) => s.index === sc.index);
+            if (onlyMissingFlag && liveSc && liveSc.image_url) {
+              done++;
+              continue;
+            }
+
+            done++;
+            const pct = 10 + (done / targets.length) * 85;
+            const passTag = pass > 1 ? ` [Reintento ${pass - 1}/2]` : "";
+            setYTProgress(
+              true,
+              `Generando con ${provLabel}${passTag}: imagen ${done} de ${targets.length} (Escena #${sc.index} [${sc.timestamp_label}])...`,
+              pct
+            );
+            const ok = await generateSceneImage(sc.index, false, onlyMissingFlag);
+            if (!ok) {
+              const curErr = errBox ? errBox.textContent : "";
+              if (_isFatalAuthCookieError(curErr)) {
+                fatalAuthStop = true;
+                break;
+              }
+              // Si fue error temporal 1155 o timeout, NO frenamos el lote: continuamos con la siguiente escena y la retomamos en la ronda de enfriamiento
+            }
+          }
+
+          if (fatalAuthStop) break;
+          await syncCurrentProjectImagesFromServer();
+          const stillMissing = currentProject.scenes.filter((s) => !s.image_url);
+          if (stillMissing.length === 0) {
+            if (errBox) errBox.classList.add("hidden");
+            break;
           }
         }
       } finally {

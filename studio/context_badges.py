@@ -15,32 +15,60 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 
-_KNOWN_LOCATIONS: list[tuple[str, str]] = [
-    (r"\bchiapas\b", "Chiapas, México"),
-    (r"\bguanajuato\b", "Guanajuato, México"),
-    (r"\bcampeche\b", "Campeche, México"),
-    (r"\bxochimilco\b", "Xochimilco, CDMX"),
-    (r"\bciudad de m[eé]xico\b|\bcdmx\b|\bcentro hist[oó]rico\b", "Ciudad de México"),
-    (r"\bteotihuac[aá]n\b", "Teotihuacán, México"),
-    (r"\bchihuahua\b|\bnaica\b", "Chihuahua, México"),
-    (r"\bdurango\b", "Durango, México"),
-    (r"\bsan luis potos[ií]\b|\baquism[oó]n\b", "San Luis Potosí, México"),
-    (r"\byucat[aá]n\b|\bchich[eé]n itz[aá]\b", "Yucatán, México"),
-    (r"\boaxaca\b|\bmonte alb[aá]n\b", "Oaxaca, México"),
-    (r"\bveracruz\b", "Veracruz, México"),
-    (r"\bmichoac[aá]n\b|\bjanitzio\b|\bp[aá]tzcuaro\b", "Michoacán, México"),
-    (r"\bchapultepec\b", "Bosque de Chapultepec, CDMX"),
-    (r"\bpalenque\b", "Palenque, Chiapas"),
-    (r"\bcapadocia\b|\bderinkuyu\b", "Capadocia, Turquía"),
-    (r"\bturkmenist[aá]n\b|\bdarvaza\b", "Desierto de Karakum"),
-    (r"\bmontes urales\b|\bdyatlov\b", "Montes Urales, Rusia"),
-    (r"\bfosa de las marianas\b|\babismo challenger\b", "Océano Pacífico Occidental"),
-    (r"\bpunto nemo\b", "Pacífico Sur Inaccesible"),
-    (r"\bsvalbard\b", "Archipiélago de Svalbard, Ártico"),
-    (r"\bg[oö]bekli tepe\b", "Anatolia Suroriental, Turquía"),
-    (r"\bnazca\b|\bpalpa\b", "Desierto de Nazca, Perú"),
-    (r"\bfilipinas\b|\bluz[oó]n\b", "Luzón, Filipinas"),
-    (r"\bm[eé]xico\b", "Territorio de México"),
+_KNOWN_LOCATIONS: list[tuple[str, str, bool]] = [
+    (r"\bxochimilco\b", "Xochimilco, CDMX", True),
+    (r"\bteotihuac[aá]n\b", "Teotihuacán, Edo. Méx.", True),
+    (r"\bchapultepec\b", "Bosque de Chapultepec, CDMX", True),
+    (r"\bciudad de m[eé]xico\b|\bcdmx\b|\bcentro hist[oó]rico\b|\btenochtitl[aá]n\b|\btexcoco\b", "Ciudad de México", True),
+    (r"\bbarrancas del cobre\b|\burique\b|\bsierra tarahumara\b|\bnaica\b|\bchihuahua\b", "Chihuahua, México", True),
+    (r"\bcuatro\s*ci[eé]negas\b|\bcoahuila\b", "Coahuila, México", True),
+    (r"\bs[oó]tano de las golondrinas\b|\baquism[oó]n\b|\bsan luis potos[ií]\b", "San Luis Potosí, México", True),
+    (r"\bpinacate\b|\bsonora\b", "Sonora, México", True),
+    (r"\bprismas bas[aá]lticos\b|\bhuasca\b|\bhidalgo\b", "Hidalgo, México", True),
+    (r"\bislas marietas\b|\bnayarit\b", "Nayarit, México", True),
+    (r"\bmanialtepec\b|\b[aá]rbol del tule\b|\bjalapa del marqu[eé]s\b|\boaxaca\b|\bmonte alb[aá]n\b", "Oaxaca, México", True),
+    (r"\bcuexcomate\b|\bcholula\b|\bpuebla\b", "Puebla, México", True),
+    (r"\blas coloradas\b|\bchich[eé]n itz[aá]\b|\bcenotes?\b.*yucat[aá]n|\byucat[aá]n\b", "Yucatán, México", True),
+    (r"\bquintana roo\b|\bmar caribe\b.*m[eé]xico|\barrecife mesoamericano\b", "Quintana Roo, México", True),
+    (r"\bvaleriana\b|\bcampeche\b", "Campeche, México", True),
+    (r"\bpalenque\b|\bmisol[\s-]*h[aá]\b|\bchiapas\b", "Chiapas, México", True),
+    (r"\bpico de orizaba\b|\bcitlalt[eé]petl\b|\bveracruz\b", "Veracruz, México", True),
+    (r"\bmariposa monarca\b.*\bmichoac[aá]n\b|\bjanitzio\b|\bp[aá]tzcuaro\b|\bmichoac[aá]n\b", "Michoacán, México", True),
+    (r"\bzacat[oó]n\b|\breserva del cielo\b|\btamaulipas\b", "Tamaulipas, México", True),
+    (r"\bbaja california\b", "Baja California, México", True),
+    (r"\bjalisco\b|\bchapala\b", "Jalisco, México", True),
+    (r"\bguanajuato\b", "Guanajuato, México", True),
+    (r"\bdurango\b|\bmapim[ií]\b", "Durango, México", True),
+    (r"\bacapulco\b|\bguerrero\b", "Guerrero, México", True),
+    (r"\btultepec\b|\bestado de m[eé]xico\b", "Estado de México", True),
+    (r"\bcapadocia\b|\bderinkuyu\b", "Capadocia, Turquía", False),
+    (r"\bturkmenist[aá]n\b|\bdarvaza\b", "Desierto de Karakum", False),
+    (r"\bmontes urales\b|\bdyatlov\b", "Montes Urales, Rusia", False),
+    (r"\bfosa de las marianas\b|\babismo challenger\b", "Océano Pacífico Occidental", False),
+    (r"\bpunto nemo\b", "Pacífico Sur Inaccesible", False),
+    (r"\bsvalbard\b", "Archipiélago de Svalbard, Ártico", False),
+    (r"\bg[oö]bekli tepe\b", "Anatolia Suroriental, Turquía", False),
+    (r"\bnazca\b|\bpalpa\b", "Desierto de Nazca, Perú", False),
+    (r"\bfilipinas\b|\bluz[oó]n\b", "Luzón, Filipinas", False),
+    (r"\bm[eé]xico\b", "Territorio de México", True),
+]
+
+_BODY_AND_SCIENCE_BADGES: list[tuple[str, str, str]] = [
+    (r"\bpunto ciego\b|\bnervio [oó]ptico\b|\bretina\b|\bfotorreceptor", "SISTEMA VISUAL HUMANO", "Retina y Nervio Óptico"),
+    (r"\bc[oó]rnea\b", "ANATOMÍA OCULAR", "Córnea (0 Vasos Sanguíneos)"),
+    (r"\bosteoclastos?\b|\bosteoblastos?\b|\bremodelaci[oó]n [oó]sea\b|\btejido [oó]seo\b", "FISIOLOGÍA ÓSEA", "Osteoclastos + Osteoblastos"),
+    (r"\b[aá]cido clorh[ií]drico\b|\bjugo g[aá]strico\b|\bmucosa g[aá]strica\b", "QUÍMICA DIGESTIVA", "Ácido Gástrico (pH 1.5 – 2.0)"),
+    (r"\bcerebelo\b", "NEUROCIENCIA", "Predicción del Cerebelo"),
+    (r"\bsistema nervioso\b|\bvasos sangu[ií]neos\b.*dedos", "REFLEJO AUTÓNOMO", "Sistema Nervioso Simpático"),
+    (r"\botolitos?\b|\bo[ií]do interno\b|\bsistema vestibular\b", "EQUILIBRIO HUMANO", "Otolitos del Oído Interno"),
+    (r"\bgl[oó]bulos? blancos?\b|\bleucocitos?\b|\bsistema inmune\b", "DEFENSA CELULAR", "Glóbulos Blancos Activos"),
+    (r"\bh[ií]gado\b.*regener", "REGENERACIÓN HUMANA", "Tejido Hepático Vivo"),
+    (r"\bsistema glinf[aá]tico\b", "LIMPIEZA NOCTURNA", "Sistema Glinfático Cerebral"),
+    (r"\bneuronas?\b|\bsinapsis\b", "RED NEURONAL", "86,000 Millones de Neuronas"),
+    (r"\bc[aá]mara anecoica\b", "ACÚSTICA EXTREMA", "Cámara Anecoica"),
+    (r"\bpetricor\b|\bgeosmina\b", "QUÍMICA NATURAL", "Geosmina y Petricor"),
+    (r"\btard[ií]grados?\b|\bcriptobiosis\b", "BIOLOGÍA EXTREMA", "Criptobiosis (Tardígrado)"),
+    (r"\bajolote\b|\bambystoma\b", "ENDEMISMO DE MÉXICO", "Ambystoma mexicanum"),
 ]
 
 _WORD_NUMBER_PATTERNS: list[tuple[str, str]] = [
@@ -99,22 +127,21 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
 
         found: Optional[dict[str, str]] = None
 
-        # 1. Priorizar Ubicación Geográfica la primera vez que aparece
+        # 1. Priorizar Ubicación Geográfica (con distintivo especial para estados/regiones de México)
         if not has_location:
-            for pat, loc_label in _KNOWN_LOCATIONS:
+            for pat, loc_label, is_mx in _KNOWN_LOCATIONS:
                 if re.search(pat, text, flags=re.IGNORECASE):
                     if loc_label == "Territorio de México":
-                        # Esperar por si en la siguiente escena aparece el estado específico
                         later_specific = any(
                             re.search(p2, (s2.get("text") or ""), flags=re.IGNORECASE)
                             for s2 in scenes[i + 1 : i + 4]
-                            for p2, lbl2 in _KNOWN_LOCATIONS[:-1]
+                            for p2, lbl2, _ in _KNOWN_LOCATIONS[:-1]
                         )
                         if later_specific:
                             continue
                     found = {
-                        "kind": "location",
-                        "kicker": "UBICACIÓN DOCUMENTADA",
+                        "kind": "mexico_pin" if is_mx else "location",
+                        "kicker": "REGIÓN DE MÉXICO" if is_mx else "UBICACIÓN DOCUMENTADA",
                         "value": loc_label,
                     }
                     has_location = True
@@ -140,21 +167,28 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                     if m_yr:
                         found = {"kind": "date", "kicker": "AÑO DOCUMENTADO", "value": f"Año {m_yr.group(1)}"}
 
-        # 3. Buscar Magnitud / Cifra Física o Histórica impactante
+        # 3. Buscar Magnitud Científica, Acústica, Fisiológica o Física (ej. -20 dB, 300 km/h, 99%, 10 años, 512 metros)
         if found is None:
             m_num = re.search(
-                r"(\+?\d[\d.,]*\s*(?:mil\s+|millones\s+de\s+)?(?:metros|kil[oó]metros|km²|km|atm[oó]sferas|grados|°C|toneladas|estructuras|habitantes|personas|pisos|niveles|segundos|a[ñn]os))\b",
+                r"([+\-−]?\d[\d.,]*\s*(?:%|mil\s+|millones\s+de\s+)?(?:metros|kil[oó]metros|km/h|km²|km|decibelios|decibeles|dBA|dB|Hz|atm[oó]sferas|grados|°C|toneladas|litros|milisegundos|segundos|horas|a[ñn]os|estructuras|habitantes|neuronas|veces))\b",
                 text,
                 flags=re.IGNORECASE,
             )
             if m_num:
                 val = re.sub(r"\s+", " ", m_num.group(1).strip())
-                found = {"kind": "metric", "kicker": "DATO VERIFICADO", "value": val}
+                found = {"kind": "metric", "kicker": "CIFRA VERIFICADA", "value": val}
             else:
                 for w_pat, w_label in _WORD_NUMBER_PATTERNS:
                     if re.search(w_pat, text, flags=re.IGNORECASE):
                         found = {"kind": "metric", "kicker": "ESCALA REAL", "value": w_label}
                         break
+
+        # 4. Buscar Concepto de Cuerpo Humano / Anatomía / Ciencia Curiosa
+        if found is None:
+            for bio_pat, bio_kicker, bio_val in _BODY_AND_SCIENCE_BADGES:
+                if re.search(bio_pat, text, flags=re.IGNORECASE):
+                    found = {"kind": "bio_science", "kicker": bio_kicker, "value": bio_val}
+                    break
 
         if found and found["value"].lower() not in used_values:
             used_values.add(found["value"].lower())
@@ -170,11 +204,14 @@ def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: i
     scale = 2  # Supersampling 2x para bordes redondeados y letras ultra nítidas
 
     accent_map = {
-        "location": (251, 191, 36),  # Ámbar dorado
-        "date": (52, 211, 153),      # Esmeralda documental
-        "metric": (56, 189, 248),    # Cyan científico
+        "mexico_pin": (34, 197, 94),    # Verde México vibrante
+        "location": (251, 191, 36),     # Ámbar dorado
+        "date": (52, 211, 153),         # Esmeralda documental
+        "metric": (56, 189, 248),       # Cyan científico
+        "bio_science": (244, 114, 182), # Rosa/Coral biomédico para Cuerpo Humano y Ciencia
     }
-    accent_rgb = accent_map.get(badge.get("kind", "location"), (251, 191, 36))
+    kind_key = badge.get("kind", "location")
+    accent_rgb = accent_map.get(kind_key, (251, 191, 36))
 
     kicker_size = (19 if is_vertical else 18) * scale
     value_size = (31 if is_vertical else 30) * scale
@@ -219,15 +256,21 @@ def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: i
         width=2 * scale,
     )
 
-    # Barra vertical luminosa a la izquierda
+    # Barra vertical luminosa a la izquierda (tricolor sutil cuando es región de México)
     bar_x = 16 * scale
     bar_top = 15 * scale
     bar_bot = card_h - 15 * scale
-    draw.rounded_rectangle(
-        [bar_x, bar_top, bar_x + bar_w, bar_bot],
-        radius=3 * scale,
-        fill=(*accent_rgb, 255),
-    )
+    if kind_key == "mexico_pin":
+        seg = max(4, (bar_bot - bar_top) // 3)
+        draw.rounded_rectangle([bar_x, bar_top, bar_x + bar_w, bar_top + seg], radius=2 * scale, fill=(34, 197, 94, 255))
+        draw.rectangle([bar_x, bar_top + seg, bar_x + bar_w, bar_top + 2 * seg], fill=(248, 250, 252, 255))
+        draw.rounded_rectangle([bar_x, bar_top + 2 * seg, bar_x + bar_w, bar_bot], radius=2 * scale, fill=(239, 68, 68, 255))
+    else:
+        draw.rounded_rectangle(
+            [bar_x, bar_top, bar_x + bar_w, bar_bot],
+            radius=3 * scale,
+            fill=(*accent_rgb, 255),
+        )
 
     text_x = bar_x + bar_w + 14 * scale
     kicker_y = pad_y - kb[1]
