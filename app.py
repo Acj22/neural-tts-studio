@@ -2557,6 +2557,19 @@ def verify_gemini_pro_session_endpoint():
                 }
             if authuser > 0 and ("gemini.google.com/u/0" in loc or "gemini.google.com/app" in loc or loc.startswith("/u/0")):
                 avail = _probe_available_accounts()
+                if not avail:
+                    return {
+                        "valid": False,
+                        "status": "rotated_or_guest",
+                        "authuser": authuser,
+                        "active_email": "",
+                        "available_accounts": [],
+                        "message": (
+                            "⚠️ La cookie temporal __Secure-1PSIDTS rotó en el navegador. "
+                            "Solución: En gemini.google.com abre F12 → Network (Red), haz clic derecho en la última fila ('batchexecute', 'StreamGenerate' o 'log') → Copy → Copy as PowerShell (o Copy as cURL cmd), pégalo arriba y pulsa ⚡ Sincronizar Sesión."
+                        ),
+                        "cookies_count": len(clist),
+                    }
                 return {
                     "valid": False,
                     "status": "invalid_authuser",

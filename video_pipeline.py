@@ -1353,6 +1353,169 @@ def _apply_gemini_authuser_endpoints(authuser: int = 0) -> None:
             mod.Endpoint = _DynamicEndpoint
 
 
+def _inject_google_authuser(url: str, authuser: int) -> str:
+    """Agrega authuser={N} en URLs de Google sin sobrescribir parámetros existentes ni URLs firmadas."""
+    if not url or authuser <= 0 or not url.startswith(("http://", "https://")):
+        return url
+    from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+    p = urlparse(url)
+    host = (p.hostname or "").lower()
+    is_google_host = any(
+        host == dom or host.endswith(f".{dom}")
+        for dom in ("google.com", "googleusercontent.com", "googleapis.com")
+    )
+    if not is_google_host:
+        return url
+    if "Signature=" in p.query or "X-Goog-Signature=" in p.query:
+        return url
+    q_list = parse_qsl(p.query, keep_blank_values=True)
+    if any(k == "authuser" for k, _ in q_list):
+        return url
+    q_list.append(("authuser", str(authuser)))
+    return urlunparse(p._replace(query=urlencode(q_list, doseq=True)))
+
+
+async def _download_gemini_generated_image(
+    client: Any,
+    img: Any,
+    authuser: int = 0,
+) -> tuple[Optional[Image.Image], str]:
+    """Descarga imágenes generadas por Gemini Pro preservando authuser={N} y cookies en cada redirección."""
+    from urllib.parse import urljoin, urlparse, urlunparse
+    import curl_cffi.requests as _creq
+
+    u = max(0, min(9, int(authuser or 0)))
+    referer = f"https://gemini.google.com/u/{u}/" if u > 0 else "https://gemini.google.com/"
+    headers = {
+        "Origin": "https://gemini.google.com",
+        "Referer": referer,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    }
+
+    async def _fetch_following_authuser(sess: Any, start_url: str) -> tuple[Optional[Image.Image], int, str]:
+        curr_url = start_url
+        for _ in range(8):
+            curr_url = _inject_google_authuser(curr_url, u)
+            r = await sess.get(curr_url, headers=headers, allow_redirects=False, timeout=45)
+            if r.status_code in (301, 302, 303, 307, 308):
+                loc = (r.headers.get("location") or "").strip()
+                if not loc:
+                    return None, r.status_code, "Redirección vacía"
+                curr_url = urljoin(curr_url, loc)
+                continue
+            if r.status_code == 200:
+                ct = (r.headers.get("content-type") or "").lower()
+                if "text" in ct:
+                    body_text = (r.text or "").strip()
+                    if body_text.startswith(("http://", "https://")):
+                        curr_url = body_text
+                        continue
+                try:
+                    im = Image.open(io.BytesIO(r.content)).convert("RGB")
+                    return im, 200, ""
+                except Exception:
+                    return None, 200, f"Respuesta no-imagen ({ct[:40]})"
+            return None, r.status_code, f"HTTP {r.status_code}"
+        return None, 310, "Demasiadas redirecciones"
+
+    candidates: list[tuple[str, str]] = []
+    seen_urls: set[str] = set()
+
+    def _add_candidate(label: str, raw_url: str) -> None:
+        clean_u = (raw_url or "").strip()
+        if clean_u and clean_u not in seen_urls:
+            seen_urls.add(clean_u)
+            candidates.append((label, clean_u))
+
+    if all([
+        getattr(img, "cid", ""),
+        getattr(img, "rid", ""),
+        getattr(img, "rcid", ""),
+        getattr(img, "image_id", ""),
+    ]):
+        try:
+            orig_url = await client._get_full_size_image(
+                cid=img.cid,
+                rid=img.rid,
+                rcid=img.rcid,
+                image_id=img.image_id,
+            )
+            if orig_url:
+                _add_candidate("rpc_full_alr", f"{orig_url}=d-I?alr=yes")
+                _add_candidate("rpc_full_direct", f"{orig_url}=s2048-rj")
+        except Exception as exc_rpc:
+            logger.debug(f"No se pudo obtener URL full_size vía RPC: {exc_rpc}")
+
+    base_url = (getattr(img, "url", "") or "").strip()
+    if base_url:
+        if "=s1024-rj" in base_url:
+            url_2048 = base_url.replace("=s1024-rj", "=s2048-rj")
+            url_1024 = base_url
+        elif "=s2048-rj" in base_url:
+            url_2048 = base_url
+            url_1024 = base_url.replace("=s2048-rj", "=s1024-rj")
+        elif "=d" in base_url:
+            url_2048 = base_url
+            url_1024 = base_url
+        else:
+            url_2048 = f"{base_url}=s2048-rj"
+            url_1024 = f"{base_url}=s1024-rj"
+
+        _add_candidate("url_2048_alr", f"{url_2048}?alr=yes" if "?" not in url_2048 else f"{url_2048}&alr=yes")
+        _add_candidate("url_2048", url_2048)
+        if u > 0 and "lh3.googleusercontent.com/" in url_2048:
+            p_2048 = urlparse(url_2048)
+            if "/u/" not in p_2048.path:
+                _add_candidate("url_2048_upath", urlunparse(p_2048._replace(path=f"/u/{u}{p_2048.path}")))
+        _add_candidate("url_1024", url_1024)
+        _add_candidate("url_raw", base_url)
+
+    sess = getattr(client, "client", None)
+    close_sess = False
+    if sess is None:
+        sess = _creq.AsyncSession(impersonate="chrome124", cookies=getattr(client, "cookies", None))
+        close_sess = True
+
+    last_status = 0
+    last_err = "Sin URL de imagen"
+    try:
+        for label, cand_url in candidates:
+            try:
+                im, status, err = await _fetch_following_authuser(sess, cand_url)
+                if im is not None:
+                    return im, ""
+                last_status = status
+                last_err = f"{label}: {err}"
+                logger.debug(f"[GEMINI_PRO] Candidata fallida ({last_err})")
+            except Exception as exc_cand:
+                last_err = f"{label}: {exc_cand}"
+                logger.debug(f"[GEMINI_PRO] Excepción en candidata ({last_err})")
+
+        if u == 0 and hasattr(img, "save"):
+            tmp_dir = Path(__file__).parent / "outputs" / "gemini_web_tmp"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            fname = f"gweb_{int(time.time() * 1000)}_{random.randint(100, 999)}.png"
+            saved_file = await img.save(path=str(tmp_dir), filename=fname, full_size=True)
+            if saved_file and Path(saved_file).exists():
+                im = Image.open(saved_file).convert("RGB")
+                try:
+                    Path(saved_file).unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return im, ""
+    finally:
+        if close_sess:
+            try:
+                await sess.close()
+            except Exception:
+                pass
+
+    if last_status == 403 and u > 0:
+        logger.warning(f"[GEMINI_PRO] HTTP 403 en todas las candidatas ({len(candidates)}) para /u/{u}/: {last_err}")
+    return None, f"Error downloading image: {last_status or 'unknown'} ({last_err})"
+
+
 def _generate_with_gemini_pro_web(
     prompt: str,
     width: int,
@@ -1412,7 +1575,8 @@ def _generate_with_gemini_pro_web(
     short_scene = prompt.split("STYLE:")[0].replace("SCENE TO DRAW:", "").strip()
 
     async def _async_gen() -> tuple[Optional[Image.Image], str]:
-        _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
+        authuser = max(0, min(9, int(IMAGE_SETTINGS.get("gemini_authuser") or 0)))
+        _apply_gemini_authuser_endpoints(authuser)
         client = GeminiClient(psid or None, psidts)
         osid_val = (IMAGE_SETTINGS.get("gemini_osid") or "").strip()
 
@@ -1484,19 +1648,10 @@ def _generate_with_gemini_pro_web(
                 txt_preview = (response.text or "").strip()[:140]
                 return None, f"Gemini Pro respondió con texto sin imagen ({txt_preview})"
 
-            tmp_dir = Path(__file__).parent / "outputs" / "gemini_web_tmp"
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            fname = f"gweb_{int(time.time() * 1000)}_{random.randint(100, 999)}.png"
-            saved_file = await response.images[0].save(path=str(tmp_dir), filename=fname, full_size=True)
-
-            if saved_file and Path(saved_file).exists():
-                im = Image.open(saved_file).convert("RGB")
-                try:
-                    Path(saved_file).unlink(missing_ok=True)
-                except Exception:
-                    pass
+            im, dl_err = await _download_gemini_generated_image(client, response.images[0], authuser=authuser)
+            if im is not None:
                 return im, ""
-            return None, "No se pudo descargar la imagen generada desde Gemini Pro"
+            return None, dl_err or "No se pudo descargar la imagen generada desde Gemini Pro"
         except Exception as exc:
             return None, f"Sesión de Gemini Pro: {exc}"
         finally:
