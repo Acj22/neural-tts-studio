@@ -748,6 +748,7 @@ class SettingsRequest(BaseModel):
     gemini_osid: Optional[str] = Field(None, description="Cookie OSID / __Secure-OSID o bloque Copy as cURL de gemini.google.com")
     gemini_sid: Optional[str] = Field(None, description="Cookie maestra SID de Google")
     gemini_ssid: Optional[str] = Field(None, description="Cookie maestra SSID de Google")
+    gemini_authuser: Optional[int] = Field(None, ge=0, le=9, description="Índice de cuenta Google multilogin (/u/0/, /u/1/, /u/2/...)")
     runware_api_key: Optional[str] = Field(None, description="API Key de Runware.ai")
     together_api_key: Optional[str] = Field(None, description="API Key de Together AI")
     fal_api_key: Optional[str] = Field(None, description="API Key de Fal.ai")
@@ -2169,6 +2170,7 @@ def get_settings_endpoint():
         "gemini_pro_osid_hint": _mask_key(osid),
         "gemini_cookies_count": len(clist),
         "gemini_cookies_names": cnames,
+        "gemini_authuser": max(0, min(9, int(s.get("gemini_authuser") or 0))),
         "has_gemini": bool(gem),
         "gemini_hint": _mask_key(gem),
         "has_token": bool(tok),
@@ -2326,6 +2328,10 @@ def save_settings_endpoint(req: SettingsRequest):
                 )
 
     cookie_updated = False
+    prev_psid = str(video_pipeline.IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+    if req.gemini_authuser is not None:
+        video_pipeline.IMAGE_SETTINGS["gemini_authuser"] = max(0, min(9, int(req.gemini_authuser)))
+        _clear_gemini_webapi_cache()
     existing = {
         c.get("name"): c
         for c in (video_pipeline.IMAGE_SETTINGS.get("gemini_cookies_list") or [])
@@ -2339,10 +2345,14 @@ def save_settings_endpoint(req: SettingsRequest):
             val = raw_field.strip()
             multi = _parse_cookie_block(val)
             if multi and len(multi) >= 2:
-                # Conservar OSID, __Secure-OSID y COMPASS previos si la fila copiada fue hacia otro subdominio .google.com (ej. play.google.com/log)
-                prev_osid_plain = existing.get("OSID")
-                prev_osid_secure = existing.get("__Secure-OSID")
-                prev_compass_cookie = existing.get("COMPASS")
+                new_psid = next((c["value"] for c in multi if c.get("name") == "__Secure-1PSID" and c.get("value")), "")
+                same_session = bool(not new_psid or not prev_psid or new_psid == prev_psid)
+                # Conservar OSID, __Secure-OSID y COMPASS previos solo si pertenece a la misma sesión de navegador
+                prev_osid_plain = existing.get("OSID") if same_session else None
+                prev_osid_secure = existing.get("__Secure-OSID") if same_session else None
+                prev_compass_cookie = existing.get("COMPASS") if same_session else None
+                if not same_session:
+                    video_pipeline.IMAGE_SETTINGS["gemini_osid"] = ""
                 existing.clear()
                 if prev_osid_plain:
                     existing["OSID"] = {"name": "OSID", "value": prev_osid_plain["value"], "domain": "gemini.google.com"}
@@ -2360,6 +2370,12 @@ def save_settings_endpoint(req: SettingsRequest):
                         video_pipeline.IMAGE_SETTINGS["gemini_osid"] = c["value"]
                     elif c["name"] == "OSID" and not video_pipeline.IMAGE_SETTINGS.get("gemini_osid"):
                         video_pipeline.IMAGE_SETTINGS["gemini_osid"] = c["value"]
+                if req.gemini_authuser is None:
+                    m_u = re.search(r"gemini\.google\.com/u/(\d+)/", val) or re.search(r"[?&]authuser=(\d+)", val)
+                    if m_u:
+                        video_pipeline.IMAGE_SETTINGS["gemini_authuser"] = max(0, min(9, int(m_u.group(1))))
+                    elif "gemini.google.com/" in val:
+                        video_pipeline.IMAGE_SETTINGS["gemini_authuser"] = 0
                 cookie_updated = True
                 break
 
@@ -2457,11 +2473,25 @@ def verify_gemini_pro_session_endpoint():
     psidts = (s.get("gemini_1psidts") or "").strip()
     osid = (s.get("gemini_osid") or "").strip()
     clist = s.get("gemini_cookies_list") or []
+    authuser = max(0, min(9, int(s.get("gemini_authuser") or 0)))
+
+    def _extract_gemini_email(html_text: str) -> str:
+        m = re.search(r'"oPEP7c"\s*:\s*"([^"@\s]+@[^"\s]+)"', html_text or "")
+        if m:
+            return m.group(1)
+        for cand in re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", html_text or ""):
+            dom = cand.rsplit("@", 1)[-1].lower()
+            if dom not in ("google.com", "example.com", "gstatic.com"):
+                return cand
+        return ""
 
     if not psid:
         return {
             "valid": False,
             "status": "missing_cookies",
+            "authuser": authuser,
+            "active_email": "",
+            "available_accounts": [],
             "message": "Falta guardar las cookies de sesión de Gemini Pro. Pega el comando cURL cmd copiado de F12.",
             "cookies_count": len(clist),
         }
@@ -2469,7 +2499,6 @@ def verify_gemini_pro_session_endpoint():
     c_names = {c.get("name") for c in clist if c.get("name")}
     has_sid = "SID" in c_names
     has_ssid = "SSID" in c_names
-    has_osid = bool(osid) or "OSID" in c_names or "__Secure-OSID" in c_names
 
     session = requests.Session(impersonate="chrome124")
     for c in clist:
@@ -2489,9 +2518,28 @@ def verify_gemini_pro_session_endpoint():
         else:
             session.cookies.set("__Secure-OSID", osid, domain="gemini.google.com")
 
+    def _probe_available_accounts(prefetched_idx: Optional[int] = None, prefetched_resp: Any = None) -> list[dict[str, Any]]:
+        avail: list[dict[str, Any]] = []
+        for idx in range(4):
+            try:
+                if prefetched_idx == idx and prefetched_resp is not None:
+                    resp = prefetched_resp
+                else:
+                    u_url = f"https://gemini.google.com/u/{idx}/app" if idx > 0 else "https://gemini.google.com/app"
+                    resp = session.get(u_url, timeout=8, allow_redirects=False)
+                if resp.status_code == 200 and '"SNlM0e"' in resp.text:
+                    avail.append({"authuser": idx, "email": _extract_gemini_email(resp.text)})
+                elif idx > 0 and resp.status_code in (301, 302, 303, 307, 308):
+                    break
+            except Exception:
+                if idx > 0:
+                    break
+        return avail
+
     try:
-        r = session.get("https://gemini.google.com/app", timeout=12, allow_redirects=False)
-        # Si devuelve redirección HTTP hacia accounts.google.com / ServiceLogin:
+        target_url = f"https://gemini.google.com/u/{authuser}/app" if authuser > 0 else "https://gemini.google.com/app"
+        r = session.get(target_url, timeout=12, allow_redirects=False)
+        # Si devuelve redirección HTTP hacia accounts.google.com / ServiceLogin o fuera de la ranura /u/N/:
         if r.status_code in (301, 302, 303, 307, 308):
             loc = r.headers.get("location", "")
             if "accounts.google.com" in loc or "ServiceLogin" in loc:
@@ -2501,7 +2549,21 @@ def verify_gemini_pro_session_endpoint():
                 return {
                     "valid": False,
                     "status": "unauthenticated",
+                    "authuser": authuser,
+                    "active_email": "",
+                    "available_accounts": [],
                     "message": f"Google rechazó la sesión y redirigió al login{missing_note}",
+                    "cookies_count": len(clist),
+                }
+            if authuser > 0 and ("gemini.google.com/u/0" in loc or "gemini.google.com/app" in loc or loc.startswith("/u/0")):
+                avail = _probe_available_accounts()
+                return {
+                    "valid": False,
+                    "status": "invalid_authuser",
+                    "authuser": authuser,
+                    "active_email": "",
+                    "available_accounts": avail,
+                    "message": f"⚠️ La ranura /u/{authuser}/ no está abierta en esta sesión de Chrome (Google redirigió a {loc}). Selecciona una de las cuentas disponibles arriba.",
                     "cookies_count": len(clist),
                 }
 
@@ -2525,6 +2587,9 @@ def verify_gemini_pro_session_endpoint():
             return {
                 "valid": False,
                 "status": "rotated_or_guest",
+                "authuser": authuser,
+                "active_email": "",
+                "available_accounts": [],
                 "message": (
                     "⚠️ La cookie temporal __Secure-1PSIDTS rotó en el navegador. "
                     "Solución: En gemini.google.com abre F12 → Network (Red), haz clic derecho en la última fila ('batchexecute', 'StreamGenerate' o 'log') → Copy → Copy as PowerShell (o Copy as cURL cmd), pégalo arriba y pulsa ⚡ Sincronizar Sesión."
@@ -2532,16 +2597,25 @@ def verify_gemini_pro_session_endpoint():
                 "cookies_count": len(clist),
             }
 
+        active_email = _extract_gemini_email(r.text)
+        available_accounts = _probe_available_accounts(prefetched_idx=authuser, prefetched_resp=r)
+        acct_label = active_email or f"/u/{authuser}/"
         return {
             "valid": True,
             "status": "authenticated",
-            "message": f"✅ ¡Sesión de Gemini Pro verificada y activa con Google! ({len(clist)} cookies sincronizadas · Token SNlM0e confirmado). Lista para generar imágenes en máxima resolución.",
+            "authuser": authuser,
+            "active_email": active_email,
+            "available_accounts": available_accounts,
+            "message": f"✅ ¡Sesión de Gemini Pro verificada y activa con Google! Cuenta: {acct_label} (/u/{authuser}/ · {len(clist)} cookies sincronizadas · Token SNlM0e confirmado).",
             "cookies_count": len(clist),
         }
     except Exception as e:
         return {
             "valid": False,
             "status": "network_error",
+            "authuser": authuser,
+            "active_email": "",
+            "available_accounts": [],
             "message": f"Error verificando cookies con Google: {e}",
             "cookies_count": len(clist),
         }

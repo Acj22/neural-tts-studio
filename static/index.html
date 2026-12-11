@@ -2295,6 +2295,24 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                       ⚡ Probar
                     </button>
                   </div>
+                  <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-indigo-500/20">
+                    <label for="geminiAuthuserSelect" class="text-[11px] font-semibold text-indigo-200 whitespace-nowrap">
+                      👤 Cuenta Google activa (multilogin Chrome):
+                    </label>
+                    <select
+                      id="geminiAuthuserSelect"
+                      onchange="saveGeminiAuthuser()"
+                      class="rounded-lg bg-slate-900 border border-indigo-500/40 px-2.5 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    >
+                      <option value="0">/u/0/ · Cuenta principal</option>
+                      <option value="1">/u/1/ · Cuenta secundaria</option>
+                      <option value="2">/u/2/ · Cuenta #3</option>
+                      <option value="3">/u/3/ · Cuenta #4</option>
+                    </select>
+                    <span class="text-[10px] text-slate-400">
+                      Al pegar un cURL de <code>/u/1/</code> se autodetecta; también puedes alternar aquí en 1 clic sin abrir F12.
+                    </span>
+                  </div>
                 </div>
 
                 <!-- Método 2: O ingresar cookies individuales (Acordeón desplegable) -->
@@ -4763,10 +4781,14 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           pBadge.textContent = `Motor: ${provNames[s.provider] || "Auto"}`;
         }
 
+        const authIdx = Number.isInteger(s.gemini_authuser) ? s.gemini_authuser : (parseInt(s.gemini_authuser || "0", 10) || 0);
+        const authSel = document.getElementById("geminiAuthuserSelect");
+        if (authSel) authSel.value = String(authIdx);
+
         const gpBadge = document.getElementById("geminiProStatusBadge");
         if (gpBadge) {
           if (s.has_gemini_pro) {
-            gpBadge.textContent = `Gemini Pro: conectado (${s.gemini_pro_hint})`;
+            gpBadge.textContent = `Gemini Pro: conectado (/u/${authIdx}/ · ${s.gemini_pro_hint})`;
             gpBadge.className = "px-2 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 font-semibold";
           } else if (s.has_gemini_pro_psid && !s.has_gemini_pro_psidts) {
             gpBadge.textContent = `⚠️ Gemini Pro: falta __Secure-1PSIDTS`;
@@ -4780,11 +4802,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (sessionBadge) {
           if (s.gemini_cookies_count >= 4 && s.has_gemini_pro_sid) {
             sessionBadge.className = "text-[10px] px-2 py-0.5 rounded-full font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
-            sessionBadge.textContent = `✅ Sesión Completa (${s.gemini_cookies_count} cookies)`;
+            sessionBadge.textContent = `✅ Sesión Completa /u/${authIdx}/ (${s.gemini_cookies_count} cookies)`;
             sessionBadge.classList.remove("hidden");
           } else if (s.has_gemini_pro_psid) {
             sessionBadge.className = "text-[10px] px-2 py-0.5 rounded-full font-medium bg-amber-500/20 text-amber-200 border border-amber-500/40";
-            sessionBadge.textContent = `⚠️ Sesión Parcial (${s.gemini_cookies_count} cookies · Se sugiere cURL)`;
+            sessionBadge.textContent = `⚠️ Sesión Parcial /u/${authIdx}/ (${s.gemini_cookies_count} cookies · Se sugiere cURL)`;
             sessionBadge.classList.remove("hidden");
           } else {
             sessionBadge.classList.add("hidden");
@@ -4854,6 +4876,24 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         await verifyGeminiCookies();
       } catch (err) {
         alert("Error al guardar cURL: " + err.message);
+      }
+    }
+
+    async function saveGeminiAuthuser() {
+      const authSel = document.getElementById("geminiAuthuserSelect");
+      const idx = authSel ? parseInt(authSel.value || "0", 10) : 0;
+      const provSel = document.getElementById("imgProviderSelect");
+      if (provSel) provSel.value = "gemini_pro";
+      try {
+        await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gemini_authuser: idx, provider: "gemini_pro" })
+        });
+        await loadImageSettings();
+        await verifyGeminiCookies();
+      } catch (err) {
+        alert("Error al cambiar de cuenta Google: " + err.message);
       }
     }
 
@@ -4931,6 +4971,31 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       try {
         const res = await fetch("/api/gemini-pro/verify-session", { method: "POST" });
         const data = await res.json();
+        const authSel = document.getElementById("geminiAuthuserSelect");
+        if (authSel) {
+          const defaultLabels = {
+            "0": "/u/0/ · Cuenta principal",
+            "1": "/u/1/ · Cuenta secundaria",
+            "2": "/u/2/ · Cuenta #3",
+            "3": "/u/3/ · Cuenta #4"
+          };
+          const availMap = {};
+          if (Array.isArray(data.available_accounts)) {
+            data.available_accounts.forEach((acc) => {
+              if (acc && acc.authuser !== undefined) {
+                availMap[String(acc.authuser)] = acc.email || "";
+              }
+            });
+          }
+          Array.from(authSel.options).forEach((opt) => {
+            const key = String(opt.value);
+            const email = availMap[key];
+            opt.textContent = email ? `/u/${key}/ · ${email}` : (defaultLabels[key] || `/u/${key}/`);
+          });
+          if (data.authuser !== undefined && data.authuser !== null) {
+            authSel.value = String(data.authuser);
+          }
+        }
         if (alertBox) {
           if (data.valid) {
             alertBox.className = "p-2.5 rounded-xl text-xs bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 flex items-center gap-2 shadow-sm";

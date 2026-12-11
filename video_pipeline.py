@@ -346,6 +346,7 @@ IMAGE_SETTINGS: dict[str, Any] = {
     "gemini_api_key": os.environ.get("GEMINI_API_KEY", ""),
     "gemini_1psid": os.environ.get("GEMINI_1PSID", ""),
     "gemini_1psidts": os.environ.get("GEMINI_1PSIDTS", ""),
+    "gemini_authuser": 0,
     "hf_token": os.environ.get("HF_TOKEN", ""),
     "runware_api_key": os.environ.get("RUNWARE_API_KEY", ""),
     "together_api_key": os.environ.get("TOGETHER_API_KEY", ""),
@@ -517,6 +518,7 @@ def generate_free_llm_text(
             compact_prompt = full_prompt if len(full_prompt) <= 4500 else (full_prompt[:4450] + "\n}")
 
             async def _ask_gweb_auth() -> Optional[str]:
+                _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
                 client = GeminiClient(psid, psidts, cookies=extra_cookies or None)
                 try:
                     await client.init(timeout=10, auto_close=False, auto_refresh=False)
@@ -1324,6 +1326,33 @@ import threading as _threading
 _GEMINI_PRO_LOCK = _threading.Lock()
 
 
+def _apply_gemini_authuser_endpoints(authuser: int = 0) -> None:
+    """Configura dinámicamente los endpoints de gemini_webapi para la cuenta /u/{authuser}/."""
+    import sys
+    from enum import StrEnum
+    import gemini_webapi.client as _gclient
+    import gemini_webapi.constants as _gconst
+    import gemini_webapi.utils.get_access_token  # asegura registro del módulo en sys.modules
+
+    u = max(0, min(9, int(authuser or 0)))
+    prefix = f"/u/{u}" if u > 0 else ""
+
+    class _DynamicEndpoint(StrEnum):
+        GOOGLE = "https://www.google.com"
+        INIT = f"https://gemini.google.com{prefix}/app"
+        GENERATE = f"https://gemini.google.com{prefix}/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate"
+        ROTATE_COOKIES = "https://accounts.google.com/RotateCookies"
+        UPLOAD = "https://content-push.googleapis.com/upload"
+        BATCH_EXEC = f"https://gemini.google.com{prefix}/_/BardChatUi/data/batchexecute"
+
+    _gconst.Endpoint = _DynamicEndpoint
+    _gclient.Endpoint = _DynamicEndpoint
+    for mod_name in ("gemini_webapi.utils.get_access_token", "gemini_webapi.utils.rotate_1psidts"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None and hasattr(mod, "Endpoint"):
+            mod.Endpoint = _DynamicEndpoint
+
+
 def _generate_with_gemini_pro_web(
     prompt: str,
     width: int,
@@ -1383,6 +1412,7 @@ def _generate_with_gemini_pro_web(
     short_scene = prompt.split("STYLE:")[0].replace("SCENE TO DRAW:", "").strip()
 
     async def _async_gen() -> tuple[Optional[Image.Image], str]:
+        _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
         client = GeminiClient(psid or None, psidts)
         osid_val = (IMAGE_SETTINGS.get("gemini_osid") or "").strip()
 
