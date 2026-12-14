@@ -739,6 +739,14 @@ class GenerateThumbnailRequest(BaseModel):
     scene_index: Optional[int] = Field(None, description="Número de escena a usar como fondo (o automático)")
 
 
+class GenerateAICoverRequest(BaseModel):
+    hook_text: Optional[str] = Field(None, max_length=60, description="Texto viral corto de 2 a 5 palabras para la portada (o automático)")
+    aspect_ratio: Optional[str] = Field(None, description="'16:9', '9:16' o None para usar el formato del proyecto")
+    include_text: bool = Field(True, description="Si True, integra el texto viral directamente con Gemini Pro")
+    custom_idea: Optional[str] = Field(None, max_length=400, description="Idea visual opcional adicional para la portada")
+    variation: bool = Field(False, description="True para probar una propuesta visual alternativa")
+
+
 class SettingsRequest(BaseModel):
     provider: Optional[str] = Field(None, description="Motor de imágenes: 'auto', 'gemini_pro', 'gemini', 'runware', 'together', 'fal', 'hf_dev', 'hf_fast', 'pollinations'")
     gemini_api_key: Optional[str] = Field(None, description="API Key gratuita de Google AI Studio")
@@ -2013,6 +2021,75 @@ def generate_project_thumbnail_endpoint(project_id: str, req: GenerateThumbnailR
         create_project_zip(proj_dir, meta)
         meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         return thumb_info
+
+
+@app.post("/api/project/{project_id}/ai-cover")
+def generate_project_ai_cover_endpoint(project_id: str, req: GenerateAICoverRequest):
+    """Genera una portada viral personalizada directamente con Gemini Pro (Nano Banana / Imagen 3)."""
+    from studio.thumbnail_generator import _derive_auto_hook_from_scenes
+
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    scenes = meta.get("scenes") or []
+    resolved_aspect = req.aspect_ratio if req.aspect_ratio in ("16:9", "9:16") else (meta.get("aspect_ratio") or "16:9")
+    resolved_hook = (req.hook_text or meta.get("thumbnail_hook") or "").strip()
+    if not resolved_hook and req.include_text:
+        resolved_hook = _derive_auto_hook_from_scenes(scenes)
+
+    topic_context = " ".join((s.get("text") or "").strip() for s in scenes[:5]).strip()
+    ref_path = proj_dir / "reference_image.png"
+
+    im, cover_prompt, err_msg = video_pipeline.generate_viral_cover_with_gemini_pro(
+        topic_context=topic_context,
+        hook_text=resolved_hook,
+        aspect_ratio=resolved_aspect,
+        style_key=meta.get("style", "none"),
+        custom_style_prompt=meta.get("custom_style_prompt") or "",
+        reference_image_path=ref_path if ref_path.exists() else None,
+        include_text=req.include_text,
+        custom_idea=req.custom_idea or "",
+        variation=req.variation,
+    )
+    if im is None:
+        raise HTTPException(status_code=500, detail=err_msg or "No se pudo generar la portada con Gemini Pro.")
+
+    p_raw = proj_dir / "portada_ia_gemini.png"
+    p_16_9 = proj_dir / "miniatura_youtube_1280x720.png"
+    p_9_16 = proj_dir / "portada_short_1080x1920.png"
+    im.save(p_raw, format="PNG", optimize=True)
+    video_pipeline._crop_and_resize_to_target(im, 1280, 720).save(p_16_9, format="PNG", optimize=True)
+    video_pipeline._crop_and_resize_to_target(im, 1080, 1920).save(p_9_16, format="PNG", optimize=True)
+
+    ts = int(time.time())
+    ai_cover_url = f"/projects/{project_id}/portada_ia_gemini.png?t={ts}"
+    thumb_16_9_url = f"/projects/{project_id}/miniatura_youtube_1280x720.png?t={ts}"
+    cover_9_16_url = f"/projects/{project_id}/portada_short_1080x1920.png?t={ts}"
+
+    with _get_project_meta_lock(project_id):
+        fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        _sync_project_images_from_disk(proj_dir, fresh_meta)
+        fresh_meta["thumbnail_hook"] = resolved_hook
+        fresh_meta["ai_cover_url"] = ai_cover_url
+        fresh_meta["thumbnail_16_9_url"] = thumb_16_9_url
+        fresh_meta["cover_9_16_url"] = cover_9_16_url
+        fresh_meta["thumbnail_primary_url"] = ai_cover_url
+        fresh_meta["ai_cover_prompt"] = cover_prompt
+        create_project_zip(proj_dir, fresh_meta)
+        meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "hook_text": resolved_hook,
+        "aspect_ratio": resolved_aspect,
+        "ai_cover_url": ai_cover_url,
+        "thumbnail_16_9_url": thumb_16_9_url,
+        "cover_9_16_url": cover_9_16_url,
+        "primary_url": ai_cover_url,
+        "cover_prompt": cover_prompt,
+    }
 
 
 @app.post("/api/project/{project_id}/scene/{scene_index}/image")

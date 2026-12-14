@@ -2614,43 +2614,86 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
               <video id="ytVideoPlayer" controls class="w-full max-h-[460px] rounded-xl bg-black border border-slate-800"></video>
             </div>
 
-            <!-- 🖼️ Estudio Automático de Miniatura Viral HD (1280x720 + Portada Short 1080x1920) -->
+            <!-- 🎨 Estudio Automático de Portada IA (Gemini Pro) y Miniatura Viral HD -->
             <div class="pt-3 border-t border-slate-800 space-y-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                  <span>🖼️ Miniatura Viral HD (1280×720) y Portada de Short (1080×1920)</span>
+                  <span>🎨 Estudio de Portada IA (Gemini Pro) y Miniatura Viral HD</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <input
                     id="ytThumbCustomHookInput"
                     type="text"
                     maxlength="42"
-                    placeholder="Texto corto (ej: ¡ESTÁN VIVOS! o automático)"
-                    class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 w-56 focus:outline-none focus:border-amber-400"
+                    placeholder="Texto corto (ej: ¡NO ERA UNA FLOR! o auto)"
+                    class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 w-52 focus:outline-none focus:border-amber-400"
                   />
+                  <select
+                    id="ytCoverAspectSelect"
+                    class="rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-400"
+                    title="Proporción de la portada generada"
+                  >
+                    <option value="">Formato del video (Auto)</option>
+                    <option value="16:9">16:9 YouTube (1280×720)</option>
+                    <option value="9:16">9:16 Short / TikTok (1080×1920)</option>
+                  </select>
+                  <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none px-1">
+                    <input id="ytCoverIncludeTextChk" type="checkbox" checked class="accent-amber-400 rounded" />
+                    <span>Incluir texto en portada</span>
+                  </label>
+                  <button
+                    type="button"
+                    id="btnGenAIGeminiCover"
+                    onclick="generateCurrentProjectAICover(false)"
+                    class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 via-fuchsia-600 to-amber-500 hover:brightness-110 text-white font-bold text-xs shadow-md transition"
+                    title="Diseña una portada viral desde cero usando tu suscripción Gemini Pro respetando el estilo del proyecto"
+                  >
+                    ✨ Generar Portada IA (Gemini Pro)
+                  </button>
                   <button
                     type="button"
                     id="btnGenYTThumbnail"
                     onclick="generateCurrentProjectThumbnail()"
-                    class="px-3.5 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-500/40 text-amber-200 font-bold text-xs transition"
+                    class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-200 font-semibold text-xs transition"
+                    title="Arma una miniatura instantánea usando una escena ya generada (sin usar créditos de Gemini Pro)"
                   >
-                    🖼️ Generar Miniatura HD
+                    🖼️ Rápida desde Escena
                   </button>
                 </div>
               </div>
+              <div>
+                <input
+                  id="ytCoverCustomIdeaInput"
+                  type="text"
+                  maxlength="320"
+                  placeholder="Idea visual extra opcional para la portada (ej: stickman asustado con lupa gigante, flecha roja brillante)..."
+                  class="w-full rounded-lg bg-slate-950/90 border border-slate-800 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-fuchsia-400"
+                />
+              </div>
               <div id="ytThumbResultBox" class="hidden grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-slate-950/80 p-3 rounded-xl border border-slate-800">
                 <div class="sm:col-span-7">
-                  <img id="ytThumbPreviewImg" src="" alt="Miniatura generada" class="w-full max-h-48 object-contain rounded-lg border border-slate-700 bg-slate-900" />
+                  <img id="ytThumbPreviewImg" src="" alt="Portada generada" class="w-full max-h-56 object-contain rounded-lg border border-slate-700 bg-slate-900" />
                 </div>
                 <div class="sm:col-span-5 space-y-2 text-xs">
                   <div class="text-slate-300 font-semibold">Descarga directa lista para YouTube:</div>
                   <div class="flex flex-col gap-2">
+                    <a id="ytCoverAIRawLink" href="#" download="portada_ia_gemini.png" class="hidden px-3 py-2 rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white font-bold text-center hover:brightness-110 transition">
+                      ⬇ Portada Original IA (HD)
+                    </a>
                     <a id="ytThumb16x9Link" href="#" download="miniatura_youtube_1280x720.png" class="px-3 py-2 rounded-lg bg-amber-500 text-slate-950 font-bold text-center hover:bg-amber-400 transition">
                       ⬇ Miniatura YouTube (1280×720)
                     </a>
                     <a id="ytThumb9x16Link" href="#" download="portada_short_1080x1920.png" class="px-3 py-2 rounded-lg bg-indigo-500/30 border border-indigo-500/40 text-indigo-100 font-semibold text-center hover:bg-indigo-500/45 transition">
                       ⬇ Portada Short / TikTok (1080×1920)
                     </a>
+                    <button
+                      type="button"
+                      id="btnGenAIGeminiCoverVar"
+                      onclick="generateCurrentProjectAICover(true)"
+                      class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-semibold text-center transition"
+                    >
+                      🔄 Otra Versión IA
+                    </button>
                   </div>
                 </div>
               </div>
@@ -4104,15 +4147,25 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
       const thumbBox = document.getElementById("ytThumbResultBox");
       if (thumbBox) {
-        if (currentProject.thumbnail_primary_url) {
-          document.getElementById("ytThumbPreviewImg").src = currentProject.thumbnail_primary_url;
+        const aiRawLink = document.getElementById("ytCoverAIRawLink");
+        if (currentProject.thumbnail_primary_url || currentProject.ai_cover_url) {
+          document.getElementById("ytThumbPreviewImg").src = currentProject.ai_cover_url || currentProject.thumbnail_primary_url;
           document.getElementById("ytThumb16x9Link").href = currentProject.thumbnail_16_9_url || currentProject.thumbnail_primary_url;
           document.getElementById("ytThumb9x16Link").href = currentProject.cover_9_16_url || currentProject.thumbnail_primary_url;
+          if (aiRawLink) {
+            if (currentProject.ai_cover_url) {
+              aiRawLink.href = currentProject.ai_cover_url;
+              aiRawLink.classList.remove("hidden");
+            } else {
+              aiRawLink.classList.add("hidden");
+            }
+          }
           if (currentProject.thumbnail_hook && document.getElementById("ytThumbCustomHookInput")) {
             document.getElementById("ytThumbCustomHookInput").value = currentProject.thumbnail_hook;
           }
           thumbBox.classList.remove("hidden");
         } else {
+          if (aiRawLink) aiRawLink.classList.add("hidden");
           thumbBox.classList.add("hidden");
         }
       }
@@ -4528,8 +4581,80 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "🖼️ Generar Miniatura HD";
+          btn.textContent = "🖼️ Rápida desde Escena";
         }
+      }
+    }
+
+    async function generateCurrentProjectAICover(isVariation = false) {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnGenAIGeminiCover");
+      const btnVar = document.getElementById("btnGenAIGeminiCoverVar");
+      const hookInput = document.getElementById("ytThumbCustomHookInput");
+      const aspectSel = document.getElementById("ytCoverAspectSelect");
+      const includeTextChk = document.getElementById("ytCoverIncludeTextChk");
+      const ideaInput = document.getElementById("ytCoverCustomIdeaInput");
+      const box = document.getElementById("ytThumbResultBox");
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Diseñando Portada con Gemini Pro...";
+      }
+      if (btnVar) btnVar.disabled = true;
+
+      try {
+        const defaultHook = document.getElementById("ytThumbHookBadge")?.textContent?.trim() || "";
+        const customHook = (hookInput && hookInput.value.trim()) ? hookInput.value.trim() : defaultHook;
+        const aspectVal = aspectSel ? aspectSel.value.trim() : "";
+        const includeText = includeTextChk ? Boolean(includeTextChk.checked) : true;
+        const customIdea = ideaInput ? ideaInput.value.trim() : "";
+
+        const res = await fetch(`/api/project/${currentProject.project_id}/ai-cover`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            hook_text: customHook || null,
+            aspect_ratio: aspectVal || null,
+            include_text: includeText,
+            custom_idea: customIdea || null,
+            variation: Boolean(isVariation)
+          })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(parseErrorDetail(errData, res.status));
+        }
+        const data = await res.json();
+        if (hookInput && data.hook_text && !hookInput.value.trim()) {
+          hookInput.value = data.hook_text;
+        }
+        currentProject.ai_cover_url = data.ai_cover_url;
+        currentProject.thumbnail_primary_url = data.primary_url;
+        currentProject.thumbnail_16_9_url = data.thumbnail_16_9_url;
+        currentProject.cover_9_16_url = data.cover_9_16_url;
+
+        document.getElementById("ytThumbPreviewImg").src = data.ai_cover_url || data.primary_url;
+        document.getElementById("ytThumb16x9Link").href = data.thumbnail_16_9_url;
+        document.getElementById("ytThumb9x16Link").href = data.cover_9_16_url;
+        const aiRawLink = document.getElementById("ytCoverAIRawLink");
+        if (aiRawLink && data.ai_cover_url) {
+          aiRawLink.href = data.ai_cover_url;
+          aiRawLink.classList.remove("hidden");
+        }
+        if (box) box.classList.remove("hidden");
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Error al generar portada con Gemini Pro: ${err.message}`;
+          errBox.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "✨ Generar Portada IA (Gemini Pro)";
+        }
+        if (btnVar) btnVar.disabled = false;
       }
     }
 

@@ -1582,14 +1582,12 @@ def _format_gemini_pro_image_prompts(prompt: str, aspect_str: str) -> tuple[str,
     return full_prompt, retry_prompt
 
 
-def _generate_with_gemini_pro_web(
-    prompt: str,
-    width: int,
-    height: int,
+def _run_gemini_pro_image_prompts(
+    full_prompt: str,
+    retry_prompt: str,
     reference_image_path: Optional[Path] = None,
 ) -> tuple[Optional[Image.Image], str]:
-    """Usa directamente la suscripción de Gemini Pro (gemini.google.com) del usuario mediante gemini-webapi
-    para generar ilustraciones con Nano Banana / Imagen 3 sin pagar API adicional."""
+    """Ejecuta generación + reintento + descarga multicuenta con la sesión autenticada de Gemini Pro Web."""
     psid = (IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
     psidts = (IMAGE_SETTINGS.get("gemini_1psidts") or "").strip() or None
     extra_cookies: list[dict[str, Any]] = IMAGE_SETTINGS.get("gemini_cookies_list") or []
@@ -1602,7 +1600,6 @@ def _generate_with_gemini_pro_web(
     import asyncio
     import sys
     from gemini_webapi import GeminiClient
-    import gemini_webapi.utils as _gutils
 
     try:
         import gemini_webapi.utils.load_browser_cookies as _lbc
@@ -1629,10 +1626,7 @@ def _generate_with_gemini_pro_web(
     except Exception:
         pass
 
-    aspect_str = "16:9 widescreen horizontal landscape" if width >= height else "9:16 vertical portrait"
     files = [str(reference_image_path)] if (reference_image_path and reference_image_path.exists()) else None
-
-    full_prompt, retry_prompt = _format_gemini_pro_image_prompts(prompt, aspect_str)
 
     async def _async_gen() -> tuple[Optional[Image.Image], str]:
         authuser = max(0, min(9, int(IMAGE_SETTINGS.get("gemini_authuser") or 0)))
@@ -1640,7 +1634,6 @@ def _generate_with_gemini_pro_web(
         client = GeminiClient(psid or None, psidts)
         osid_val = (IMAGE_SETTINGS.get("gemini_osid") or "").strip()
 
-        # Configurar todas las cookies de la sesión incluyendo OSID, __Secure-OSID, __Secure-3PSID y __Secure-3PSIDTS
         for c in extra_cookies:
             c_name = (c.get("name") or "").strip()
             c_val = (c.get("value") or "").strip().replace("`$", "$")
@@ -1734,6 +1727,129 @@ def _generate_with_gemini_pro_web(
         t.start()
         t.join(timeout=135)
         return res_box[0]
+
+
+def _generate_with_gemini_pro_web(
+    prompt: str,
+    width: int,
+    height: int,
+    reference_image_path: Optional[Path] = None,
+) -> tuple[Optional[Image.Image], str]:
+    """Usa directamente la suscripción de Gemini Pro (gemini.google.com) del usuario mediante gemini-webapi
+    para generar ilustraciones con Nano Banana / Imagen 3 sin pagar API adicional."""
+    aspect_str = "16:9 widescreen horizontal landscape" if width >= height else "9:16 vertical portrait"
+    full_prompt, retry_prompt = _format_gemini_pro_image_prompts(prompt, aspect_str)
+    return _run_gemini_pro_image_prompts(full_prompt, retry_prompt, reference_image_path)
+
+
+def _build_viral_cover_prompt(
+    topic_context: str,
+    hook_text: str = "",
+    aspect_ratio: str = "16:9",
+    style_key: str = "none",
+    custom_style_prompt: str = "",
+    include_text: bool = True,
+    custom_idea: str = "",
+    variation: bool = False,
+) -> tuple[str, str]:
+    """Construye prompt principal y de reintento optimizados para generar portadas virales de YouTube con Gemini Pro."""
+    aspect_str = (
+        "9:16 vertical portrait YouTube Shorts / TikTok cover"
+        if aspect_ratio == "9:16"
+        else "16:9 widescreen horizontal YouTube thumbnail"
+    )
+    style_part = (custom_style_prompt or "").strip() or STYLE_PRESETS.get(style_key, "").strip()
+    style_low = style_part.lower()
+    is_2d_style = any(
+        k in style_low
+        for k in (
+            "2d", "cartoon", "stickman", "stick figure", "stick-figure",
+            "vector", "cel-shading", "sketch", "hand-drawn", "line art", "flat",
+        )
+    )
+    anti_photo_guard = (
+        " STRICT RULE: Strictly flat 2D illustrated cartoon style — NO photorealism, NO 3D render, NO real human faces, NO photography."
+        if is_2d_style
+        else ""
+    )
+
+    raw_ctx = (topic_context or "").strip()[:420]
+    topic_en = translate_es_to_en(raw_ctx) if raw_ctx else "Surprising scientific or historical mystery reveal"
+    clean_hook = re.sub(r'["«»]', "", (hook_text or "").strip())
+
+    if include_text and clean_hook:
+        text_rule = (
+            f'TEXT OVERLAY REQUIREMENT: Integrate ONLY the exact bold Spanish headline "{clean_hook}" '
+            "in huge, ultra-legible impact display lettering (bright yellow and crisp white fill with thick black outline "
+            "and drop shadow), spelled 100% accurately, placed cleanly without covering the character's face. "
+            "Do NOT add any other random words, logos, or watermarks."
+        )
+        retry_text = f'Integrate ONLY the exact Spanish headline "{clean_hook}" in huge bold yellow/white letters with black outline.'
+    else:
+        text_rule = (
+            "NO TEXT RULE: Absolutely NO text, NO letters, NO numbers, NO logos, NO watermarks; "
+            "leave clean visual breathing room on one side."
+        )
+        retry_text = "Absolutely NO text, NO letters, NO watermark."
+
+    idea_rule = f"\nEXTRA CREATIVE DIRECTION FROM CREATOR: {custom_idea.strip()}" if (custom_idea or "").strip() else ""
+    var_rule = (
+        "\nCREATE A FRESH ALTERNATIVE CONCEPT: use a different bold angle, dramatic color contrast, "
+        "and visual focal point than a standard shot."
+        if variation
+        else ""
+    )
+    style_line = (
+        f"STRICT VISUAL STYLE (MUST FOLLOW): {style_part}{anti_photo_guard}\n"
+        if style_part
+        else "STRICT VISUAL STYLE: Ultra-eye-catching, high-contrast viral YouTube thumbnail illustration.\n"
+    )
+
+    full_prompt = (
+        f"Design and generate the BEST possible viral {aspect_str} using your image generation tool.\n"
+        f"{style_line}"
+        "VIRAL THUMBNAIL COMPOSITION RULES:\n"
+        "- Instant 0.5-second readability on a small phone screen (rule of thirds).\n"
+        "- ONE colossal, unmistakable focal subject or visual conflict in crisp foreground, exaggerated expressive reaction "
+        "(wide eyes, awe/shock if a character or stickman is present), and high color contrast.\n"
+        "- Dramatic rim/warm lighting separating the hero subject from a clean background.\n"
+        f"{text_rule}{idea_rule}{var_rule}\n"
+        f"VIDEO TOPIC & VISUAL SUBJECT: {topic_en}"
+    )
+
+    retry_style = f"STRICT VISUAL STYLE: {style_part}.{anti_photo_guard} " if style_part else ""
+    retry_prompt = (
+        f"Generate a viral high-CTR {aspect_str} using your image generation tool. "
+        f"{retry_style}Big close-up focal subject, dramatic contrast, {retry_text} "
+        f"Topic: {topic_en[:240]}"
+    )
+    return full_prompt, retry_prompt
+
+
+def generate_viral_cover_with_gemini_pro(
+    topic_context: str,
+    hook_text: str = "",
+    aspect_ratio: str = "16:9",
+    style_key: str = "none",
+    custom_style_prompt: str = "",
+    reference_image_path: Optional[Path] = None,
+    include_text: bool = True,
+    custom_idea: str = "",
+    variation: bool = False,
+) -> tuple[Optional[Image.Image], str, str]:
+    """Genera una portada viral personalizada directamente con Gemini Pro y devuelve (Imagen, prompt_usado, error)."""
+    full_prompt, retry_prompt = _build_viral_cover_prompt(
+        topic_context=topic_context,
+        hook_text=hook_text,
+        aspect_ratio=aspect_ratio,
+        style_key=style_key,
+        custom_style_prompt=custom_style_prompt,
+        include_text=include_text,
+        custom_idea=custom_idea,
+        variation=variation,
+    )
+    im, err = _run_gemini_pro_image_prompts(full_prompt, retry_prompt, reference_image_path)
+    return im, full_prompt, err
 
 
 def generate_image_for_scene(
@@ -3309,5 +3425,9 @@ def create_project_zip(project_dir: Path, meta: dict[str, Any]) -> Path:
         cover_9_16 = project_dir / "portada_short_1080x1920.png"
         if cover_9_16.exists():
             zf.write(cover_9_16, arcname="portada_short_1080x1920.png")
+
+        ai_cover = project_dir / "portada_ia_gemini.png"
+        if ai_cover.exists():
+            zf.write(ai_cover, arcname="portada_ia_gemini.png")
 
     return zip_path
