@@ -1672,7 +1672,7 @@ def get_latest_project_endpoint():
 class YouTubeScriptSearchRequest(BaseModel):
     category: str = Field("datos_mexico", description="datos_mexico | cuerpo_humano | historia_mexico | curiosidades | ...")
     query: str = Field("", max_length=500, description="Tema o pregunta específica a investigar o vacío para tema sugerido")
-    duration_mode: str = Field("shorts", description="'shorts' (60-78s 9:16), 'youtube_2_3m' (2-3 min 16:9) o 'youtube_4_6m' (4-6 min 16:9)")
+    duration_mode: str = Field("shorts", description="'shorts' (60-78s 9:16), 'youtube_2_3m' (2-3 min 16:9), 'youtube_4_6m' (4-6 min 16:9) o 'youtube_8_10m' (8-10 min 16:9)")
     seamless_loop: bool = Field(True, description="Enlazar final con inicio en Shorts para bucle infinito")
 
 

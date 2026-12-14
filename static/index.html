@@ -412,6 +412,7 @@
                   >
                     <option value="shorts" selected>📱 Shorts / TikTok (60-90s · 9:16)</option>
                     <option value="youtube_4_6m">📺 Documental 4-6 min (16:9)</option>
+                    <option value="youtube_8_10m">🎬 Documental Largo 8-10 min (16:9)</option>
                   </select>
                 </div>
               </div>
@@ -1704,7 +1705,8 @@
                 >
                   <option value="shorts" selected>📱 Shorts / TikTok / Reels (60-78 seg · 9:16 Vertical) ★</option>
                   <option value="youtube_2_3m">🎬 Video Corto YouTube 2 a 3 Min (16:9 Horizontal) ★</option>
-                  <option value="youtube_4_6m">📺 Video Largo YouTube 4 a 6 Min (16:9 Documental)</option>
+                  <option value="youtube_4_6m">📺 Video Largo YouTube 4 a 6 Min (16:9 · Capítulos)</option>
+                  <option value="youtube_8_10m">🎬 Video Largo Monetizable 8 a 10 Min (16:9 · Capítulos) ★</option>
                 </select>
               </div>
 
@@ -3736,7 +3738,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
       if (btnSearch) {
         btnSearch.disabled = true;
-        btnSearch.innerHTML = "<span>⏳ Investigando y redactando guion...</span>";
+        const isLongDur = durationMode === "youtube_4_6m" || durationMode === "youtube_8_10m";
+        btnSearch.innerHTML = isLongDur
+          ? "<span>⏳ Redactando guion largo por capítulos...</span>"
+          : "<span>⏳ Investigando y redactando guion...</span>";
       }
       if (btnRandom) btnRandom.disabled = true;
 
@@ -3777,7 +3782,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (fmtBadge) {
           fmtBadge.textContent = data.duration_mode === "shorts"
             ? "📱 Shorts / TikTok (9:16)"
-            : (data.duration_mode === "youtube_2_3m" ? "🎬 YouTube 2-3 Min (16:9)" : "📺 YouTube 4-6 Min (16:9)");
+            : (data.duration_mode === "youtube_2_3m"
+                ? "🎬 YouTube 2-3 Min (16:9)"
+                : (data.duration_mode === "youtube_8_10m" ? "🎬 YouTube 8-10 Min (16:9)" : "📺 YouTube 4-6 Min (16:9)"));
         }
         if (durBadge) {
           durBadge.textContent = `⏱️ ${data.estimated_duration_label || ""}`;

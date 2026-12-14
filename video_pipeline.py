@@ -441,7 +441,7 @@ def _detect_recurring_character_brief(
     combined = f"{custom_style_prompt or ''} {ref_style_descriptor or ''}".lower()
     if any(k in combined for k in ("stickman", "stick figure", "stick-figure", "white stick")):
         return (
-            "RECURRING CHARACTER REQUIREMENT (CRITICAL): In at least 80% of the scenes, include our signature minimalist white stickman explorer/presenter (round white head, expressive cartoon eyes and eyebrows) actively interacting with the scene — e.g., standing tiny next to colossal waterfalls/craters/ruins to show dramatic scale, peering over a cliff edge in awe, covering their ears from a loud roar, holding a flashlight or magnifying glass, or reacting with wide-eyed shock!",
+            "RECURRING CHARACTER REQUIREMENT (CRITICAL): In at least 80% of the scenes, include our signature minimalist white stickman explorer/presenter (round white head, thick black outline, expressive cartoon eyes and eyebrows, no nose) actively interacting with the scene — e.g., standing tiny next to colossal waterfalls/craters/ruins to show dramatic scale, peering over a cliff edge in awe, covering their ears from a loud roar, holding a flashlight or magnifying glass, or reacting with wide-eyed shock! ALWAYS refer to characters explicitly as 'the white minimalist stickman' (NEVER write just 'the explorer', 'a man', 'a person', 'artisans', or 'a noble' without 'white stickman') so the image generator never draws realistic humans!",
             "minimalist white stickman explorer reacting in awe in the foreground",
         )
     if style_key == "sketch_bw":
@@ -470,10 +470,11 @@ def generate_free_llm_text(
     json_mode: bool = False,
     temperature: float = 0.45,
     timeout_sec: int = 34,
+    max_output_tokens: int = 4096,
 ) -> Optional[str]:
     """Cadena triple de IA gratuita y ultra-resiliente para Guiones y Director de Storyboard:
     1. Google AI Studio oficial (si hay una API Key válida AIza...).
-    2. Sesión autenticada de Gemini Pro Web (gemini_webapi, solo si las cookies están vigentes; aborta en <0.5s si expiraron).
+    2. Sesión autenticada de Gemini Pro Web (gemini_webapi, solo si las cookies están vigentes; aborta rápido si expiraron).
     3. Endpoint gratuito OpenAI-compatible (Pollinations Text AI, sin llave ni cuenta, con auto-espera de cooldown si se llama seguido)."""
     full_prompt = f"{system_prompt.strip()}\n\n{user_prompt.strip()}".strip() if system_prompt else user_prompt.strip()
 
@@ -481,7 +482,7 @@ def generate_free_llm_text(
     api_key = _extract_valid_gemini_api_key()
     if api_key:
         models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]
-        gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": 2800}
+        gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_output_tokens}
         if json_mode:
             gen_cfg["responseMimeType"] = "application/json"
         for model_name in models:
@@ -489,7 +490,7 @@ def generate_free_llm_text(
                 r = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}",
                     json={"contents": [{"parts": [{"text": full_prompt}]}], "generationConfig": gen_cfg},
-                    timeout=min(22, timeout_sec),
+                    timeout=min(45, timeout_sec),
                 )
                 if r.status_code == 200:
                     cands = r.json().get("candidates") or []
@@ -501,7 +502,7 @@ def generate_free_llm_text(
             except Exception:
                 continue
 
-    # 2. Motor 2: Gemini Pro Web (únicamente si hay cookies autenticadas vigentes; evita quedarse en watchdog si expiraron)
+    # 2. Motor 2: Gemini Pro Web (únicamente si hay cookies autenticadas vigentes)
     psid = str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
     psidts = str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
     if psid and psidts:
@@ -515,18 +516,19 @@ def generate_free_llm_text(
                 for c in (IMAGE_SETTINGS.get("gemini_cookies_list") or [])
                 if c.get("name") and c.get("value")
             }
-            compact_prompt = full_prompt if len(full_prompt) <= 4500 else (full_prompt[:4450] + "\n}")
+            compact_prompt = full_prompt if len(full_prompt) <= 14000 else (full_prompt[:13950] + "\n}")
 
             async def _ask_gweb_auth() -> Optional[str]:
                 _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
                 client = GeminiClient(psid, psidts, cookies=extra_cookies or None)
                 try:
-                    await client.init(timeout=10, auto_close=False, auto_refresh=False)
-                    # Si la sesión expiró (account_status != authenticated / sin access_token válido), salir al instante
-                    if getattr(client, "_account_status", None) == "UNAUTHENTICATED" or not getattr(client, "access_token", None):
-                        return None
-                    # Si _fetch_quota no cargó créditos, la sesión bajó a guest -> salir rápido sin esperar 25s
-                    if not getattr(client, "_quota", None):
+                    await client.init(timeout=20, auto_close=False, auto_refresh=False)
+                    acc_status = getattr(client, "account_status", None)
+                    if (
+                        acc_status == 1016
+                        or str(acc_status).endswith("UNAUTHENTICATED")
+                        or not getattr(client, "access_token", None)
+                    ):
                         return None
                     resp = await client.generate_content(compact_prompt, temporary=True)
                     return (resp.text or "").strip() or None
@@ -546,7 +548,7 @@ def generate_free_llm_text(
 
             th = threading.Thread(target=_run_t, daemon=True)
             th.start()
-            th.join(timeout=18)
+            th.join(timeout=max(24, min(65, timeout_sec)))
             if out_box[0]:
                 return out_box[0]
         except Exception:
@@ -571,7 +573,7 @@ def generate_free_llm_text(
                 "https://text.pollinations.ai/openai",
                 json=payload_p,
                 headers={"Content-Type": "application/json"},
-                timeout=max(25, timeout_sec),
+                timeout=max(35, timeout_sec),
             )
             if rp.status_code == 200:
                 pdata = rp.json()
@@ -608,6 +610,7 @@ def _generate_storyboard_descriptions_with_gemini_llm(
 
     char_rule, _ = _detect_recurring_character_brief(style_key, custom_style_prompt, ref_style_descriptor)
     style_context = (custom_style_prompt or STYLE_PRESETS.get(style_key, "")).strip()[:240]
+    is_stickman = any(k in style_context.lower() for k in ("stickman", "stick figure", "stick-figure", "white stick"))
 
     results: list[str] = []
     batch_size = 20
@@ -668,6 +671,20 @@ def _generate_storyboard_descriptions_with_gemini_llm(
 
         if not batch_out:
             return None
+        if is_stickman:
+            normalized_batch: list[str] = []
+            for item in batch_out:
+                low_i = item.lower()
+                if not any(tok in low_i for tok in ("stickman", "stick-figure", "stick figure")):
+                    patched = re.sub(r"\bthe explorer\b", "the white stickman explorer", item, flags=re.IGNORECASE)
+                    patched = re.sub(r"\bthe presenter\b", "the white stickman presenter", patched, flags=re.IGNORECASE)
+                    patched = re.sub(r"\bthe character\b", "the white stickman character", patched, flags=re.IGNORECASE)
+                    if not any(tok in patched.lower() for tok in ("stickman", "stick-figure", "stick figure")):
+                        patched = f"Minimalist 2D white stickman scene: {patched}"
+                    normalized_batch.append(patched)
+                else:
+                    normalized_batch.append(item)
+            batch_out = normalized_batch
         results.extend(batch_out)
 
     return results
@@ -1516,6 +1533,55 @@ async def _download_gemini_generated_image(
     return None, f"Error downloading image: {last_status or 'unknown'} ({last_err})"
 
 
+def _format_gemini_pro_image_prompts(prompt: str, aspect_str: str) -> tuple[str, str]:
+    """Construye el prompt principal y el de reintento colocando SIEMPRE el estilo primero
+    y reforzando el bloqueo anti-fotorrealismo cuando el estilo es 2D / stickman / cartoon."""
+    if "STYLE:" in prompt:
+        raw_scene_p, raw_style_p = prompt.split("STYLE:", 1)
+        scene_part = raw_scene_p.replace("SCENE TO DRAW:", "").strip().rstrip(".")
+        style_part = raw_style_p.strip()
+    else:
+        scene_part = prompt.replace("SCENE TO DRAW:", "").strip()
+        style_part = ""
+
+    style_low = style_part.lower()
+    is_2d_style = any(
+        k in style_low
+        for k in (
+            "2d", "cartoon", "stickman", "stick figure", "stick-figure",
+            "vector", "cel-shading", "sketch", "hand-drawn", "line art", "flat",
+        )
+    )
+    anti_photo_guard = (
+        " STRICT RULE: Strictly flat 2D illustrated style — NO photorealism, NO 3D render, NO photography, NO realistic human skin or faces."
+        if is_2d_style
+        else ""
+    )
+    if style_part:
+        detail_cue = "clean composition" if is_2d_style else "rich details"
+        full_prompt = (
+            f"Generate an image ({aspect_str}) using your image generation tool.\n"
+            f"STRICT VISUAL STYLE (MUST FOLLOW): {style_part}{anti_photo_guard}\n"
+            f"SCENE TO DRAW ({detail_cue}, no text, no letters, no watermark): {scene_part}"
+        )
+        retry_prompt = (
+            f"Generate an image using your image generation tool ({aspect_str}). "
+            f"STRICT ART STYLE: {style_part}.{anti_photo_guard} "
+            f"SCENE: {scene_part}. No text, no watermark."
+        )
+    else:
+        full_prompt = (
+            f"Generate a high-quality image ({aspect_str}) using your image generation tool. "
+            f"Depict the following scene with rich details, no text, no letters, no watermark:\n\n"
+            f"{prompt}"
+        )
+        retry_prompt = (
+            f"Generate an image using your image generation tool ({aspect_str}): {scene_part}. "
+            "No text, no watermark."
+        )
+    return full_prompt, retry_prompt
+
+
 def _generate_with_gemini_pro_web(
     prompt: str,
     width: int,
@@ -1566,13 +1632,7 @@ def _generate_with_gemini_pro_web(
     aspect_str = "16:9 widescreen horizontal landscape" if width >= height else "9:16 vertical portrait"
     files = [str(reference_image_path)] if (reference_image_path and reference_image_path.exists()) else None
 
-    full_prompt = (
-        f"Generate a high-quality image ({aspect_str}) using your image generation tool. "
-        f"Depict the following scene with rich details, no text, no letters, no watermark:\n\n"
-        f"{prompt}"
-    )
-
-    short_scene = prompt.split("STYLE:")[0].replace("SCENE TO DRAW:", "").strip()
+    full_prompt, retry_prompt = _format_gemini_pro_image_prompts(prompt, aspect_str)
 
     async def _async_gen() -> tuple[Optional[Image.Image], str]:
         authuser = max(0, min(9, int(IMAGE_SETTINGS.get("gemini_authuser") or 0)))
@@ -1641,7 +1701,8 @@ def _generate_with_gemini_pro_web(
             if not response.images:
                 await asyncio.sleep(1.5)
                 response = await client.generate_content(
-                    f"Generate an image using your image generation tool ({aspect_str}): {short_scene}. No text, no watermark.",
+                    retry_prompt,
+                    files=files,
                     temporary=True,
                 )
             if not response.images:
