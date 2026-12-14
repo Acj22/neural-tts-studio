@@ -2625,8 +2625,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     id="ytThumbCustomHookInput"
                     type="text"
                     maxlength="42"
-                    placeholder="Texto corto (ej: ¡NO ERA UNA FLOR! o auto)"
-                    class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 w-52 focus:outline-none focus:border-amber-400"
+                    placeholder="Texto manual opcional (vacío = automático del guion)"
+                    class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 w-56 focus:outline-none focus:border-amber-400"
                   />
                   <select
                     id="ytCoverAspectSelect"
@@ -2675,6 +2675,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <img id="ytThumbPreviewImg" src="" alt="Portada generada" class="w-full max-h-56 object-contain rounded-lg border border-slate-700 bg-slate-900" />
                 </div>
                 <div class="sm:col-span-5 space-y-2 text-xs">
+                  <div id="ytCoverUsedHookBadge" class="hidden px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-[11px] font-semibold"></div>
                   <div class="text-slate-300 font-semibold">Descarga directa lista para YouTube:</div>
                   <div class="flex flex-col gap-2">
                     <a id="ytCoverAIRawLink" href="#" download="portada_ia_gemini.png" class="hidden px-3 py-2 rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white font-bold text-center hover:brightness-110 transition">
@@ -4148,6 +4149,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const thumbBox = document.getElementById("ytThumbResultBox");
       if (thumbBox) {
         const aiRawLink = document.getElementById("ytCoverAIRawLink");
+        const hookBadge = document.getElementById("ytCoverUsedHookBadge");
+        const hookInput = document.getElementById("ytThumbCustomHookInput");
+        if (hookInput) hookInput.value = "";
         if (currentProject.thumbnail_primary_url || currentProject.ai_cover_url) {
           document.getElementById("ytThumbPreviewImg").src = currentProject.ai_cover_url || currentProject.thumbnail_primary_url;
           document.getElementById("ytThumb16x9Link").href = currentProject.thumbnail_16_9_url || currentProject.thumbnail_primary_url;
@@ -4160,12 +4164,18 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
               aiRawLink.classList.add("hidden");
             }
           }
-          if (currentProject.thumbnail_hook && document.getElementById("ytThumbCustomHookInput")) {
-            document.getElementById("ytThumbCustomHookInput").value = currentProject.thumbnail_hook;
+          if (hookBadge) {
+            if (currentProject.thumbnail_hook) {
+              hookBadge.textContent = `🏷️ Titular en portada: ${currentProject.thumbnail_hook}`;
+              hookBadge.classList.remove("hidden");
+            } else {
+              hookBadge.classList.add("hidden");
+            }
           }
           thumbBox.classList.remove("hidden");
         } else {
           if (aiRawLink) aiRawLink.classList.add("hidden");
+          if (hookBadge) hookBadge.classList.add("hidden");
           thumbBox.classList.add("hidden");
         }
       }
@@ -4605,8 +4615,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       if (btnVar) btnVar.disabled = true;
 
       try {
-        const defaultHook = document.getElementById("ytThumbHookBadge")?.textContent?.trim() || "";
-        const customHook = (hookInput && hookInput.value.trim()) ? hookInput.value.trim() : defaultHook;
+        const customHook = (hookInput && hookInput.value.trim()) ? hookInput.value.trim() : "";
         const aspectVal = aspectSel ? aspectSel.value.trim() : "";
         const includeText = includeTextChk ? Boolean(includeTextChk.checked) : true;
         const customIdea = ideaInput ? ideaInput.value.trim() : "";
@@ -4627,9 +4636,16 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           throw new Error(parseErrorDetail(errData, res.status));
         }
         const data = await res.json();
-        if (hookInput && data.hook_text && !hookInput.value.trim()) {
-          hookInput.value = data.hook_text;
+        const hookBadge = document.getElementById("ytCoverUsedHookBadge");
+        if (hookBadge) {
+          if (data.hook_text) {
+            hookBadge.textContent = `🏷️ Titular en portada: ${data.hook_text}`;
+            hookBadge.classList.remove("hidden");
+          } else {
+            hookBadge.classList.add("hidden");
+          }
         }
+        currentProject.thumbnail_hook = data.hook_text || "";
         currentProject.ai_cover_url = data.ai_cover_url;
         currentProject.thumbnail_primary_url = data.primary_url;
         currentProject.thumbnail_16_9_url = data.thumbnail_16_9_url;

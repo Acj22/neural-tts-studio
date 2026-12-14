@@ -30,17 +30,21 @@ def _load_display_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFon
 
 
 def _derive_auto_hook_from_scenes(scenes: list[dict[str, Any]]) -> str:
-    """Extrae un titular corto e impactante (2 a 4 palabras) desde el gancho del guion si el usuario no escribió uno."""
+    """Extrae un titular corto, natural e impactante (2 a 4 palabras) desde el guion si no se generó con IA."""
     if not scenes:
         return "¿LO SABÍAS?"
+    combined_txt = " ".join((s.get("text") or "").strip() for s in scenes[:4]).strip()
     first_txt = (scenes[0].get("text") or "").strip()
-    # Buscar cifra + sustantivo si existe
-    m_num = re.search(r"\b(\d[\d.,]*\s*(?:años|metros|km|días|toneladas|horas|grados|%|veces))\b", first_txt, re.IGNORECASE)
-    if m_num:
-        return f"¡{m_num.group(1).upper()}!"
 
-    # Palabras de alto impacto frecuentes en Cuerpo Humano / México / Curiosidades
+    # Palabras y temas de alto impacto frecuentes en Cuerpo Humano / México / Curiosidades
     impact_patterns = [
+        (r"medusa.*inmortal|turritopsis|vuelve\s+a\s+ser\s+p[oó]lipo|reiniciar\s+su\s+(?:ciclo|vida)", "¡NO PUEDE MORIR!"),
+        (r"cochinilla|carm[ií]n|nocheztli", "¡NO ERA UNA FLOR!"),
+        (r"tard[ií]grado|oso\s+de\s+agua", "¡INDESTRUCTIBLE!"),
+        (r"naica|cristales?\s+gigantes?", "CUEVA IMPOSIBLE"),
+        (r"cuatro\s+ci[eé]negas|estromatolitos?", "VIDA PREHISTÓRICA"),
+        (r"chinampas?", "ISLAS FLOTANTES"),
+        (r"teotihuac[aá]n", "SECRETO OCULTO"),
         (r"punto\s+ciego", "¡PUNTO CIEGO!"),
         (r"silencio|silencios[oa]", "SILENCIO TOTAL"),
         (r"huesos?", "¡ESTÁN VIVOS!"),
@@ -56,16 +60,15 @@ def _derive_auto_hook_from_scenes(scenes: list[dict[str, Any]]) -> str:
         (r"moctezuma|painani", "EN 24 HORAS"),
     ]
     for pat, label in impact_patterns:
-        if re.search(pat, first_txt, flags=re.IGNORECASE):
+        if re.search(pat, combined_txt, flags=re.IGNORECASE):
             return label
 
-    words = [re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ]", "", w) for w in first_txt.split()]
-    strong = [w.upper() for w in words if len(w) >= 4 and w.lower() not in {"parece", "parecen", "existe", "existen", "cuando", "donde", "tiene", "tienen", "cada", "como", "para", "este", "esta"}]
-    if len(strong) >= 2:
-        return f"¡{strong[0]} {strong[1]}!"
-    if len(strong) == 1:
-        return f"¡{strong[0]} REAL!"
-    return "¡DATO INCREÍBLE!"
+    # Buscar cifra + sustantivo si existe en la apertura
+    m_num = re.search(r"\b(\d[\d.,]*\s*(?:años|metros|km|días|toneladas|horas|grados|%|veces))\b", first_txt, re.IGNORECASE)
+    if m_num:
+        return f"¡{m_num.group(1).upper()}!"
+
+    return "¡EL SECRETO REAL!"
 
 
 def _detect_topic_pill(scenes: list[dict[str, Any]]) -> tuple[str, tuple[int, int, int]]:

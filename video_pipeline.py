@@ -1742,6 +1742,80 @@ def _generate_with_gemini_pro_web(
     return _run_gemini_pro_image_prompts(full_prompt, retry_prompt, reference_image_path)
 
 
+def design_viral_cover_concept_from_script(
+    full_script_text: str,
+    style_prompt: str = "",
+    avoid_headline: str = "",
+    variation: bool = False,
+) -> dict[str, str]:
+    """Analiza el guion completo del proyecto con IA para proponer:
+    - headline: titular viral corto y natural en español (2 a 4 palabras, gramática impecable)
+    - visual_concept_en: concepto visual de portada de alto CTR en inglés fiel al guion."""
+    clean_script = (full_script_text or "").strip()[:1800]
+    if not clean_script:
+        return {"headline": "", "visual_concept_en": ""}
+
+    avoid_note = (
+        f'\nIMPORTANTE (variación): NO repitas el titular anterior ("{avoid_headline}"); propón un enfoque y titular distintos.'
+        if (avoid_headline or "").strip()
+        else ""
+    )
+    style_hint = f"\nESTILO VISUAL DEL CANAL: {style_prompt.strip()[:220]}" if (style_prompt or "").strip() else ""
+
+    sys_p = (
+        "Eres un Director Creativo experto en portadas virales de YouTube de altísimo CTR (estilo divulgación visual y curiosidades). "
+        "Siempre respondes ÚNICAMENTE en JSON válido."
+    )
+    user_p = (
+        "Analiza el siguiente GUION COMPLETO y diseña la MEJOR portada posible para atraer clics:\n\n"
+        f"GUION:\n{clean_script}\n"
+        f"{style_hint}{avoid_note}\n\n"
+        "REGLAS ESTRICTAS PARA EL TITULAR ('headline'):\n"
+        "1. Debe estar en ESPAÑOL PERFECTO Y NATURAL (2 a 4 palabras máximo, <= 26 caracteres, con sentido completo por sí solo).\n"
+        "2. Ejemplos buenos: '¡NO PUEDE MORIR!', '¡ESTÁN VIVOS!', '¡NO ERA UNA FLOR!', '¿ES INMORTAL?', 'EL TRUCO OCULTO', 'MÁS PROFUNDO QUE TODO'.\n"
+        "3. PROHIBIDO juntar palabras rotas sin sentido o verbos sueltos en infinitivo (NUNCA cosas como '¡MEDUSA TENER!' o '¡CUERPO PODER!').\n"
+        "4. Resume la revelación o misterio central de TODO el guion, no solo la primera palabra.\n\n"
+        "Devuelve ÚNICAMENTE este JSON:\n"
+        "{\n"
+        '  "headline": "TITULAR CORTO EN ESPAÑOL NATURAL",\n'
+        '  "visual_concept_en": "25 to 40 words in English describing the single most dramatic, unmistakable visual focal scene from the script for a YouTube thumbnail"\n'
+        "}"
+    )
+
+    raw = generate_free_llm_text(
+        user_prompt=user_p,
+        system_prompt=sys_p,
+        json_mode=True,
+        temperature=0.65 if variation else 0.45,
+        timeout_sec=22,
+        max_output_tokens=600,
+    )
+    if not raw:
+        return {"headline": "", "visual_concept_en": ""}
+
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.DOTALL).strip()
+    parsed = None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        m_obj = re.search(r"\{[\s\S]*\}", cleaned)
+        if m_obj:
+            try:
+                parsed = json.loads(m_obj.group(0))
+            except Exception:
+                parsed = None
+    if not isinstance(parsed, dict):
+        return {"headline": "", "visual_concept_en": ""}
+
+    headline = re.sub(r"[\"«»*#]", "", str(parsed.get("headline") or "")).strip()
+    headline = re.sub(r"\s+", " ", headline).strip().upper()
+    if len(headline) < 2 or len(headline) > 36 or len(headline.split()) > 6:
+        headline = ""
+
+    visual_concept_en = re.sub(r"\s+", " ", str(parsed.get("visual_concept_en") or "")).strip()
+    return {"headline": headline, "visual_concept_en": visual_concept_en}
+
+
 def _build_viral_cover_prompt(
     topic_context: str,
     hook_text: str = "",
@@ -1751,6 +1825,7 @@ def _build_viral_cover_prompt(
     include_text: bool = True,
     custom_idea: str = "",
     variation: bool = False,
+    visual_concept_en: str = "",
 ) -> tuple[str, str]:
     """Construye prompt principal y de reintento optimizados para generar portadas virales de YouTube con Gemini Pro."""
     aspect_str = (
@@ -1774,7 +1849,10 @@ def _build_viral_cover_prompt(
     )
 
     raw_ctx = (topic_context or "").strip()[:420]
-    topic_en = translate_es_to_en(raw_ctx) if raw_ctx else "Surprising scientific or historical mystery reveal"
+    if (visual_concept_en or "").strip():
+        topic_en = visual_concept_en.strip()
+    else:
+        topic_en = translate_es_to_en(raw_ctx) if raw_ctx else "Surprising scientific or historical mystery reveal"
     clean_hook = re.sub(r'["«»]', "", (hook_text or "").strip())
 
     if include_text and clean_hook:
@@ -1836,6 +1914,7 @@ def generate_viral_cover_with_gemini_pro(
     include_text: bool = True,
     custom_idea: str = "",
     variation: bool = False,
+    visual_concept_en: str = "",
 ) -> tuple[Optional[Image.Image], str, str]:
     """Genera una portada viral personalizada directamente con Gemini Pro y devuelve (Imagen, prompt_usado, error)."""
     full_prompt, retry_prompt = _build_viral_cover_prompt(
@@ -1847,6 +1926,7 @@ def generate_viral_cover_with_gemini_pro(
         include_text=include_text,
         custom_idea=custom_idea,
         variation=variation,
+        visual_concept_en=visual_concept_en,
     )
     im, err = _run_gemini_pro_image_prompts(full_prompt, retry_prompt, reference_image_path)
     return im, full_prompt, err

@@ -2036,11 +2036,24 @@ def generate_project_ai_cover_endpoint(project_id: str, req: GenerateAICoverRequ
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     scenes = meta.get("scenes") or []
     resolved_aspect = req.aspect_ratio if req.aspect_ratio in ("16:9", "9:16") else (meta.get("aspect_ratio") or "16:9")
-    resolved_hook = (req.hook_text or meta.get("thumbnail_hook") or "").strip()
-    if not resolved_hook and req.include_text:
-        resolved_hook = _derive_auto_hook_from_scenes(scenes)
 
-    topic_context = " ".join((s.get("text") or "").strip() for s in scenes[:5]).strip()
+    full_script_text = " ".join((s.get("text") or "").strip() for s in scenes).strip()
+    manual_hook = (req.hook_text or "").strip()
+    concept = video_pipeline.design_viral_cover_concept_from_script(
+        full_script_text=full_script_text,
+        style_prompt=meta.get("custom_style_prompt") or "",
+        avoid_headline=(meta.get("thumbnail_hook") or "") if req.variation else "",
+        variation=req.variation,
+    )
+
+    if not req.include_text:
+        resolved_hook = ""
+    elif manual_hook:
+        resolved_hook = manual_hook
+    else:
+        resolved_hook = (concept.get("headline") or "").strip() or _derive_auto_hook_from_scenes(scenes)
+
+    topic_context = full_script_text[:500]
     ref_path = proj_dir / "reference_image.png"
 
     im, cover_prompt, err_msg = video_pipeline.generate_viral_cover_with_gemini_pro(
@@ -2053,6 +2066,7 @@ def generate_project_ai_cover_endpoint(project_id: str, req: GenerateAICoverRequ
         include_text=req.include_text,
         custom_idea=req.custom_idea or "",
         variation=req.variation,
+        visual_concept_en=concept.get("visual_concept_en") or "",
     )
     if im is None:
         raise HTTPException(status_code=500, detail=err_msg or "No se pudo generar la portada con Gemini Pro.")
@@ -2083,6 +2097,7 @@ def generate_project_ai_cover_endpoint(project_id: str, req: GenerateAICoverRequ
 
     return {
         "hook_text": resolved_hook,
+        "auto_generated_hook": not bool(manual_hook),
         "aspect_ratio": resolved_aspect,
         "ai_cover_url": ai_cover_url,
         "thumbnail_16_9_url": thumb_16_9_url,
