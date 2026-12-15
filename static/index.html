@@ -1701,6 +1701,7 @@
                 </label>
                 <select
                   id="ytSearchDurationMode"
+                  onchange="onYTSearchDurationChange()"
                   class="w-full rounded-xl bg-slate-950 border border-amber-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
                   <option value="shorts" selected>📱 Shorts / TikTok / Reels (60-78 seg · 9:16 Vertical) ★</option>
@@ -1727,8 +1728,8 @@
             <!-- Píldoras de Temas Sugeridos por Categoría -->
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-2">
-                <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  ⚡ Ideas documentadas recomendadas (clic para seleccionar o presiona "Descubrir Tema"):
+                <div id="ytSuggestedTopicsHeader" class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  📱 Ideas rápidas de 1 giro impactante — Ideales para Shorts (60-78 seg):
                 </div>
                 <button
                   type="button"
@@ -1793,6 +1794,7 @@
                     readonly
                     class="w-full bg-transparent text-sm sm:text-base font-bold text-white focus:outline-none"
                   />
+                  <div id="ytDepthFitNote" class="hidden mt-1 px-2.5 py-1 rounded-lg bg-indigo-950/60 border border-indigo-400/40 text-indigo-200 text-[11px]"></div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   <button
@@ -3660,6 +3662,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const topic = typeof item === "object" ? (item.title || "") : item;
         const icon = typeof item === "object" && item.icon ? item.icon : "•";
         const alreadyCreated = Boolean(typeof item === "object" && item.already_created);
+        const recFmt = typeof item === "object" ? (item.recommended_format || "") : "";
+        const fmtBadge = typeof item === "object" ? (item.format_badge || "") : "";
+        const depthReason = typeof item === "object" ? (item.depth_reason || "") : "";
         if (!topic) return;
 
         const isSelected = currentQuery && currentQuery === topic.toLowerCase();
@@ -3671,11 +3676,14 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           : (alreadyCreated
               ? "px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-emerald-500/30 text-[11px] text-slate-400 hover:text-slate-200 transition flex items-center gap-1 text-left"
               : "px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left");
+        const formatTag = fmtBadge
+          ? `<span class="px-1.5 py-0.2 rounded ${recFmt === "long" ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-sky-500/20 text-sky-300 border border-sky-500/30"} text-[9px] font-semibold shrink-0">${fmtBadge}</span>`
+          : "";
         const createdTag = alreadyCreated
           ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold shrink-0">✅ Ya creado</span>`
           : "";
-        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${createdTag}`;
-        btn.title = alreadyCreated ? `${topic} (Ya tienes un proyecto sobre este tema)` : topic;
+        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${formatTag} ${createdTag}`;
+        btn.title = `${topic}${depthReason ? ` (${depthReason})` : ""}${alreadyCreated ? " — Ya tienes un proyecto sobre este tema" : ""}`;
         btn.onclick = () => {
           selectYTTopic(topic);
         };
@@ -3685,14 +3693,30 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
     async function onYTSearchCategoryChange(forceRefresh = false) {
       const catEl = document.getElementById("ytSearchCategory");
+      const durEl = document.getElementById("ytSearchDurationMode");
       const pillsBox = document.getElementById("ytSuggestedTopicsPills");
+      const headerEl = document.getElementById("ytSuggestedTopicsHeader");
+      const queryEl = document.getElementById("ytSearchQueryInput");
       if (!catEl || !pillsBox) return;
       const cat = catEl.value || "datos_mexico";
+      const durMode = durEl ? (durEl.value || "shorts") : "shorts";
+      const isShorts = durMode === "shorts";
+
+      if (headerEl) {
+        headerEl.textContent = isShorts
+          ? "📱 Ideas rápidas de 1 giro impactante — Ideales para Shorts (60-78 seg):"
+          : "🎬 Temas profundos con alto trasfondo — Ideales para Video Largo por capítulos:";
+      }
+      if (queryEl && !queryEl.value.trim()) {
+        queryEl.placeholder = isShorts
+          ? "Ej: Por qué se arrugan tus dedos en el agua, el ajolote de Xochimilco..."
+          : "Ej: La ingeniería hidráulica de Tenochtitlán, la guerra de tu sistema inmune...";
+      }
 
       pillsBox.innerHTML = '<span class="text-[11px] text-amber-400/80 animate-pulse flex items-center gap-1.5 py-1"><span>🔍</span><span>Buscando ideas verificadas para tu canal...</span></span>';
 
       try {
-        const res = await fetch(`/api/topics/diverse?category=${encodeURIComponent(cat)}&count=10&refresh=${forceRefresh}`);
+        const res = await fetch(`/api/topics/diverse?category=${encodeURIComponent(cat)}&duration_mode=${encodeURIComponent(durMode)}&count=10&refresh=${forceRefresh}`);
         if (res.ok) {
           const data = await res.json();
           if (data.status === "success" && Array.isArray(data.topics) && data.topics.length > 0) {
@@ -3709,6 +3733,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const list = YT_SEARCH_SUGGESTIONS[cat] || YT_SEARCH_SUGGESTIONS.datos_mexico || [];
       window.currentYTTopicsList = [...list];
       renderYTPills(list);
+    }
+
+    function onYTSearchDurationChange() {
+      onYTSearchCategoryChange(false);
     }
 
     async function refreshYTIdeas(forceRefresh = true) {
@@ -3823,6 +3851,15 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const sourcesLinks = document.getElementById("ytSourcesLinks");
 
         if (bestTitleInput) bestTitleInput.value = data.best_title || "";
+        const depthFitEl = document.getElementById("ytDepthFitNote");
+        if (depthFitEl) {
+          if (data.depth_fit_note) {
+            depthFitEl.textContent = data.depth_fit_note;
+            depthFitEl.classList.remove("hidden");
+          } else {
+            depthFitEl.classList.add("hidden");
+          }
+        }
         if (fmtBadge) {
           fmtBadge.textContent = data.duration_mode === "shorts"
             ? "📱 Shorts / TikTok (9:16)"

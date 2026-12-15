@@ -25,7 +25,7 @@ from typing import Any, Optional
 import requests
 
 import video_pipeline
-from studio.dynamic_topic_service import DEEP_TOPICS_POOL
+from studio.dynamic_topic_service import DEEP_TOPICS_POOL, classify_topic_format_fit
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StudioScriptResearcher/4.0"
 
@@ -521,6 +521,7 @@ def _generate_longform_script_package_with_ai(
     category_meta: dict[str, Any],
     duration_mode: str,
     wiki_articles: list[dict[str, str]],
+    editorial_angle_hint: str = "",
 ) -> Optional[dict[str, Any]]:
     """Genera guiones largos reales (4-6 min o 8-10 min) en dos etapas: escaleta + redacción por bloques."""
     wiki_context = "\n\n".join(
@@ -546,11 +547,12 @@ def _generate_longform_script_package_with_ai(
         "- CIERRE MEMORABLE: Diseña una progresión narrativa que culmine en una reflexión impactante.",
         json_mode=True,
     )
+    angle_block = f"\n{editorial_angle_hint}\n" if (editorial_angle_hint or "").strip() else ""
     outline_user = (
         f"Categoría: {category_meta['name']}\n"
         f"Guía de enfoque: {category_meta['focus_guide']}\n"
         f"Tema solicitado: {query_topic}\n"
-        f"Formato: {fmt_desc}\n\n"
+        f"Formato: {fmt_desc}{angle_block}\n\n"
         f"INFORMACIÓN VERIFICADA:\n{wiki_context[:4200]}\n\n"
         "Devuelve ÚNICAMENTE un objeto JSON válido con metadatos y escaleta de exactamente "
         f"{num_chapters} capítulos (en español natural):\n"
@@ -631,7 +633,7 @@ def _generate_longform_script_package_with_ai(
         blk_user = (
             f"Categoría: {category_meta['name']}\n"
             f"Guía de enfoque: {category_meta['focus_guide']}\n"
-            f"Tema: {query_topic}\n\n"
+            f"Tema: {query_topic}{angle_block}\n\n"
             f"CAPÍTULOS A REDACTAR EN ESTE BLOQUE:\n{chapters_brief}\n\n"
             f"EXTENSIÓN OBLIGATORIA DE ESTE BLOQUE: ENTRE {blk_words} Y {blk_words + 110} PALABRAS "
             "(en 4 a 7 párrafos ágiles separados por \\n\\n, sin encabezados ni títulos de capítulo).\n\n"
@@ -681,6 +683,7 @@ def _generate_complete_script_package_with_ai(
     duration_mode: str,
     wiki_articles: list[dict[str, str]],
     seamless_loop: bool = True,
+    editorial_angle_hint: str = "",
 ) -> Optional[dict[str, Any]]:
     """Genera el guion + mejor título + alternativas + ganchos usando el estilo real del canal del usuario."""
     wiki_context = "\n\n".join(
@@ -721,11 +724,12 @@ def _generate_complete_script_package_with_ai(
 
     system_prompt = _build_canal_system_prompt(loop_instruction, json_mode=True)
 
+    angle_block = f"\n{editorial_angle_hint}" if (editorial_angle_hint or "").strip() else ""
     user_prompt = (
         f"Categoría: {category_meta['name']}\n"
         f"Guía de enfoque: {category_meta['focus_guide']}\n"
         f"Tema solicitado por el creador: {query_topic}\n"
-        f"Extensión obligatoria: {dur_spec}\n\n"
+        f"Extensión obligatoria: {dur_spec}{angle_block}\n\n"
         f"INFORMACIÓN DE RESPALDO:\n{wiki_context}\n\n"
         "Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta (todo en español natural y atractivo):\n"
         "{\n"
@@ -880,7 +884,34 @@ def search_and_generate_youtube_script(
 
     clean_query = (query or "").strip()
     if not clean_query:
-        clean_query = random.choice(cat_meta["suggested_topics"])
+        pool_cat = DEEP_TOPICS_POOL.get(cat_key, {})
+        if dur_mode == "shorts":
+            mode_pool = pool_cat.get("short_topics") or cat_meta["suggested_topics"]
+        else:
+            mode_pool = pool_cat.get("long_topics") or cat_meta["suggested_topics"]
+        clean_query = random.choice(mode_pool)
+
+    topic_fit = classify_topic_format_fit(clean_query, cat_key)
+    depth_fit_note = ""
+    editorial_angle_hint = ""
+    if dur_mode == "shorts" and topic_fit == "long":
+        depth_fit_note = (
+            "💡 Este tema tiene mucho trasfondo (ideal para Video Largo). "
+            "Para que brille en Short, el guion se enfocó en su ángulo más impactante."
+        )
+        editorial_angle_hint = (
+            "ENFOQUE SHORT PARA TEMA PROFUNDO: NO intentes resumir siglos de historia en 60 segundos; "
+            "elige UN solo dato o momento asombroso del tema y cuéntalo con máximo impacto."
+        )
+    elif dur_mode in ("youtube_4_6m", "youtube_8_10m") and topic_fit == "shorts":
+        depth_fit_note = (
+            "💡 Este tema suele ser puntual (ideal para Short). "
+            "El guion se expandió automáticamente con ciencia, historia comparada y fenómenos relacionados para evitar relleno."
+        )
+        editorial_angle_hint = (
+            "ENFOQUE LARGO PARA TEMA PUNTUAL: Para sostener un video largo sin relleno, conecta este fenómeno "
+            "con su historia científica, casos extremos comparables y mecanismos hermanos relacionados."
+        )
 
     is_longform = dur_mode in ("youtube_4_6m", "youtube_8_10m")
 
@@ -899,6 +930,7 @@ def search_and_generate_youtube_script(
             category_meta=cat_meta,
             duration_mode=dur_mode,
             wiki_articles=wiki_articles,
+            editorial_angle_hint=editorial_angle_hint,
         )
         if not ai_pkg:
             ai_pkg = _generate_complete_script_package_with_ai(
@@ -907,6 +939,7 @@ def search_and_generate_youtube_script(
                 duration_mode=dur_mode,
                 wiki_articles=wiki_articles,
                 seamless_loop=seamless_loop,
+                editorial_angle_hint=editorial_angle_hint,
             )
     else:
         ai_pkg = _generate_complete_script_package_with_ai(
@@ -915,6 +948,7 @@ def search_and_generate_youtube_script(
             duration_mode=dur_mode,
             wiki_articles=wiki_articles,
             seamless_loop=seamless_loop,
+            editorial_angle_hint=editorial_angle_hint,
         )
 
     fallback_titles = _build_clean_fallback_titles(clean_query, cat_key, dur_mode)
@@ -981,6 +1015,8 @@ def search_and_generate_youtube_script(
         "seo_description": seo_description,
         "hooks": hooks_list,
         "chapters": (ai_pkg.get("chapters") or []) if ai_pkg else [],
+        "topic_format_fit": topic_fit,
+        "depth_fit_note": depth_fit_note,
         "script": script_text,
         "word_count": word_count,
         "estimated_duration_sec": est_seconds,

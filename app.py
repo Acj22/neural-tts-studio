@@ -1738,11 +1738,21 @@ def _is_topic_already_created(topic_title: str, fingerprints: list[set[str]]) ->
 
 
 @app.get("/api/topics/diverse")
-def get_diverse_topics_endpoint(category: Optional[str] = None, count: int = 8, refresh: bool = False):
-    """Devuelve una lista variada de temas priorizando ideas frescas que el creador aún no ha convertido en proyecto."""
+def get_diverse_topics_endpoint(
+    category: Optional[str] = None,
+    count: int = 8,
+    refresh: bool = False,
+    duration_mode: Optional[str] = None,
+):
+    """Devuelve una lista variada de temas diferenciando entre formato Short y Video Largo."""
     from studio.dynamic_topic_service import get_diverse_topics
     # Pedimos unos cuantos temas extra para poder priorizar los NO creados al inicio
-    raw_topics = get_diverse_topics(category=category, count=max(count + 6, 14), refresh=refresh)
+    raw_topics = get_diverse_topics(
+        category=category,
+        count=max(count + 6, 14),
+        refresh=refresh,
+        duration_mode=duration_mode,
+    )
     fingerprints = _collect_created_project_keywords()
     fresh_list = []
     used_list = []
@@ -1756,7 +1766,7 @@ def get_diverse_topics_endpoint(category: Optional[str] = None, count: int = 8, 
         else:
             fresh_list.append(obj)
     ordered = (fresh_list + used_list)[:count]
-    return {"status": "success", "topics": ordered}
+    return {"status": "success", "duration_mode": duration_mode or "all", "topics": ordered}
 
 
 @app.get("/api/topics/categories")
