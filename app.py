@@ -2326,7 +2326,7 @@ def get_settings_endpoint():
     fal = s.get("fal_api_key") or ""
     cnames = [c.get("name") for c in clist if c.get("name")]
     return {
-        "provider": s.get("provider") or "gemini_pro",
+        "provider": "gemini_pro",
         "has_gemini_pro": bool(psid and psidts),
         "has_gemini_pro_psid": bool(psid),
         "has_gemini_pro_psidts": bool(psidts),
@@ -2349,7 +2349,7 @@ def get_settings_endpoint():
         "together_hint": _mask_key(tog),
         "has_fal": bool(fal),
         "fal_hint": _mask_key(fal),
-        "allow_fallback": bool(s.get("allow_fallback", True)),
+        "allow_fallback": False,
     }
 
 
@@ -2474,8 +2474,9 @@ def _parse_cookie_block(raw_text: str) -> list[dict[str, str]]:
 
 @app.post("/api/settings")
 def save_settings_endpoint(req: SettingsRequest):
-    if req.provider is not None:
-        video_pipeline.IMAGE_SETTINGS["provider"] = req.provider.strip()
+    # Exigir Gemini Pro exclusivamente para generación de imágenes/portadas
+    video_pipeline.IMAGE_SETTINGS["provider"] = "gemini_pro"
+    video_pipeline.IMAGE_SETTINGS["allow_fallback"] = False
     routed_curl_from_gem: Optional[str] = None
     if req.gemini_api_key is not None:
         val_gem = req.gemini_api_key.strip()
@@ -2622,10 +2623,8 @@ def save_settings_endpoint(req: SettingsRequest):
     if req.hf_token is not None:
         video_pipeline.IMAGE_SETTINGS["hf_token"] = req.hf_token.strip()
         video_pipeline._EXHAUSTED_HF_TOKENS.clear()
-    if req.allow_fallback is not None:
-        video_pipeline.IMAGE_SETTINGS["allow_fallback"] = bool(req.allow_fallback)
-    elif "allow_fallback" not in video_pipeline.IMAGE_SETTINGS:
-        video_pipeline.IMAGE_SETTINGS["allow_fallback"] = True
+    video_pipeline.IMAGE_SETTINGS["provider"] = "gemini_pro"
+    video_pipeline.IMAGE_SETTINGS["allow_fallback"] = False
 
     SETTINGS_FILE.write_text(json.dumps(video_pipeline.IMAGE_SETTINGS, indent=2), encoding="utf-8")
     return get_settings_endpoint()

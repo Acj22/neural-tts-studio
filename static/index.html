@@ -967,7 +967,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           <details id="imgSettingsBox" class="p-4 rounded-xl bg-slate-900/80 border border-emerald-500/30">
             <summary class="cursor-pointer text-xs font-bold text-emerald-300 flex flex-wrap items-center gap-2">
               <span>🔑 Motores Alternativos y API Keys (Google AI Studio · Hugging Face · Runware · Respaldo)</span>
-              <span id="providerStatusBadge" class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">Motor: Auto</span>
+              <span id="providerStatusBadge" class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">Motor: Solo Gemini Pro ⭐</span>
               <span id="geminiStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">AI Studio: sin clave</span>
               <span id="tokenStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">HF: sin token</span>
             </summary>
@@ -978,16 +978,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     Selector de Motor Generador
                   </label>
                   <select id="imgProviderSelect" onchange="saveImageSettings()" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none">
-                    <option value="gemini_pro">⭐ Mi Suscripción de Gemini Pro (gemini.google.com · Nano Banana / Imagen 3)</option>
-                    <option value="auto">✨ Automático (Gemini Pro → Hugging Face FLUX.1 → MagicStudio)</option>
-                    <option value="magic">🎨 MagicStudio Gratis Ilimitado (100% Gratis · Sin cuenta ni límite de 15 imágenes)</option>
-                    <option value="hf_dev">🤗 Hugging Face · Alta Calidad (FLUX.1-dev 28 pasos + Router Oficial)</option>
-                    <option value="gemini">🏆 Google AI Studio · Gemini Flash Image (API Key + Director de Storyboard)</option>
-                    <option value="pollinations">🌐 Pollinations AI · Flux (100% Gratis sin cuenta ni API Key)</option>
-                    <option value="runware">💎 Runware.ai · FLUX.1-dev 28 pasos (~$0.08 USD por video de 64 escenas)</option>
-                    <option value="fal">⚡ Fal.ai · FLUX.1-dev 28 pasos (Alta Calidad sin límites)</option>
-                    <option value="together">🚀 Together AI · FLUX.1-dev 28 pasos</option>
-                    <option value="hf_fast">🤗 Hugging Face · Modo Rápido (FLUX.1-schnell 4 pasos)</option>
+                    <option value="gemini_pro" selected>⭐ Solo mi Suscripción de Gemini Pro (gemini.google.com · Nano Banana / Imagen 3)</option>
                   </select>
                 </div>
 
@@ -1040,9 +1031,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 </div>
               </details>
 
-              <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
-                <input id="allowFallbackChk" type="checkbox" checked onchange="saveImageSettings()" class="mt-0.5 rounded accent-indigo-500" />
-                <span>Activar respaldo automático con <strong>Pollinations Flux (Gratis sin cuenta)</strong> si el motor principal falla o agota su cuota.</span>
+              <label class="flex items-start gap-2 text-[11px] text-emerald-200">
+                <input id="allowFallbackChk" type="checkbox" disabled class="mt-0.5 rounded accent-indigo-500 opacity-60 cursor-not-allowed" />
+                <span><strong>Modo Exclusivo Gemini Pro activo:</strong> todas las escenas y portadas se generan únicamente con Gemini Pro (sin respaldos que mezclen estilos).</span>
               </label>
             </div>
           </details>
@@ -3966,7 +3957,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         };
         const pBadge = document.getElementById("providerStatusBadge");
         if (pBadge) {
-          pBadge.textContent = `Motor: ${provNames[s.provider] || "Auto"}`;
+          pBadge.textContent = "Motor: Solo Gemini Pro ⭐";
         }
 
         const authIdx = Number.isInteger(s.gemini_authuser) ? s.gemini_authuser : (parseInt(s.gemini_authuser || "0", 10) || 0);
@@ -4034,7 +4025,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         }
         const chkFallback = document.getElementById("allowFallbackChk");
         if (chkFallback) {
-          chkFallback.checked = s.allow_fallback !== false;
+          chkFallback.checked = false;
         }
         const topGeminiBox = document.getElementById("geminiProTopBox");
         if (topGeminiBox && !s.has_gemini_pro) {
@@ -4055,7 +4046,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const body = {
         gemini_curl: val,
         provider: "gemini_pro",
-        allow_fallback: true
+        allow_fallback: false
       };
       try {
         await fetch("/api/settings", {
@@ -4103,9 +4094,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const togVal = (document.getElementById("togetherKeyInput") || {}).value?.trim();
 
       const chkFallback = document.getElementById("allowFallbackChk");
+      if (chkFallback) chkFallback.checked = false;
       const body = {
-        provider: provSel ? provSel.value : "gemini_pro",
-        allow_fallback: chkFallback ? chkFallback.checked : true
+        provider: "gemini_pro",
+        allow_fallback: false
       };
       if (psidVal) {
         body.gemini_1psid = psidVal;

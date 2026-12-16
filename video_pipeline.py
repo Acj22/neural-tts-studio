@@ -342,7 +342,7 @@ from urllib.parse import quote
 
 # Ajustes de generación de imágenes (los carga/guarda app.py desde settings.json)
 IMAGE_SETTINGS: dict[str, Any] = {
-    "provider": os.environ.get("IMAGE_PROVIDER", "auto"),
+    "provider": os.environ.get("IMAGE_PROVIDER", "gemini_pro"),
     "gemini_api_key": os.environ.get("GEMINI_API_KEY", ""),
     "gemini_1psid": os.environ.get("GEMINI_1PSID", ""),
     "gemini_1psidts": os.environ.get("GEMINI_1PSIDTS", ""),
@@ -351,7 +351,7 @@ IMAGE_SETTINGS: dict[str, Any] = {
     "runware_api_key": os.environ.get("RUNWARE_API_KEY", ""),
     "together_api_key": os.environ.get("TOGETHER_API_KEY", ""),
     "fal_api_key": os.environ.get("FAL_API_KEY", ""),
-    "allow_fallback": True,
+    "allow_fallback": False,
 }
 try:
     _sfile = Path(__file__).parent / "settings.json"
@@ -359,6 +359,8 @@ try:
         IMAGE_SETTINGS.update(json.loads(_sfile.read_text(encoding="utf-8")))
 except Exception:
     pass
+IMAGE_SETTINGS["provider"] = "gemini_pro"
+IMAGE_SETTINGS["allow_fallback"] = False
 
 _LAST_GEMINI_CALL_TS: float = 0.0
 
@@ -2159,98 +2161,36 @@ def generate_image_for_scene(
     reference_image_path: Optional[Path] = None,
     color_match_strength: float = 0.45,
 ) -> Path:
-    """Genera la imagen de una escena combinando:
-    1. Suscripción de Gemini Pro (gemini.google.com) / Google AI Studio / Hugging Face Multi-Token / Runware / MagicStudio."""
+    """Genera la imagen de una escena EXCLUSIVAMENTE con tu suscripción de Gemini Pro
+    (sin respaldos a Pollinations, Hugging Face, MagicStudio ni otros motores para no mezclar estilos)."""
     if seed is None:
         seed = random.randint(1000, 9999999)
 
-    w = max(512, min(1024, (width // 32) * 32))
-    h = max(512, min(1024, (height // 32) * 32))
-    if width > height:
-        w, h = 1024, 576
-    elif height > width:
-        w, h = 576, 1024
-
-    provider = (IMAGE_SETTINGS.get("provider") or "auto").strip().lower()
-    allow_fallback = bool(IMAGE_SETTINGS.get("allow_fallback"))
-    generated_img: Optional[Image.Image] = None
-    used_provider = ""
-    last_error = "No se pudo generar la imagen"
-    provider_errors: list[str] = []
-
-    if provider == "gemini_pro":
-        # Si allow_fallback es False, se exige EXCLUSIVAMENTE Gemini Pro Imagen 3 (sin degradar calidad)
-        chain = ["gemini_pro"] if not allow_fallback else ["gemini_pro", "pollinations", "hf_dev", "magic"]
-    elif provider == "magic":
-        chain = ["magic", "pollinations", "hf_dev"]
-    elif provider == "gemini":
-        chain = []
-        if (IMAGE_SETTINGS.get("gemini_1psid") or "").strip():
-            chain.append("gemini_pro")
-        chain.append("gemini")
-        chain.extend(["pollinations", "hf_dev", "magic"])
-    elif provider == "runware":
-        chain = ["runware", "hf_dev", "magic", "pollinations"]
-    elif provider == "together":
-        chain = ["together", "hf_dev", "magic", "pollinations"]
-    elif provider == "fal":
-        chain = ["fal", "hf_dev", "magic", "pollinations"]
-    elif provider == "pollinations":
-        chain = ["pollinations", "magic", "hf_dev"]
-    elif provider == "hf_dev":
-        chain = ["hf_dev", "magic", "pollinations"]
-    elif provider == "hf_fast":
-        chain = ["hf_fast", "magic", "pollinations"]
-    else:
-        chain = []
-        if (IMAGE_SETTINGS.get("gemini_1psid") or "").strip():
-            chain.append("gemini_pro")
-        if (IMAGE_SETTINGS.get("runware_api_key") or "").strip():
-            chain.append("runware")
-        if (IMAGE_SETTINGS.get("fal_api_key") or "").strip():
-            chain.append("fal")
-        if (IMAGE_SETTINGS.get("together_api_key") or "").strip():
-            chain.append("together")
-        chain.extend(["hf_dev", "magic", "pollinations"])
-
-    for eng in chain:
-        if eng == "gemini_pro":
+    generated_img, last_error = _generate_with_gemini_pro_web(prompt, width, height, reference_image_path)
+    if generated_img is None:
+        err_low = str(last_error or "").lower()
+        auth_markers = (
+            "unauthenticated",
+            "cookie",
+            "1psid",
+            "faltan",
+            "sesión",
+            "sesion",
+            "expirad",
+            "inicia sesión",
+            "autenticadas",
+            "1016",
+        )
+        if not any(m in err_low for m in auth_markers):
+            logger.warning(f"[GEMINI_PRO] Error transitorio ({last_error}); reintentando una vez en 2.5s...")
+            time.sleep(2.5)
             generated_img, last_error = _generate_with_gemini_pro_web(prompt, width, height, reference_image_path)
-        elif eng == "gemini":
-            generated_img, last_error = _generate_with_gemini(prompt, width, height, seed, reference_image_path)
-        elif eng == "magic":
-            generated_img, last_error = _generate_with_subnp_magic(prompt)
-        elif eng == "runware":
-            generated_img, last_error = _generate_with_runware(prompt, w, h, seed)
-        elif eng == "together":
-            generated_img, last_error = _generate_with_together(prompt, w, h, seed)
-        elif eng == "fal":
-            generated_img, last_error = _generate_with_fal(prompt, w, h, seed)
-        elif eng == "pollinations":
-            generated_img, last_error = _generate_with_pollinations(prompt, w, h, seed)
-        elif eng == "hf_dev":
-            generated_img, last_error = _generate_with_hf_spaces(prompt, w, h, seed, prefer_dev_28=True)
-        elif eng == "hf_fast":
-            generated_img, last_error = _generate_with_hf_spaces(prompt, w, h, seed, prefer_dev_28=False)
-
-        if generated_img is not None:
-            used_provider = eng
-            break
-        provider_errors.append(f"{eng}: {str(last_error)[:220]}")
-        if eng == "gemini_pro":
-            logger.warning(f"[GEMINI_PRO] Falló generación con Gemini Pro: {last_error}")
-            if allow_fallback:
-                logger.info("[GEMINI_PRO] Activando motor de respaldo automático (Pollinations / HF)...")
-
-    # Respaldo opcional si el usuario activó allow_fallback
-    if generated_img is None and allow_fallback and "pollinations" not in chain:
-        generated_img, last_error = _generate_with_pollinations(prompt, w, h, seed)
-        if generated_img is not None:
-            used_provider = "pollinations"
 
     if generated_img is None:
-        raise RuntimeError(str(last_error) if provider == "gemini_pro" and not allow_fallback else (" | ".join(provider_errors) or str(last_error)))
+        logger.warning(f"[GEMINI_PRO] Falló generación exclusiva con Gemini Pro: {last_error}")
+        raise RuntimeError(str(last_error or "Gemini Pro no pudo generar la imagen."))
 
+    used_provider = "gemini_pro"
     generated_img = _crop_and_resize_to_target(generated_img, width, height)
 
     # Si el estilo pide fondo blanco puro (ej: boceto en papel blanco / stick figures), no teñir el blanco con color_match
