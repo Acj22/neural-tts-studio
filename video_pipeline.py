@@ -498,6 +498,91 @@ def _try_google_ai_studio_text(
     return None
 
 
+LAST_LLM_DIAGNOSTICS: dict[str, str] = {}
+
+
+def get_last_llm_error_summary() -> str:
+    """Devuelve un resumen legible de por qué fallaron los motores IA en la última consulta."""
+    if not LAST_LLM_DIAGNOSTICS:
+        return "Ningún motor de IA estuvo disponible."
+    labels = {
+        "gemini_pro": "Gemini Pro",
+        "google_ai_studio": "Google AI Studio",
+        "pollinations": "Pollinations IA",
+    }
+    return " · ".join(f"{labels.get(k, k)}: {v}" for k, v in LAST_LLM_DIAGNOSTICS.items())
+
+
+def _patch_gemini_webapi_cookie_loader() -> None:
+    """Evita que gemini_webapi intente leer cookies del navegador local (cuelga en Windows)
+    y evita crash cuando Google redirige a ServiceLogin."""
+    import sys
+    try:
+        import gemini_webapi.utils.load_browser_cookies as _lbc
+        _lbc.load_browser_cookies = lambda *a, **k: {}
+        gat_mod = sys.modules.get("gemini_webapi.utils.get_access_token")
+        if gat_mod is not None:
+            gat_mod.load_browser_cookies = lambda *a, **k: {}
+            if not getattr(gat_mod, "_patched_safe_extract", False):
+                _orig_extract = gat_mod._extract_payload
+
+                def _safe_extract_payload(response):
+                    url_str = str(getattr(response, "url", "") or "")
+                    txt_str = getattr(response, "text", "") or ""
+                    if (
+                        "accounts.google.com" in url_str
+                        or "ServiceLogin" in url_str
+                        or "boq_identityfrontend" in txt_str
+                    ):
+                        return None
+                    return _orig_extract(response)
+
+                gat_mod._extract_payload = _safe_extract_payload
+                gat_mod._patched_safe_extract = True
+    except Exception:
+        pass
+
+
+def _configure_gemini_web_client_cookies(client: Any, psid: str, psidts: str) -> None:
+    """Inyecta todas las cookies sincronizadas en client._cookies igual que el generador de imágenes."""
+    extra_cookies = IMAGE_SETTINGS.get("gemini_cookies_list") or []
+    osid_val = str(IMAGE_SETTINGS.get("gemini_osid") or "").strip()
+
+    for c in extra_cookies:
+        c_name = (c.get("name") or "").strip()
+        c_val = (c.get("value") or "").strip().replace("`$", "$")
+        c_dom = (c.get("domain") or ".google.com").strip()
+        if c_name in ("__Secure-1PSID", "__Secure-1PSIDTS"):
+            continue
+        if c_name and c_val:
+            client._cookies.set(c_name, c_val, domain=c_dom, secure=True)
+
+    if osid_val:
+        if "ACgYKARoS" in osid_val:
+            client._cookies.set("OSID", osid_val, domain="gemini.google.com", secure=True)
+        else:
+            client._cookies.set("__Secure-OSID", osid_val, domain="gemini.google.com", secure=True)
+    if psid:
+        client._cookies.set("__Secure-1PSID", psid, domain=".google.com", secure=True)
+    if psidts:
+        client._cookies.set("__Secure-1PSIDTS", psidts, domain=".google.com", secure=True)
+
+
+def _persist_gemini_rotated_ts(client: Any) -> None:
+    """Guarda en settings.json el __Secure-1PSIDTS rotado por Google si cambió."""
+    try:
+        live_ts = client.cookies.get("__Secure-1PSIDTS")
+        if live_ts and live_ts != IMAGE_SETTINGS.get("gemini_1psidts"):
+            IMAGE_SETTINGS["gemini_1psidts"] = live_ts
+            for c in (IMAGE_SETTINGS.get("gemini_cookies_list") or []):
+                if c.get("name") in ("__Secure-1PSIDTS", "__Secure-3PSIDTS"):
+                    c["value"] = live_ts
+            sf = Path(__file__).parent / "settings.json"
+            sf.write_text(json.dumps(IMAGE_SETTINGS, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def _try_gemini_pro_web_text(
     full_prompt: str,
     timeout_sec: int = 34,
@@ -506,36 +591,57 @@ def _try_gemini_pro_web_text(
     psid = str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
     psidts = str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
     if not (psid and psidts):
+        LAST_LLM_DIAGNOSTICS["gemini_pro"] = "Sin cookies de Gemini Pro configuradas"
         return None
     try:
         import asyncio
         import threading
         from gemini_webapi import GeminiClient
 
-        extra_cookies = {
-            c["name"]: c["value"]
-            for c in (IMAGE_SETTINGS.get("gemini_cookies_list") or [])
-            if c.get("name") and c.get("value")
-        }
+        _patch_gemini_webapi_cookie_loader()
         compact_prompt = full_prompt if len(full_prompt) <= 14000 else (full_prompt[:13950] + "\n}")
 
         async def _ask_gweb_auth() -> Optional[str]:
             _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
-            client = GeminiClient(psid, psidts, cookies=extra_cookies or None)
+            client = GeminiClient(psid or None, psidts)
+            _configure_gemini_web_client_cookies(client, psid, psidts)
             try:
-                await client.init(timeout=20, auto_close=False, auto_refresh=False)
+                await asyncio.wait_for(client.init(timeout=20, auto_close=False, auto_refresh=False), timeout=22)
+                _persist_gemini_rotated_ts(client)
                 acc_status = getattr(client, "account_status", None)
                 if (
                     acc_status == 1016
                     or str(acc_status).endswith("UNAUTHENTICATED")
                     or not getattr(client, "access_token", None)
                 ):
+                    LAST_LLM_DIAGNOSTICS["gemini_pro"] = "Sesión expirada (UNAUTHENTICATED). Reconecta Gemini Pro arriba."
                     return None
-                resp = await client.generate_content(compact_prompt, temporary=True)
-                return (resp.text or "").strip() or None
+                resp = await asyncio.wait_for(
+                    client.generate_content(compact_prompt, temporary=True),
+                    timeout=max(18, timeout_sec),
+                )
+                txt = (getattr(resp, "text", None) or "").strip()
+                txt_low = txt.lower()
+                if not txt or any(
+                    err_m in txt_low
+                    for err_m in (
+                        "i seem to be encountering an error",
+                        "something went wrong",
+                        "can i try something else",
+                    )
+                ):
+                    LAST_LLM_DIAGNOSTICS["gemini_pro"] = "Gemini Pro devolvió un error genérico de sesión."
+                    return None
+                return txt
+            except asyncio.TimeoutError:
+                LAST_LLM_DIAGNOSTICS["gemini_pro"] = "Tiempo de espera agotado al conectar con Gemini Pro."
+                return None
+            except Exception as exc:
+                LAST_LLM_DIAGNOSTICS["gemini_pro"] = f"Error: {type(exc).__name__}"
+                return None
             finally:
                 try:
-                    await client.close()
+                    await asyncio.wait_for(client.close(), timeout=4)
                 except Exception:
                     pass
 
@@ -549,11 +655,13 @@ def _try_gemini_pro_web_text(
 
         th = threading.Thread(target=_run_t, daemon=True)
         th.start()
-        th.join(timeout=max(24, min(65, timeout_sec)))
+        th.join(timeout=max(26, min(65, timeout_sec)))
         if out_box[0]:
             return out_box[0]
-    except Exception:
-        pass
+        if "gemini_pro" not in LAST_LLM_DIAGNOSTICS:
+            LAST_LLM_DIAGNOSTICS["gemini_pro"] = "Tiempo límite excedido en Gemini Pro."
+    except Exception as exc:
+        LAST_LLM_DIAGNOSTICS["gemini_pro"] = f"Error al inicializar Gemini Pro: {type(exc).__name__}"
     return None
 
 
@@ -564,20 +672,24 @@ def _try_pollinations_text(
     temperature: float = 0.45,
     timeout_sec: int = 34,
 ) -> Optional[str]:
-    """Intenta generar texto usando el endpoint gratuito OpenAI-compatible de Pollinations."""
+    """Intenta generar texto usando el endpoint gratuito OpenAI-compatible de Pollinations
+    (sin response_format para evitar HTTP 400 con openai/gpt-6-luna)."""
     messages = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt.strip()})
     messages.append({"role": "user", "content": user_prompt.strip()})
-    payload_p: dict[str, Any] = {
-        "model": "openai",
-        "messages": messages,
-        "temperature": temperature,
-    }
-    if json_mode:
-        payload_p["response_format"] = {"type": "json_object"}
 
-    for attempt_p in range(2):
+    model_candidates = ["openai-fast", "openai"]
+    model_idx = 0
+    waited_rate_limit = False
+
+    for _ in range(3):
+        model_name = model_candidates[min(model_idx, len(model_candidates) - 1)]
+        payload_p: dict[str, Any] = {
+            "model": model_name,
+            "messages": messages,
+            "temperature": temperature,
+        }
         try:
             rp = requests.post(
                 "https://text.pollinations.ai/openai",
@@ -592,15 +704,23 @@ def _try_pollinations_text(
                     content = ((choices[0].get("message") or {}).get("content") or "").strip()
                     if content:
                         return content
-            elif rp.status_code in (402, 429) and attempt_p == 0:
-                # Si se hicieron 2 consultas seguidas en <45s, respetar el Retry after exacto una vez
+            elif rp.status_code == 400 and model_idx + 1 < len(model_candidates):
+                model_idx += 1
+                continue
+            elif rp.status_code in (402, 429) and not waited_rate_limit:
+                waited_rate_limit = True
                 m_wait = re.search(r"Retry after\s+(\d+)s", rp.text or "", flags=re.IGNORECASE)
                 wait_s = int(m_wait.group(1)) + 2 if m_wait else 15
                 if 1 <= wait_s <= 48:
                     time.sleep(wait_s)
                     continue
+                LAST_LLM_DIAGNOSTICS["pollinations"] = f"Límite gratuito temporal (HTTP {rp.status_code}, espera {wait_s}s)"
+                break
+            else:
+                LAST_LLM_DIAGNOSTICS["pollinations"] = f"HTTP {rp.status_code}"
             break
-        except Exception:
+        except Exception as exc:
+            LAST_LLM_DIAGNOSTICS["pollinations"] = f"Error de red: {type(exc).__name__}"
             break
     return None
 
@@ -616,6 +736,7 @@ def generate_free_llm_text_with_meta(
 ) -> tuple[Optional[str], str]:
     """Cadena triple de IA priorizando la suscripción Gemini Pro cuando está configurada,
     devolviendo (texto, motor_usado) con motor_usado en {'gemini_pro', 'google_ai_studio', 'pollinations', 'none'}."""
+    LAST_LLM_DIAGNOSTICS.clear()
     full_prompt = f"{system_prompt.strip()}\n\n{user_prompt.strip()}".strip() if system_prompt else user_prompt.strip()
 
     use_pro_first = (

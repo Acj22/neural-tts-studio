@@ -1843,6 +1843,8 @@ def search_youtube_script_endpoint(req: YouTubeScriptSearchRequest):
             seamless_loop=req.seamless_loop,
             hook_style=req.hook_style,
         )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error al buscar y generar el guion: {exc}") from exc
 

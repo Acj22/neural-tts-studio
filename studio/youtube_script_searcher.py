@@ -1009,7 +1009,12 @@ def _generate_complete_script_package_with_ai(
     wiki_context = "\n\n".join(
         f"FUENTE ({art['title']}):\n{art['extract'][:1200]}"
         for art in wiki_articles[:2]
-    ) or "Usa únicamente hechos científicos, geográficos o históricos 100% comprobados sobre el tema."
+    ) or "No hay artículo amplio en Wikipedia; usa tu conocimiento científico, biológico, geográfico o histórico 100% verificado sobre el tema."
+    if len(wiki_context) < 500:
+        wiki_context += (
+            "\n\nNOTA IMPORTANTE: La ficha enciclopédica es breve. Complementa con tu conocimiento científico, "
+            "evolutivo, geográfico o histórico real para explicar a fondo qué es, cómo funciona, por qué ocurre y qué lo hace fascinante."
+        )
 
     if duration_mode == "shorts":
         dur_spec = (
@@ -1085,12 +1090,61 @@ def _generate_complete_script_package_with_ai(
         engines_used.append(eng_main)
 
     parsed = _parse_json_dict(raw_resp)
+    if not parsed and raw_resp:
+        raw_stripped = raw_resp.strip()
+        if not raw_stripped.startswith("{") and '"script"' not in raw_stripped[:120]:
+            plain_clean = _clean_script_text(raw_stripped)
+            if len(plain_clean.split()) >= 70:
+                parsed = {"script": plain_clean}
+
+    if not parsed and eng_main != "pollinations":
+        plain_user = (
+            f"Categoría: {category_meta['name']}\n"
+            f"Tema: {query_topic}\n"
+            f"Extensión: {dur_spec}\n"
+            f"Contexto: {wiki_context[:1800]}\n\n"
+            "Escribe DIRECTAMENTE el guion completo listo para locutar en español natural (sin JSON, sin títulos ni asteriscos), "
+            "con párrafos separados por doble salto de línea \\n\\n, empezando con un gancho irresistible en los primeros 3 segundos."
+        )
+        plain_sys = _build_canal_system_prompt(
+            loop_instruction,
+            json_mode=False,
+            hook_style=resolved_hook,
+            duration_mode=duration_mode,
+        )
+        raw_retry, eng_retry = video_pipeline.generate_free_llm_text_with_meta(
+            user_prompt=plain_user,
+            system_prompt=plain_sys,
+            json_mode=False,
+            temperature=0.48,
+            timeout_sec=36,
+            max_output_tokens=3000,
+        )
+        if eng_retry != "none":
+            engines_used.append(eng_retry)
+        retry_clean = _clean_script_text(raw_retry or "")
+        if len(retry_clean.split()) >= 70:
+            parsed = {"script": retry_clean}
+
     if not parsed:
         return None
 
     script_clean = _clean_script_text(str(parsed.get("script") or ""))
     wc = len(script_clean.split())
-    if duration_mode != "shorts" and 150 <= wc < min_words:
+    if duration_mode == "shorts" and 70 <= wc < min_words:
+        script_clean, eng_exp = _expand_script_if_short(
+            script_clean,
+            query_topic,
+            category_meta,
+            min_words + 20,
+            wiki_context,
+            hook_style=resolved_hook,
+            duration_mode="shorts",
+        )
+        if eng_exp != "none":
+            engines_used.append(eng_exp)
+        wc = len(script_clean.split())
+    elif duration_mode != "shorts" and 150 <= wc < min_words:
         script_clean, eng_exp = _expand_script_if_short(
             script_clean,
             query_topic,
@@ -1104,7 +1158,7 @@ def _generate_complete_script_package_with_ai(
             engines_used.append(eng_exp)
         wc = len(script_clean.split())
 
-    if wc < min_words and (duration_mode == "shorts" or wc < 220):
+    if wc < 70 or (duration_mode != "shorts" and wc < 220):
         return None
 
     # En Shorts excedidos, compactar con IA conservando inicio y cierre en vez de cortar el final
@@ -1560,47 +1614,40 @@ def search_and_generate_youtube_script(
         pinned_comment = str(ai_pkg.get("pinned_comment") or "").strip()
         llm_engine_used = str(ai_pkg.get("llm_engine_used") or "none")
 
-        # 2B. Segunda pasada automática: Editor de Coherencia y Retención
-        wiki_ctx_polish = "\n".join(f"- {a['title']}: {a['extract'][:550]}" for a in wiki_articles[:2])
-        polished_res = polish_youtube_script(
-            script_text=script_text,
-            topic=clean_query,
-            category=cat_key,
-            duration_mode=dur_mode,
-            hook_style=resolved_hook,
-            seamless_loop=seamless_loop,
-            wiki_context=wiki_ctx_polish,
-        )
-        if polished_res.get("script"):
-            script_text = polished_res["script"]
-        if polished_res.get("hooks"):
-            hooks_list = polished_res["hooks"]
-        retention_audit = polished_res.get("retention_audit") or evaluate_script_heuristics(
-            script_text, duration_mode=dur_mode, seamless_loop=seamless_loop
-        )
-        if llm_engine_used == "none" and polished_res.get("llm_engine_used") not in (None, "none"):
-            llm_engine_used = polished_res["llm_engine_used"]
-
+        # 2B. Segunda pasada automática: evitar saturar el límite de 45s de Pollinations
         if llm_engine_used == "pollinations":
+            retention_audit = evaluate_script_heuristics(
+                script_text, duration_mode=dur_mode, seamless_loop=seamless_loop
+            )
             engine_warning = (
                 "Se usó Pollinations IA como respaldo porque tu sesión de Gemini Pro o API Key no respondieron; "
-                "revisa tu conexión arriba para máxima calidad narrativa."
+                "reconecta Gemini Pro arriba para activar también el pulido automático de doble pasada."
             )
+        else:
+            wiki_ctx_polish = "\n".join(f"- {a['title']}: {a['extract'][:550]}" for a in wiki_articles[:2])
+            polished_res = polish_youtube_script(
+                script_text=script_text,
+                topic=clean_query,
+                category=cat_key,
+                duration_mode=dur_mode,
+                hook_style=resolved_hook,
+                seamless_loop=seamless_loop,
+                wiki_context=wiki_ctx_polish,
+            )
+            if polished_res.get("script"):
+                script_text = polished_res["script"]
+            if polished_res.get("hooks"):
+                hooks_list = polished_res["hooks"]
+            retention_audit = polished_res.get("retention_audit") or evaluate_script_heuristics(
+                script_text, duration_mode=dur_mode, seamless_loop=seamless_loop
+            )
+            if llm_engine_used == "none" and polished_res.get("llm_engine_used") not in (None, "none"):
+                llm_engine_used = polished_res["llm_engine_used"]
     else:
-        script_text = _build_verified_fallback_script(clean_query, cat_key, dur_mode, wiki_articles)
-        best_title = fallback_titles["best_title"]
-        alt_titles = fallback_titles["alternative_titles"]
-        thumb_hook = fallback_titles["thumbnail_hook"]
-        hooks_list = fallback_titles["hooks"]
-        pinned_comment = ""
-        llm_engine_used = "fallback_wikipedia"
-        retention_audit = evaluate_script_heuristics(script_text, duration_mode=dur_mode, seamless_loop=seamless_loop)
-        retention_audit["overall_score"] = min(58, retention_audit.get("overall_score", 55))
-        retention_audit["coherence_score"] = min(56, retention_audit.get("coherence_score", 54))
-        retention_audit["verdict"] = "Guion armado con oraciones de Wikipedia porque ningún motor IA estuvo disponible."
-        engine_warning = (
-            "Ningún motor IA respondió (ni Gemini Pro, ni AI Studio, ni Pollinations). "
-            "Conecta tu sesión de Gemini Pro arriba y vuelve a generar o pulir el guion."
+        diag = video_pipeline.get_last_llm_error_summary()
+        raise RuntimeError(
+            f"No se pudo generar el guion con IA ({diag}). "
+            "Reconecta tu sesión de Gemini Pro en el Paso 1 (arriba) o espera unos segundos si Pollinations alcanzó su límite gratuito."
         )
 
     # 3. Normalización tipográfica suave (sin alterar tildes verbales/sustantivos que el LLM ya escribió correctamente)
