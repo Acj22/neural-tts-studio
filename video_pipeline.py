@@ -2747,9 +2747,13 @@ def mix_narration_with_bg_music(
     custom_music_path: Optional[Path] = None,
     scenes: Optional[list[dict[str, Any]]] = None,
     enable_foley: bool = False,
+    enable_sfx: bool = False,
+    badge_map: Optional[dict[int, Any]] = None,
+    transition: str = "crossfade",
+    extra_tail_sec: float = 0.0,
 ) -> Path:
     """Mezcla la narración maestra con música de fondo aplicando Auto-Ducking inteligente,
-    Arco Musical en 3 Actos con Music Drop dramático en la revelación y brisa ambiental ultra sutil."""
+    Arco Musical en 3 Actos, SFX sincronizados opcionales y fade-out para pantalla final."""
     import soundfile as sf
 
     if not narration_wav_path.exists():
@@ -2758,6 +2762,10 @@ def mix_narration_with_bg_music(
     voice_samples, sr = sf.read(narration_wav_path, dtype="float32")
     if voice_samples.ndim > 1:
         voice_samples = voice_samples.mean(axis=1)
+    if extra_tail_sec > 0.1:
+        tail_n = int(round(sr * float(extra_tail_sec)))
+        if tail_n > 0:
+            voice_samples = np.concatenate([voice_samples, np.zeros(tail_n, dtype=np.float32)])
     n_samples = len(voice_samples)
     dur_sec = n_samples / float(sr)
 
@@ -2789,7 +2797,27 @@ def mix_narration_with_bg_music(
     else:
         music_layer = np.zeros(n_samples, dtype=np.float32)
 
-    mixed = voice_samples + ambient_bed + music_layer
+    if extra_tail_sec > 0.1 and n_samples > int(sr * 2.0):
+        fade_n = min(n_samples, int(round(sr * min(2.4, max(1.2, extra_tail_sec * 0.55)))))
+        fade_curve = np.linspace(1.0, 0.0, fade_n, dtype=np.float32) ** 1.4
+        music_layer[-fade_n:] *= fade_curve
+        ambient_bed[-fade_n:] *= fade_curve
+
+    sfx_layer = np.zeros(n_samples, dtype=np.float32)
+    if enable_sfx or enable_foley:
+        try:
+            from studio.video_quality_extras import synthesize_cinematic_sfx_layer
+            sfx_layer = synthesize_cinematic_sfx_layer(
+                scenes=scenes,
+                n_samples=n_samples,
+                sr=sr,
+                transition=transition,
+                badge_map=badge_map,
+            )
+        except Exception as exc_sfx:
+            logger.debug(f"Aviso en síntesis SFX: {exc_sfx}")
+
+    mixed = voice_samples + ambient_bed + music_layer + sfx_layer
     try:
         from studio.audio_mastering import apply_studio_mastering
         mixed = apply_studio_mastering(mixed, sample_rate=sr)
@@ -3089,6 +3117,11 @@ def render_project_video(
     cinema_mastering: bool = True,
     show_progress_bar: bool = True,
     style_hint: str = "",
+    enable_sfx: bool = True,
+    show_chapter_banners: bool = True,
+    include_end_screen: bool = True,
+    chapters: Optional[list[dict[str, Any]]] = None,
+    project_title: str = "",
 ) -> Path:
     # Forzar salida en Full HD 1080p manteniendo la relación de aspecto (1920x1080 horizontal o 1080x1920 vertical)
     if width >= height and width < 1920:
@@ -3098,6 +3131,7 @@ def render_project_video(
 
     is_vertical = height > width
     render_fps = 60 if int(fps) >= 50 else 30
+    use_end_screen = bool(include_end_screen and not is_vertical)
 
     # Detectar si el proyecto es estilo ilustración 2D / Stickman para activar -tune animation y nitidez vectorial
     first_prompt = (scenes[0].get("image_prompt", "") if scenes else "")
@@ -3185,7 +3219,23 @@ def render_project_video(
     white_img = Image.new("RGB", (width, height), (255, 255, 255)) if transition == "fade_white" else None
     light_leak_img = _build_film_light_leak_frame(width, height) if transition == "film_flash" else None
 
-    # 2. Preparar pista de audio final (Narración + Música Sin Copyright con Auto-Ducking + Arco en 3 Actos)
+    chapter_sprites: dict[int, Image.Image] = {}
+    if not is_vertical and show_chapter_banners:
+        try:
+            from studio.video_quality_extras import build_chapter_banner_sprite, compute_project_chapters
+            resolved_ch, _ = compute_project_chapters(scenes, chapters)
+            for ch in resolved_ch:
+                sc_i = int(ch.get("scene_index", 0))
+                chapter_sprites[sc_i] = build_chapter_banner_sprite(
+                    chapter_num=int(ch.get("chapter_num", 1)),
+                    title=str(ch.get("title") or ""),
+                    width=width,
+                    height=height,
+                )
+        except Exception as exc_ch:
+            logger.debug(f"Aviso en banners de capítulo: {exc_ch}")
+
+    # 2. Preparar pista de audio final (Narración + Música Sin Copyright + Arco 3 Actos + SFX + Cola End Screen)
     narration_path = project_dir / "narracion_completa.wav"
     mixed_audio_path = project_dir / "audio_mezclado_final.wav"
     final_audio_path = mix_narration_with_bg_music(
@@ -3196,6 +3246,10 @@ def render_project_video(
         custom_music_path=custom_music_path,
         scenes=scenes,
         enable_foley=False,
+        enable_sfx=enable_sfx,
+        badge_map=badge_map,
+        transition=transition,
+        extra_tail_sec=6.0 if use_end_screen else 0.0,
     )
 
     # 3. Generar archivo de subtítulos dinámicos .ASS si está activado
@@ -3286,6 +3340,7 @@ def render_project_video(
         text_s: str,
         badge_spr: Any = None,
         focal_pt: tuple[float, float] = (0.50, 0.45),
+        chapter_spr: Any = None,
     ) -> Image.Image:
         active_base = base
         active_p = p_norm
@@ -3336,6 +3391,12 @@ def render_project_video(
                 out_frame = overlay_badge_on_frame(out_frame, badge_spr, t_sec, dur_s, width, height)
             except Exception:
                 pass
+        if chapter_spr is not None:
+            try:
+                from studio.video_quality_extras import overlay_chapter_banner
+                out_frame = overlay_chapter_banner(out_frame, chapter_spr, t_sec, width, height)
+            except Exception:
+                pass
         return out_frame
 
     # Calcular el total aproximado de fotogramas para la barra de progreso continua
@@ -3367,8 +3428,10 @@ def render_project_video(
         )
         assert proc.stdin is not None
         try:
+            last_emitted_frame: Optional[Image.Image] = None
             for i in range(num_scenes):
                 curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_focal = raw_scene_images[i]
+                curr_chapter_spr = chapter_sprites.get(i)
                 has_next = i < num_scenes - 1
                 scene_frames, trans_frames, t_dur = scene_frame_plan[i]
                 hold_frames = max(1, scene_frames - trans_frames)
@@ -3378,28 +3441,30 @@ def render_project_video(
                     t_sec = f / float(render_fps)
                     p_prog = f / float(max(1, scene_frames))
                     frame = _get_rendered_scene_frame(
-                        curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text, curr_badge, curr_focal
+                        curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text, curr_badge, curr_focal, curr_chapter_spr
                     )
                     emitted_frames += 1
                     if show_progress_bar and is_vertical:
                         frame = _draw_minimal_progress_bar(frame, emitted_frames / float(total_planned_frames), width, height)
+                    last_emitted_frame = frame
                     proc.stdin.write(frame.tobytes())
 
                 # Transición fluida con la siguiente escena
                 if trans_frames > 0 and has_next:
                     next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_focal = raw_scene_images[i + 1]
+                    next_chapter_spr = chapter_sprites.get(i + 1)
                     for s in range(trans_frames):
                         f_cur = hold_frames + s
                         t_sec_cur = f_cur / float(render_fps)
                         p_cur = f_cur / float(max(1, scene_frames))
                         end_curr = _get_rendered_scene_frame(
-                            curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text, curr_badge, curr_focal
+                            curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text, curr_badge, curr_focal, curr_chapter_spr
                         )
 
                         t_sec_next = s / float(render_fps)
                         p_next = (s / float(max(1, trans_frames))) * (t_dur / max(0.5, next_dur))
                         start_next = _get_rendered_scene_frame(
-                            next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text, next_badge, next_focal
+                            next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text, next_badge, next_focal, next_chapter_spr
                         )
 
                         raw_a = (s + 1) / float(trans_frames)
@@ -3419,7 +3484,22 @@ def render_project_video(
                             blended = _draw_minimal_progress_bar(
                                 blended, emitted_frames / float(total_planned_frames), width, height
                             )
+                        last_emitted_frame = blended
                         proc.stdin.write(blended.tobytes())
+
+            # Pantalla Final 16:9 (6 segundos limpios para tarjetas finales de YouTube Studio)
+            if use_end_screen:
+                from studio.video_quality_extras import render_end_screen_frame
+                end_frames = max(1, int(round(6.0 * render_fps)))
+                cross_f = min(end_frames // 3, max(2, int(round(0.45 * render_fps))))
+                for ef in range(end_frames):
+                    p_end = ef / float(max(1, end_frames - 1))
+                    es_frame = render_end_screen_frame(p_end, width, height, title_text=project_title)
+                    if last_emitted_frame is not None and ef < cross_f:
+                        a_cross = (ef + 1) / float(cross_f)
+                        a_smooth = a_cross * a_cross * (3.0 - 2.0 * a_cross)
+                        es_frame = Image.blend(last_emitted_frame, es_frame, a_smooth)
+                    proc.stdin.write(es_frame.tobytes())
 
             proc.stdin.close()
         except Exception:

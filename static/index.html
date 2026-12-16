@@ -2489,6 +2489,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <a id="ytSrtLink" href="#" download="subtitulos_timestamps.srt" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
                   💬 Timestamps (.SRT)
                 </a>
+                <button type="button" id="btnCopyPublishKit" onclick="copyCurrentProjectPublishKit()" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-xs font-semibold text-amber-200 transition" title="Copia Título, Descripción SEO, Capítulos 00:00, Tags y Comentario Fijado">
+                  📦 Copiar Kit YouTube Studio
+                </button>
                 <a id="ytZipLink" href="#" class="px-3.5 py-2 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 text-xs font-semibold text-emerald-200 transition">
                   📦 Descargar Todo (.ZIP)
                 </a>
@@ -2592,6 +2595,18 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     <input id="ytShowProgressBar" type="checkbox" checked class="rounded accent-cyan-400" />
                     📊 Barra Progreso (Shorts)
                   </label>
+                  <label class="flex items-center gap-1.5 text-xs text-rose-200/90 cursor-pointer" title="Agrega sub-impacto inicial, whoosh suave en transiciones y pop al entrar tarjetas">
+                    <input id="ytEnableSfx" type="checkbox" checked class="rounded accent-rose-400" />
+                    🔊 SFX Cinematográficos
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-amber-200/90 cursor-pointer" title="Muestra banners animados de capítulo en videos horizontales 16:9">
+                    <input id="ytShowChapterBanners" type="checkbox" checked class="rounded accent-amber-400" />
+                    📑 Banners de Capítulo (16:9)
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-violet-200/90 cursor-pointer" title="Añade 6 segundos de pantalla final limpia con fade-out en videos 16:9 para tarjetas finales de YouTube">
+                    <input id="ytIncludeEndScreen" type="checkbox" checked class="rounded accent-violet-400" />
+                    🏁 Pantalla Final 6s (16:9)
+                  </label>
                   <input id="ytRenderBgMusicVol" type="hidden" value="0.14" />
                 </div>
 
@@ -2614,6 +2629,106 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 </a>
               </div>
               <video id="ytVideoPlayer" controls class="w-full max-h-[460px] rounded-xl bg-black border border-slate-800"></video>
+
+              <!-- 📺 Publicar o Programar Directo en YouTube (OAuth 2.0 Oficial Gratis) -->
+              <div id="ytDirectUploadPanel" class="p-4 rounded-xl bg-slate-950/90 border border-rose-500/35 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs font-bold text-rose-300 flex items-center gap-1.5">📺 Publicar o Programar Directo en YouTube</span>
+                    <span id="ytOAuthStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300">Sin conectar</span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="btnConnectYouTubeOAuth" onclick="connectYouTubeOAuth()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition shadow-sm">
+                      🔐 Conectar YouTube
+                    </button>
+                    <button type="button" id="btnDisconnectYouTubeOAuth" onclick="disconnectYouTubeOAuth()" class="hidden px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-xs transition">
+                      Desconectar
+                    </button>
+                  </div>
+                </div>
+
+                <details id="ytOAuthConfigDetails" class="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5 text-xs text-slate-300">
+                  <summary class="cursor-pointer font-semibold text-indigo-300 hover:text-indigo-200">
+                    ⚙️ Configurar credenciales OAuth 2.0 de Google Cloud (Gratis, sin activar facturación)
+                  </summary>
+                  <div class="pt-2.5 space-y-2.5">
+                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                      1. En Google Cloud Console habilita <strong>YouTube Data API v3</strong> → Crea credencial <strong>ID de cliente OAuth 2.0 (Aplicación web)</strong>.<br/>
+                      2. Agrega esta URI de redirección autorizada: <code id="ytOAuthCallbackCode" class="px-1.5 py-0.5 rounded bg-slate-950 text-amber-300 select-all">http://127.0.0.1:7860/api/youtube/oauth/callback</code><br/>
+                      3. Descarga el JSON (o copia Client ID y Client Secret) y guárdalo aquí una sola vez:
+                    </p>
+                    <textarea id="ytOAuthJsonInput" rows="2" placeholder='Pega aquí el contenido completo de client_secrets.json ({"web": {...}})...' class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-200 font-mono"></textarea>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input id="ytOAuthClientIdInput" type="text" placeholder="O pega aquí tu Client ID (...apps.googleusercontent.com)" class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200" />
+                      <input id="ytOAuthClientSecretInput" type="password" placeholder="Y tu Client Secret" class="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200" />
+                    </div>
+                    <button type="button" onclick="saveYouTubeOAuthConfig()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition">
+                      💾 Guardar Credenciales OAuth
+                    </button>
+                  </div>
+                </details>
+
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+                  <div class="sm:col-span-9">
+                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Título del Video</label>
+                    <input id="ytUploadTitleInput" type="text" maxlength="100" placeholder="Título atractivo para YouTube (máx 100 caracteres)" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white focus:outline-none focus:border-rose-400" />
+                  </div>
+                  <div class="sm:col-span-3 flex items-end">
+                    <button type="button" onclick="fillYouTubeUploadFromKit()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-200 font-semibold transition">
+                      🔄 Rellenar Kit SEO
+                    </button>
+                  </div>
+                  <div class="sm:col-span-12">
+                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Descripción y Capítulos (00:00)</label>
+                    <textarea id="ytUploadDescInput" rows="4" placeholder="Descripción SEO y capítulos automáticos..." class="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-rose-400"></textarea>
+                  </div>
+                  <div class="sm:col-span-5">
+                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Etiquetas (separadas por coma)</label>
+                    <input id="ytUploadTagsInput" type="text" placeholder="DatosDeMexico, Curiosidades, Ciencia" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200" />
+                  </div>
+                  <div class="sm:col-span-3">
+                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Categoría</label>
+                    <select id="ytUploadCategorySelect" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200">
+                      <option value="27" selected>📚 Educación (27)</option>
+                      <option value="28">🔬 Ciencia y Tecnología (28)</option>
+                      <option value="24">🎭 Entretenimiento (24)</option>
+                      <option value="22">👤 Personas y Blogs (22)</option>
+                    </select>
+                  </div>
+                  <div class="sm:col-span-4">
+                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-amber-300 mb-1">Modo de Publicación</label>
+                    <select id="ytUploadModeSelect" onchange="onYouTubeUploadModeChange()" class="w-full rounded-lg bg-slate-900 border border-amber-500/40 px-2.5 py-1.5 text-xs text-white font-semibold">
+                      <option value="private">🔒 Privado (Borrador en Studio)</option>
+                      <option value="schedule">📅 Programar fecha y hora</option>
+                      <option value="public">🌍 Publicar Ahora</option>
+                      <option value="unlisted">🔗 No listado</option>
+                    </select>
+                  </div>
+                  <div id="ytUploadScheduleWrap" class="hidden sm:col-span-6">
+                    <label class="block text-[10px] font-semibold uppercase tracking-wider text-amber-300 mb-1">Fecha y hora programada (tu hora local)</label>
+                    <input id="ytUploadPublishAt" type="datetime-local" class="w-full rounded-lg bg-slate-900 border border-amber-500/50 px-2.5 py-1.5 text-xs text-white" />
+                  </div>
+                  <div class="sm:col-span-6 flex flex-wrap items-center gap-3 pt-2">
+                    <label class="flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer">
+                      <input id="ytUploadThumbChk" type="checkbox" checked class="accent-amber-400 rounded" />
+                      <span>🖼️ Subir también portada/miniatura HD</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+                      <input id="ytUploadKidsChk" type="checkbox" class="accent-indigo-400 rounded" />
+                      <span>Contenido para niños</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span class="text-[11px] text-slate-400">Al programar, YouTube lo guarda privado y lo publica automáticamente a la hora elegida.</span>
+                  <button type="button" id="btnUploadToYouTube" onclick="uploadCurrentProjectToYouTube()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-110 text-white font-bold text-xs shadow-md transition">
+                    🚀 Subir a YouTube
+                  </button>
+                </div>
+
+                <div id="ytUploadSuccessBox" class="hidden p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-200 space-y-1"></div>
+              </div>
             </div>
 
             <!-- 🎨 Estudio Automático de Portada IA (Gemini Pro) y Miniatura Viral HD -->
@@ -2705,12 +2820,24 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
           <!-- Lista / Storyboard de Escenas con Timestamps Exactos -->
           <div class="glass rounded-2xl p-5 space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Storyboard por Timestamps (Puedes editar cualquier prompt y regenerar su imagen)
               </h3>
-              <span id="ytScenesCountBadge" class="text-xs text-slate-400 mono"></span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="btnAuditYTScenes"
+                  onclick="auditCurrentProjectScenes()"
+                  class="px-3 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold transition"
+                  title="Detecta imágenes faltantes, escenas demasiado largas o cambios de estilo antes de renderizar"
+                >
+                  🔍 Auditar Escenas
+                </button>
+                <span id="ytScenesCountBadge" class="text-xs text-slate-400 mono"></span>
+              </div>
             </div>
+            <div id="ytAuditSummaryBox" class="hidden p-3 rounded-xl text-xs space-y-1.5"></div>
 
             <div id="ytScenesList" class="space-y-4"></div>
           </div>
@@ -3938,6 +4065,13 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const pinnedTxt = document.getElementById("ytPinnedCommentText");
         window.lastYTPinnedComment = data.pinned_comment || "";
         window.lastYTSeoDesc = data.seo_description || "";
+        window.lastYTScriptMeta = {
+          title: data.best_title || "",
+          seo_description: data.seo_description || "",
+          hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
+          pinned_comment: data.pinned_comment || "",
+          chapters: Array.isArray(data.chapters) ? data.chapters : []
+        };
         if (pinnedBox && pinnedTxt && window.lastYTPinnedComment) {
           pinnedTxt.textContent = `💬 Comentario fijado sugerido: ${window.lastYTPinnedComment}`;
           pinnedBox.classList.remove("hidden");
@@ -4087,7 +4221,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           camera_effect: document.getElementById("ytCameraEffect") ? document.getElementById("ytCameraEffect").value : "ken_burns_mix",
           bg_music: document.getElementById("ytBgMusic") ? document.getElementById("ytBgMusic").value : "doc_mystery",
           bg_music_volume: document.getElementById("ytBgMusicVol") ? parseFloat(document.getElementById("ytBgMusicVol").value) : 0.14,
-          custom_music_b64: currentYTCustomMusicB64
+          custom_music_b64: currentYTCustomMusicB64,
+          title: (document.getElementById("ytBestTitleInput")?.value || window.lastYTScriptMeta?.title || "").trim() || null,
+          seo_description: (window.lastYTScriptMeta?.seo_description || "").trim() || null,
+          hashtags: Array.isArray(window.lastYTScriptMeta?.hashtags) ? window.lastYTScriptMeta.hashtags : null,
+          pinned_comment: (window.lastYTScriptMeta?.pinned_comment || "").trim() || null,
+          chapters: Array.isArray(window.lastYTScriptMeta?.chapters) ? window.lastYTScriptMeta.chapters : null
         };
 
         const res = await fetch("/api/project/create", {
@@ -4174,11 +4313,25 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       if (currentProject.bg_music && document.getElementById("ytRenderBgMusic")) {
         document.getElementById("ytRenderBgMusic").value = currentProject.bg_music;
       }
+      const auditBox = document.getElementById("ytAuditSummaryBox");
+      if (auditBox) auditBox.classList.add("hidden");
+      const upSuccess = document.getElementById("ytUploadSuccessBox");
+      if (upSuccess) {
+        if (currentProject.youtube_upload && currentProject.youtube_upload.video_url) {
+          const uRes = currentProject.youtube_upload;
+          upSuccess.innerHTML = `<div class="font-bold">✅ Subido previamente a YouTube (${uRes.privacy_status}${uRes.publish_at ? " · Programado: " + uRes.publish_at : ""})</div><div><a href="${uRes.video_url}" target="_blank" class="underline text-amber-300">Ver en YouTube</a> · <a href="${uRes.studio_url}" target="_blank" class="underline text-indigo-300">Editar en YouTube Studio</a></div>`;
+          upSuccess.classList.remove("hidden");
+        } else {
+          upSuccess.classList.add("hidden");
+        }
+      }
 
       if (currentProject.video_url) {
         document.getElementById("ytVideoContainer").classList.remove("hidden");
         document.getElementById("ytVideoPlayer").src = currentProject.video_url;
         document.getElementById("ytVideoDownloadLink").href = currentProject.video_url;
+        fillYouTubeUploadFromKit();
+        loadYouTubeAuthStatus();
       } else {
         document.getElementById("ytVideoContainer").classList.add("hidden");
       }
@@ -4824,6 +4977,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const cinemaMastering = cinemaEl ? cinemaEl.checked : true;
         const progBarEl = document.getElementById("ytShowProgressBar");
         const showProgressBar = progBarEl ? progBarEl.checked : true;
+        const sfxEl = document.getElementById("ytEnableSfx");
+        const enableSfx = sfxEl ? sfxEl.checked : true;
+        const chapEl = document.getElementById("ytShowChapterBanners");
+        const showChapterBanners = chapEl ? chapEl.checked : true;
+        const endScEl = document.getElementById("ytIncludeEndScreen");
+        const includeEndScreen = endScEl ? endScEl.checked : true;
         const fpsEl = document.getElementById("ytRenderFps");
         const fps = fpsEl ? parseInt(fpsEl.value, 10) : (currentProject.fps || 60);
         const transEl = document.getElementById("ytRenderTransition");
@@ -4848,6 +5007,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             show_context_badges: showContextBadges,
             cinema_mastering: cinemaMastering,
             show_progress_bar: showProgressBar,
+            enable_sfx: enableSfx,
+            show_chapter_banners: showChapterBanners,
+            include_end_screen: includeEndScreen,
             fps,
             transition,
             transition_duration,
@@ -4877,6 +5039,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           document.getElementById("ytVideoContainer").classList.remove("hidden");
           document.getElementById("ytVideoPlayer").src = currentProject.video_url;
           document.getElementById("ytVideoDownloadLink").href = currentProject.video_url;
+          fillYouTubeUploadFromKit();
+          loadYouTubeAuthStatus();
         }
         currentProject.scenes.forEach((sc) => updateSingleSceneCardUI(sc));
       } catch (err) {
@@ -4891,6 +5055,238 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         btn.textContent = "🎬 Renderizar / Actualizar Video (.MP4) con Efectos y Música";
       }
     }
+
+    async function copyCurrentProjectPublishKit() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnCopyPublishKit");
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/publish-kit`);
+        if (!res.ok) throw new Error("No se pudo generar el Kit SEO.");
+        const kit = await res.json();
+        await navigator.clipboard.writeText(kit.full_copy_text || kit.description || "");
+        if (btn) {
+          const orig = btn.textContent;
+          btn.textContent = "✅ ¡Kit Copiado!";
+          setTimeout(() => { btn.textContent = orig; }, 2200);
+        }
+      } catch (err) {
+        alert("Error al copiar Kit YouTube Studio: " + err.message);
+      }
+    }
+
+    async function auditCurrentProjectScenes() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnAuditYTScenes");
+      const box = document.getElementById("ytAuditSummaryBox");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Auditando...";
+      }
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/audit-scenes`, { method: "POST" });
+        if (!res.ok) throw new Error("No se pudo auditar el proyecto.");
+        const report = await res.json();
+        if (box) {
+          const issues = report.issues || [];
+          const tone = report.score >= 90
+            ? "bg-emerald-500/15 border border-emerald-500/40 text-emerald-200"
+            : (report.score >= 70
+                ? "bg-amber-500/15 border border-amber-500/40 text-amber-200"
+                : "bg-rose-500/15 border border-rose-500/40 text-rose-200");
+          box.className = `p-3 rounded-xl text-xs space-y-1.5 ${tone}`;
+          const head = `<div class="font-bold flex flex-wrap items-center justify-between gap-2"><span>🔍 Auditoría de Calidad: ${report.score}/100</span><span class="font-normal text-[11px]">Faltantes: ${report.missing_count} · Estilo: ${report.style_alerts_count} · Ritmo lento: ${report.pacing_alerts_count}</span></div>`;
+          const listHtml = issues.length
+            ? `<ul class="space-y-1 text-[11px] list-disc pl-4">${issues.map(it => `<li><strong>Escena #${it.scene_index}:</strong> ${it.message}</li>`).join("")}</ul>`
+            : `<div class="text-[11px]">✅ Todas las escenas están completas, consistentes y con buen ritmo para renderizar.</div>`;
+          box.innerHTML = head + listHtml;
+          box.classList.remove("hidden");
+        }
+      } catch (err) {
+        alert("Error en auditoría: " + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🔍 Auditar Escenas";
+        }
+      }
+    }
+
+    async function loadYouTubeAuthStatus() {
+      const badge = document.getElementById("ytOAuthStatusBadge");
+      const btnConn = document.getElementById("btnConnectYouTubeOAuth");
+      const btnDisc = document.getElementById("btnDisconnectYouTubeOAuth");
+      const cbCode = document.getElementById("ytOAuthCallbackCode");
+      try {
+        const res = await fetch("/api/youtube/auth/status");
+        if (!res.ok) return;
+        const st = await res.json();
+        if (cbCode && st.callback_url) cbCode.textContent = st.callback_url;
+        if (badge) {
+          if (st.connected) {
+            badge.textContent = `✅ Canal conectado: ${st.channel_title || "YouTube"}`;
+            badge.className = "px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+          } else if (st.has_client_config) {
+            badge.textContent = "Credenciales listas · Falta autorizar canal";
+            badge.className = "px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-500/40";
+          } else {
+            badge.textContent = "Sin configurar OAuth 2.0";
+            badge.className = "px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300";
+          }
+        }
+        if (btnConn) btnConn.textContent = st.connected ? "🔄 Cambiar Canal" : "🔐 Conectar YouTube";
+        if (btnDisc) btnDisc.classList.toggle("hidden", !st.connected);
+      } catch (e) { /* ignorar */ }
+    }
+
+    async function saveYouTubeOAuthConfig() {
+      const rawJson = (document.getElementById("ytOAuthJsonInput")?.value || "").trim();
+      const clientId = (document.getElementById("ytOAuthClientIdInput")?.value || "").trim();
+      const clientSecret = (document.getElementById("ytOAuthClientSecretInput")?.value || "").trim();
+      try {
+        const res = await fetch("/api/youtube/auth/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_secrets_json: rawJson || null,
+            client_id: clientId || null,
+            client_secret: clientSecret || null
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        if (document.getElementById("ytOAuthJsonInput")) document.getElementById("ytOAuthJsonInput").value = "";
+        if (document.getElementById("ytOAuthClientSecretInput")) document.getElementById("ytOAuthClientSecretInput").value = "";
+        await loadYouTubeAuthStatus();
+        alert("✅ Credenciales OAuth guardadas localmente. Ahora pulsa '🔐 Conectar YouTube'.");
+      } catch (err) {
+        alert("Error al guardar credenciales OAuth: " + err.message);
+      }
+    }
+
+    async function connectYouTubeOAuth() {
+      const st = await (await fetch("/api/youtube/auth/status")).json().catch(() => ({}));
+      if (!st.has_client_config) {
+        const det = document.getElementById("ytOAuthConfigDetails");
+        if (det) det.open = true;
+        alert("Primero pega tu JSON o Client ID/Secret de Google Cloud Console en '⚙️ Configurar credenciales OAuth 2.0' y pulsa Guardar.");
+        return;
+      }
+      window.open("/api/youtube/auth/start", "yt_oauth_popup", "width=540,height=680,menubar=no,toolbar=no");
+    }
+
+    async function disconnectYouTubeOAuth() {
+      await fetch("/api/youtube/auth/disconnect", { method: "POST" });
+      await loadYouTubeAuthStatus();
+    }
+
+    function onYouTubeUploadModeChange() {
+      const mode = document.getElementById("ytUploadModeSelect")?.value || "private";
+      const wrap = document.getElementById("ytUploadScheduleWrap");
+      if (wrap) wrap.classList.toggle("hidden", mode !== "schedule");
+    }
+
+    async function fillYouTubeUploadFromKit() {
+      if (!currentProject) return;
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/publish-kit`);
+        if (!res.ok) return;
+        const kit = await res.json();
+        const tEl = document.getElementById("ytUploadTitleInput");
+        const dEl = document.getElementById("ytUploadDescInput");
+        const tagsEl = document.getElementById("ytUploadTagsInput");
+        if (tEl && (!tEl.value.trim() || tEl.dataset.projId !== currentProject.project_id)) {
+          tEl.value = kit.title || "";
+          tEl.dataset.projId = currentProject.project_id;
+        }
+        if (dEl && (!dEl.value.trim() || dEl.dataset.projId !== currentProject.project_id)) {
+          dEl.value = kit.description || "";
+          dEl.dataset.projId = currentProject.project_id;
+        }
+        if (tagsEl && (!tagsEl.value.trim() || tagsEl.dataset.projId !== currentProject.project_id)) {
+          tagsEl.value = (kit.tags || []).join(", ");
+          tagsEl.dataset.projId = currentProject.project_id;
+        }
+      } catch (e) { /* ignorar */ }
+    }
+
+    async function uploadCurrentProjectToYouTube() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnUploadToYouTube");
+      const successBox = document.getElementById("ytUploadSuccessBox");
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
+      if (successBox) successBox.classList.add("hidden");
+
+      const title = (document.getElementById("ytUploadTitleInput")?.value || "").trim();
+      const description = (document.getElementById("ytUploadDescInput")?.value || "").trim();
+      const rawTags = (document.getElementById("ytUploadTagsInput")?.value || "").trim();
+      const tags = rawTags ? rawTags.split(",").map(s => s.trim()).filter(Boolean) : [];
+      const categoryId = document.getElementById("ytUploadCategorySelect")?.value || "27";
+      const mode = document.getElementById("ytUploadModeSelect")?.value || "private";
+      const publishAt = mode === "schedule" ? (document.getElementById("ytUploadPublishAt")?.value || "").trim() : "";
+      const uploadThumb = document.getElementById("ytUploadThumbChk")?.checked ?? true;
+      const madeForKids = document.getElementById("ytUploadKidsChk")?.checked ?? false;
+
+      if (!title) {
+        alert("Escribe un título para tu video de YouTube (o pulsa '🔄 Rellenar Kit SEO').");
+        return;
+      }
+      if (mode === "schedule" && !publishAt) {
+        alert("Selecciona la fecha y hora local para programar la publicación.");
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Subiendo video a YouTube...";
+      }
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/youtube/upload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            description,
+            tags,
+            category_id: categoryId,
+            privacy_status: mode === "schedule" ? "private" : mode,
+            publish_at: publishAt || null,
+            tz_offset_minutes: new Date().getTimezoneOffset(),
+            made_for_kids: madeForKids,
+            upload_thumbnail: uploadThumb
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        currentProject.youtube_upload = data;
+        if (successBox) {
+          const schedInfo = data.publish_at ? ` · Programado UTC: ${data.publish_at}` : "";
+          const thumbInfo = data.thumbnail_note ? `<div class="text-[11px] opacity-90">🖼️ ${data.thumbnail_note}</div>` : "";
+          successBox.innerHTML = `<div class="font-bold">✅ ¡Video subido a YouTube correctamente! (${data.privacy_status}${schedInfo})</div><div><a href="${data.video_url}" target="_blank" class="underline text-amber-300 font-semibold">▶ Ver en YouTube</a> · <a href="${data.studio_url}" target="_blank" class="underline text-indigo-300 font-semibold">⚙️ Abrir en YouTube Studio</a></div>${thumbInfo}`;
+          successBox.classList.remove("hidden");
+        }
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Error al subir a YouTube: ${err.message}`;
+          errBox.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🚀 Subir a YouTube";
+        }
+      }
+    }
+
+    window.addEventListener("message", (ev) => {
+      if (ev && ev.data && ev.data.type === "yt_oauth_complete") {
+        loadYouTubeAuthStatus();
+        if (!ev.data.ok && ev.data.error) {
+          alert("Aviso OAuth YouTube: " + ev.data.error);
+        }
+      }
+    });
+    setTimeout(() => { loadYouTubeAuthStatus(); }, 300);
 
     function setupVisualizer(audioEl) {
       document.getElementById("visualizerPlaceholder").classList.add("hidden");

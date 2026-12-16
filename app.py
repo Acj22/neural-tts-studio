@@ -15,9 +15,9 @@ from typing import Any, Optional
 import numpy as np
 import requests
 import soundfile as sf
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from kokoro_onnx import Kokoro
 from piper import PiperVoice, SynthesisConfig
@@ -682,6 +682,11 @@ class YouTubeProjectRequest(BaseModel):
     bg_music: str = Field("doc_mystery", description="Música de fondo sin copyright: 'doc_mystery', 'warm_story', 'lofi_chill', 'dark_suspense', 'inspiring_science', 'custom', 'none'")
     bg_music_volume: float = Field(0.14, ge=0.0, le=0.55, description="Volumen de música de fondo (con auto-ducking bajo la voz)")
     custom_music_b64: Optional[str] = Field(None, description="Archivo de música personalizado opcional en base64")
+    title: Optional[str] = Field(None, description="Título SEO del video")
+    seo_description: Optional[str] = Field(None, description="Descripción SEO del video")
+    hashtags: Optional[list[str]] = Field(None, description="Lista de hashtags/etiquetas del guion")
+    pinned_comment: Optional[str] = Field(None, description="Comentario fijado sugerido")
+    chapters: Optional[list[dict[str, Any]]] = Field(None, description="Lista de capítulos del guion")
 
 
 class YouTubeVoicePreviewRequest(BaseModel):
@@ -777,6 +782,27 @@ class RenderVideoRequest(BaseModel):
     fps: int = Field(60, ge=24, le=60, description="Fotogramas por segundo del video (30 o 60 FPS)")
     cinema_mastering: bool = Field(True, description="Acabado Cinema Mastering + Lienzo 2K + Enfoque Inteligente al Sujeto")
     show_progress_bar: bool = Field(True, description="Barra de progreso luminosa minimalista en el borde inferior para Shorts")
+    enable_sfx: bool = Field(True, description="Efectos sonoros sutiles en transiciones, tarjetas e impactos")
+    show_chapter_banners: bool = Field(True, description="Mostrar banners animados de capítulo en videos horizontales 16:9")
+    include_end_screen: bool = Field(True, description="Agregar pantalla final limpia de 6s en videos 16:9")
+
+
+class YouTubeClientConfigRequest(BaseModel):
+    client_secrets_json: Optional[str] = Field(None, description="Contenido JSON de OAuth 2.0 descargado de Google Cloud")
+    client_id: Optional[str] = Field(None, description="Client ID OAuth 2.0")
+    client_secret: Optional[str] = Field(None, description="Client Secret OAuth 2.0")
+
+
+class YouTubeUploadRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=100, description="Título del video en YouTube")
+    description: str = Field("", max_length=5000, description="Descripción y capítulos 00:00")
+    tags: list[str] = Field(default_factory=list, description="Etiquetas para YouTube")
+    category_id: str = Field("27", description="Categoría de YouTube (27=Educación, 28=Ciencia y Tec, 24=Entretenimiento)")
+    privacy_status: str = Field("private", description="'public', 'unlisted' o 'private'")
+    publish_at: Optional[str] = Field(None, description="Fecha/hora local o ISO-8601 para programar publicación")
+    tz_offset_minutes: int = Field(0, description="Diferencia minutos UTC - local (JS getTimezoneOffset)")
+    made_for_kids: bool = Field(False, description="Si el contenido está creado para niños")
+    upload_thumbnail: bool = Field(True, description="Subir también la miniatura/portada HD si existe")
 
 
 def _decode_b64_image(b64_str: str) -> bytes:
@@ -1499,6 +1525,9 @@ def create_youtube_project(req: YouTubeProjectRequest):
         except Exception as exc:
             print(f"Aviso al guardar música personalizada: {exc}")
 
+    from studio.video_quality_extras import compute_project_chapters
+    yt_chapters, yt_chapters_txt = compute_project_chapters(scenes_meta, req.chapters)
+
     project_data = {
         "project_id": project_id,
         "engine": req.engine,
@@ -1518,6 +1547,13 @@ def create_youtube_project(req: YouTubeProjectRequest):
         "camera_effect": req.camera_effect,
         "bg_music": req.bg_music,
         "bg_music_volume": req.bg_music_volume,
+        "title": (req.title or "").strip(),
+        "seo_description": (req.seo_description or "").strip(),
+        "hashtags": req.hashtags or [],
+        "pinned_comment": (req.pinned_comment or "").strip(),
+        "chapters": req.chapters or [],
+        "youtube_chapters": yt_chapters,
+        "youtube_chapters_text": yt_chapters_txt,
         "total_duration_sec": round(current_time_sec, 2),
         "master_audio_url": f"/projects/{project_id}/narracion_completa.wav",
         "srt_url": f"/projects/{project_id}/subtitulos_timestamps.srt",
@@ -2951,12 +2987,19 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             cinema_mastering=req.cinema_mastering,
             show_progress_bar=req.show_progress_bar,
             style_hint=f"{meta.get('style', '')} {meta.get('custom_style_prompt', '')}",
+            enable_sfx=req.enable_sfx,
+            show_chapter_banners=req.show_chapter_banners,
+            include_end_screen=req.include_end_screen,
+            chapters=meta.get("chapters"),
+            project_title=meta.get("title") or "",
         )
 
         # Re-leer project.json fresco bajo lock para NO borrar imágenes que se hayan generado mientras se renderizaba el video
+        from studio.video_quality_extras import compute_project_chapters
         with _get_project_meta_lock(project_id):
             fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
             _sync_project_images_from_disk(proj_dir, fresh_meta)
+            yt_ch, yt_ch_txt = compute_project_chapters(fresh_meta.get("scenes") or [], fresh_meta.get("chapters"))
             fresh_meta["transition"] = req.transition
             fresh_meta["transition_duration"] = req.transition_duration
             fresh_meta["subtitle_style"] = req.subtitle_style
@@ -2966,6 +3009,11 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             fresh_meta["fps"] = req.fps
             fresh_meta["cinema_mastering"] = req.cinema_mastering
             fresh_meta["show_progress_bar"] = req.show_progress_bar
+            fresh_meta["enable_sfx"] = req.enable_sfx
+            fresh_meta["show_chapter_banners"] = req.show_chapter_banners
+            fresh_meta["include_end_screen"] = req.include_end_screen
+            fresh_meta["youtube_chapters"] = yt_ch
+            fresh_meta["youtube_chapters_text"] = yt_ch_txt
             fresh_meta["video_url"] = f"/projects/{project_id}/video_youtube.mp4?t={int(time.time())}"
             create_project_zip(proj_dir, fresh_meta)
             meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -2974,6 +3022,204 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     finally:
         lock.release()
+
+
+@app.post("/api/project/{project_id}/audit-scenes")
+def audit_project_scenes_endpoint(project_id: str):
+    """Audita imágenes faltantes, ritmo lento y desviaciones de estilo en las escenas antes de renderizar."""
+    from studio.video_quality_extras import audit_project_scenes
+
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    return audit_project_scenes(proj_dir, meta)
+
+
+@app.get("/api/project/{project_id}/publish-kit")
+def get_project_publish_kit_endpoint(project_id: str):
+    """Genera el Kit de Publicación listo para YouTube Studio (título, descripción SEO, capítulos 00:00, tags y comentario fijado)."""
+    from studio.video_quality_extras import compute_project_chapters
+
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    scenes = meta.get("scenes") or []
+    _, computed_ch_txt = compute_project_chapters(scenes, meta.get("chapters"))
+    chapters_text = (meta.get("youtube_chapters_text") or computed_ch_txt or "").strip()
+
+    first_line = (scenes[0].get("text") or "").strip() if scenes else ""
+    fallback_title = (first_line[:68].rsplit(" ", 1)[0] + "…") if len(first_line) > 70 else (first_line or "Video de Curiosidades")
+    title = (meta.get("title") or "").strip() or fallback_title
+
+    hashtags = [str(h).strip() for h in (meta.get("hashtags") or []) if str(h).strip()]
+    if not hashtags:
+        hashtags = ["#Curiosidades", "#DatosReales", "#Mexico" if "méxico" in first_line.lower() else "#Ciencia"]
+    if meta.get("aspect_ratio") == "9:16" and "#Shorts" not in hashtags:
+        hashtags.append("#Shorts")
+
+    tags = [h.lstrip("#") for h in hashtags]
+    base_desc = (meta.get("seo_description") or "").strip() or (
+        f"{title}\n\n{first_line}\n\n{' '.join(hashtags)}"
+    )
+    if chapters_text and "00:00" not in base_desc:
+        description = f"{base_desc}\n\n⏱️ Capítulos:\n{chapters_text}".strip()
+    else:
+        description = base_desc
+
+    pinned_comment = (meta.get("pinned_comment") or "").strip() or "¿Ya conocías este dato real? Cuéntame qué tema te gustaría ver en el siguiente video 👇"
+    full_copy_text = (
+        f"📌 TÍTULO:\n{title}\n\n"
+        f"📝 DESCRIPCIÓN + CAPÍTULOS:\n{description}\n\n"
+        f"🏷️ TAGS:\n{', '.join(tags)}\n\n"
+        f"💬 COMENTARIO FIJADO:\n{pinned_comment}"
+    )
+    return {
+        "title": title,
+        "description": description,
+        "chapters_text": chapters_text,
+        "tags": tags,
+        "pinned_comment": pinned_comment,
+        "full_copy_text": full_copy_text,
+    }
+
+
+@app.get("/api/youtube/auth/status")
+def youtube_auth_status_endpoint(request: Request):
+    from studio.youtube_publisher import get_connection_status
+    cb = f"{str(request.base_url).rstrip('/')}/api/youtube/oauth/callback"
+    return get_connection_status(callback_url=cb)
+
+
+@app.post("/api/youtube/auth/config")
+def youtube_auth_config_endpoint(req: YouTubeClientConfigRequest, request: Request):
+    from studio.youtube_publisher import save_client_secrets
+    cb = f"{str(request.base_url).rstrip('/')}/api/youtube/oauth/callback"
+    try:
+        return save_client_secrets(
+            raw_json_str=req.client_secrets_json or "",
+            client_id=req.client_id or "",
+            client_secret=req.client_secret or "",
+            redirect_uri=cb,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/youtube/auth/start")
+def youtube_auth_start_endpoint(request: Request):
+    from studio.youtube_publisher import start_oauth_flow
+    cb = f"{str(request.base_url).rstrip('/')}/api/youtube/oauth/callback"
+    try:
+        auth_url, _ = start_oauth_flow(redirect_uri=cb)
+        return RedirectResponse(url=auth_url)
+    except FileNotFoundError as exc:
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:2rem;'>"
+            f"<h2>Falta configurar credenciales OAuth 2.0 de YouTube</h2><p>{exc}</p>"
+            f"<button onclick='window.close()' style='padding:8px 16px;border-radius:8px;cursor:pointer;'>Cerrar</button></body></html>",
+            status_code=400,
+        )
+
+
+@app.get("/api/youtube/oauth/callback")
+def youtube_oauth_callback_endpoint(request: Request, code: Optional[str] = None, state: str = "", error: Optional[str] = None):
+    from studio.youtube_publisher import finish_oauth_flow
+    if error or not code:
+        msg = error or "Autorización cancelada por el usuario."
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#fecaca;padding:2rem;'>"
+            f"<h3>No se completó la conexión con YouTube</h3><p>{msg}</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({{type:'yt_oauth_complete',ok:false,error:{json.dumps(msg)}}},'*');}}setTimeout(()=>window.close(),1500);</script>"
+            f"</body></html>",
+            status_code=400,
+        )
+
+    cb = f"{str(request.base_url).rstrip('/')}/api/youtube/oauth/callback"
+    try:
+        status = finish_oauth_flow(code=code, state=state, redirect_uri=cb)
+        ch_name = status.get("channel_title") or "Canal conectado"
+        payload_js = json.dumps({"type": "yt_oauth_complete", "ok": True, "channel_title": ch_name})
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#a7f3d0;padding:2rem;'>"
+            f"<h2>✅ Canal conectado: {ch_name}</h2>"
+            f"<p>Ya puedes cerrar esta ventana y volver a AI Video Studio.</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({payload_js},'*');}}setTimeout(()=>window.close(),900);</script>"
+            f"</body></html>"
+        )
+    except Exception as exc:
+        err_js = json.dumps({"type": "yt_oauth_complete", "ok": False, "error": str(exc)})
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#fecaca;padding:2rem;'>"
+            f"<h3>Error al conectar YouTube</h3><p>{exc}</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({err_js},'*');}}</script></body></html>",
+            status_code=400,
+        )
+
+
+@app.post("/api/youtube/auth/disconnect")
+def youtube_auth_disconnect_endpoint():
+    from studio.youtube_publisher import disconnect_youtube
+    disconnect_youtube()
+    return {"connected": False}
+
+
+@app.post("/api/project/{project_id}/youtube/upload")
+def upload_project_to_youtube_endpoint(project_id: str, req: YouTubeUploadRequest):
+    """Sube el video .MP4 renderizado y su miniatura directamente a YouTube (publicar ahora o programar)."""
+    from studio.youtube_publisher import upload_project_video_to_youtube
+
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    video_path = proj_dir / "video_youtube.mp4"
+    if not video_path.exists():
+        raise HTTPException(status_code=400, detail="Primero renderiza el video (.MP4) antes de subirlo a YouTube.")
+
+    thumb_path: Optional[Path] = None
+    if req.upload_thumbnail:
+        is_short = meta.get("aspect_ratio") == "9:16"
+        cand_names = (
+            ("portada_ia_gemini.png", "portada_short_1080x1920.png", "miniatura_youtube_1280x720.png")
+            if is_short
+            else ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png", "portada_short_1080x1920.png")
+        )
+        for cname in cand_names:
+            cp = proj_dir / cname
+            if cp.exists() and cp.stat().st_size > 1024:
+                thumb_path = cp
+                break
+
+    try:
+        res = upload_project_video_to_youtube(
+            video_path=video_path,
+            title=req.title,
+            description=req.description,
+            tags=req.tags,
+            category_id=req.category_id,
+            privacy_status=req.privacy_status,
+            publish_at=req.publish_at,
+            tz_offset_minutes=req.tz_offset_minutes,
+            made_for_kids=req.made_for_kids,
+            thumbnail_path=thumb_path,
+        )
+    except (ValueError, PermissionError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error subiendo a YouTube: {exc}") from exc
+
+    with _get_project_meta_lock(project_id):
+        fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        fresh_meta["youtube_upload"] = res
+        meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return res
 
 
 @app.get("/api/project/{project_id}/zip")
