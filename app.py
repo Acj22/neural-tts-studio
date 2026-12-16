@@ -1509,13 +1509,18 @@ def create_youtube_project(req: YouTubeProjectRequest):
     srt_path = proj_dir / "subtitulos_timestamps.srt"
     srt_path.write_text(srt_content, encoding="utf-8")
 
-    # PASO 2: Con base en cada Timestamp y lo que dice la voz en ese instante,
-    # traducir y construir el prompt visual alusivo para cada escena
+    # PASO 2: Extraer Biblia Visual del guion completo y generar storyboard literal por escena
+    visual_bible = video_pipeline.extract_video_visual_bible(
+        [sc["text"] for sc in scenes_meta],
+        style_key=req.style,
+        custom_style_prompt=req.custom_style_prompt,
+    )
     populate_timestamp_visual_prompts(
         scenes_meta=scenes_meta,
         style_key=req.style,
         custom_style_prompt=req.custom_style_prompt,
         ref_style_descriptor=ref_style_descriptor,
+        visual_bible=visual_bible,
     )
 
     if req.custom_music_b64:
@@ -1539,6 +1544,7 @@ def create_youtube_project(req: YouTubeProjectRequest):
         "seed": random.randint(1000, 9_999_999),
         "custom_style_prompt": req.custom_style_prompt or "",
         "ref_style_descriptor": ref_style_descriptor or "",
+        "visual_bible": visual_bible,
         "reference_image_url": ref_image_url,
         "color_match_strength": req.color_match_strength,
         "transition": req.transition,
@@ -1951,19 +1957,26 @@ def update_single_scene_text_endpoint(project_id: str, scene_index: int, req: Up
         wen = min(new_dur_sec, max(wst + 0.035, float(wt["end"]) - lead_trim_sec + (pre_pause_s if pre_pause_s > 0.01 else 0.0)))
         final_word_timings.append({"word": wt["word"], "start": round(wst, 4), "end": round(wen, 4)})
 
-    # 2. Actualizar prompt visual de esa escena si se pidió refresh_prompt
+    # 2. Actualizar prompt visual literal de esa escena si se pidió refresh_prompt
     new_translated_en: Optional[str] = None
     if req.refresh_prompt:
-        sb_single = video_pipeline._generate_storyboard_descriptions_with_gemini_llm(
-            [new_text],
+        prev_txt = ""
+        next_txt = ""
+        for pos, s_item in enumerate(scenes):
+            if int(s_item.get("index", 0)) == scene_index:
+                prev_txt = scenes[pos - 1].get("text", "") if pos > 0 else ""
+                next_txt = scenes[pos + 1].get("text", "") if pos + 1 < len(scenes) else ""
+                break
+        lit_tr, _ = video_pipeline.generate_single_scene_literal_prompt(
+            scene_text=new_text,
+            prev_text=prev_txt,
+            next_text=next_txt,
+            visual_bible=meta.get("visual_bible"),
             style_key=style_key,
             custom_style_prompt=custom_style,
             ref_style_descriptor=ref_desc,
         )
-        if sb_single and len(sb_single) == 1:
-            new_translated_en = sb_single[0]
-        else:
-            new_translated_en = video_pipeline.translate_es_to_en(new_text)
+        new_translated_en = lit_tr
 
     # 3. Recomponer narracion_completa.wav desde los WAV individuales y recalcular timestamps bajo lock
     cache_bust = int(time.time())
@@ -2243,6 +2256,8 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
         target_scene["variation"] = new_variation
         scene_seed = base_seed + (scene_index * 137) + 7919 * new_variation
         prompt_to_use = target_scene["image_prompt"]
+        narration_to_use = target_scene.get("text") or ""
+        vb_summary = video_pipeline.format_visual_bible_summary(meta.get("visual_bible"))
         width_to_use = meta["width"]
         height_to_use = meta["height"]
 
@@ -2257,6 +2272,8 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
             seed=scene_seed,
             reference_image_path=ref_img_path if ref_img_path.exists() else None,
             color_match_strength=strength,
+            narration_es=narration_to_use,
+            visual_bible_summary=vb_summary,
         )
         if not tmp_dest_img.exists() or tmp_dest_img.stat().st_size <= 512:
             raise RuntimeError("El archivo de imagen generado está vacío.")
@@ -2279,6 +2296,7 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
                 sc["image_prompt"] = prompt_to_use
                 sc["variation"] = new_variation
                 sc["image_url"] = f"/projects/{project_id}/images/scene_{scene_index:03d}.png?t={int(time.time())}"
+                sc.pop("visual_audit", None)
                 updated_scene = sc
                 break
         meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3064,6 +3082,179 @@ def audit_project_scenes_endpoint(project_id: str):
         raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     return audit_project_scenes(proj_dir, meta)
+
+
+class VisualAlignmentAuditRequest(BaseModel):
+    scene_indices: Optional[list[int]] = Field(None, description="Opcional: índices de escenas específicos a auditar")
+
+
+@app.post("/api/project/{project_id}/scene/{scene_index}/refresh-prompt")
+def refresh_single_scene_prompt_endpoint(project_id: str, scene_index: int):
+    """Reconstruye un prompt 100% literal y detallado para una escena usando la Biblia Visual del proyecto."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    with _get_project_meta_lock(project_id):
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        scenes = meta.get("scenes") or []
+        pos = next((i for i, s in enumerate(scenes) if int(s.get("index", 0)) == scene_index), None)
+        if pos is None:
+            raise HTTPException(status_code=404, detail="Escena no encontrada.")
+        visual_bible = meta.get("visual_bible")
+        if not visual_bible and len(scenes) >= 2:
+            visual_bible = video_pipeline.extract_video_visual_bible(
+                [s.get("text", "") for s in scenes],
+                style_key=meta.get("style", "cinematic"),
+                custom_style_prompt=meta.get("custom_style_prompt"),
+            )
+            meta["visual_bible"] = visual_bible
+        sc = scenes[pos]
+        prev_txt = scenes[pos - 1].get("text", "") if pos > 0 else ""
+        next_txt = scenes[pos + 1].get("text", "") if pos + 1 < len(scenes) else ""
+        style_key = meta.get("style", "cinematic")
+        custom_style = meta.get("custom_style_prompt") or ""
+        ref_desc = meta.get("ref_style_descriptor") or ""
+
+    vis_en, full_prompt = video_pipeline.generate_single_scene_literal_prompt(
+        scene_text=sc.get("text", ""),
+        prev_text=prev_txt,
+        next_text=next_txt,
+        visual_bible=visual_bible,
+        style_key=style_key,
+        custom_style_prompt=custom_style,
+        ref_style_descriptor=ref_desc,
+    )
+
+    with _get_project_meta_lock(project_id):
+        fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if visual_bible:
+            fresh_meta["visual_bible"] = visual_bible
+        updated_sc = None
+        for item in fresh_meta.get("scenes", []):
+            if int(item.get("index", 0)) == scene_index:
+                item["translated_en"] = vis_en
+                item["image_prompt"] = full_prompt
+                item.pop("visual_audit", None)
+                updated_sc = item
+                break
+        meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {
+            "scene_index": scene_index,
+            "translated_en": vis_en,
+            "image_prompt": full_prompt,
+            "visual_bible": fresh_meta.get("visual_bible") or {},
+            "scene": updated_sc,
+        }
+
+
+@app.post("/api/project/{project_id}/audit-visual-alignment")
+def audit_visual_alignment_endpoint(project_id: str, req: Optional[VisualAlignmentAuditRequest] = None):
+    """Usa Gemini Pro Vision para verificar escena por escena si cada imagen coincide 100% con lo que dice el narrador."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    scenes = meta.get("scenes") or []
+    visual_bible = meta.get("visual_bible")
+    style_key = meta.get("style", "cinematic")
+    custom_style = meta.get("custom_style_prompt") or ""
+    ref_desc = meta.get("ref_style_descriptor") or ""
+    vb_summary = video_pipeline.format_visual_bible_summary(visual_bible)
+
+    wanted = set(int(x) for x in req.scene_indices) if (req and req.scene_indices) else None
+    results: list[dict[str, Any]] = []
+    audits_by_idx: dict[int, dict[str, Any]] = {}
+
+    for sc in scenes:
+        idx = int(sc.get("index", 0))
+        if wanted is not None and idx not in wanted:
+            continue
+        img_path = proj_dir / "images" / f"scene_{idx:03d}.png"
+        if not img_path.exists() or img_path.stat().st_size <= 512:
+            continue
+
+        res = video_pipeline.audit_scene_image_alignment_with_gemini_pro(
+            image_path=img_path,
+            narration_es=sc.get("text", ""),
+            current_prompt=sc.get("image_prompt", ""),
+            visual_bible=visual_bible,
+            custom_style_prompt=custom_style,
+        )
+        if res.get("auth_error"):
+            raise HTTPException(status_code=503, detail=res.get("error") or "Sesión de Gemini Pro expirada.")
+
+        if res.get("error"):
+            entry = {
+                "scene_index": idx,
+                "match_score": 0,
+                "aligned": False,
+                "style_consistent": True,
+                "has_unwanted_text": False,
+                "reason_es": res["error"],
+                "improved_scene_en": "",
+                "improved_full_prompt": "",
+                "error": res["error"],
+            }
+            results.append(entry)
+            continue
+
+        improved_en = (res.get("improved_scene_en") or "").strip()
+        improved_full = ""
+        if not res.get("aligned") and improved_en:
+            improved_full = build_scene_prompt(
+                scene_text=sc.get("text", ""),
+                style_key=style_key,
+                custom_style_prompt=custom_style,
+                ref_style_descriptor=ref_desc,
+                translated_en=improved_en,
+                global_context_en=vb_summary or None,
+            )
+        entry = {
+            "scene_index": idx,
+            "match_score": res["match_score"],
+            "aligned": bool(res["aligned"]),
+            "style_consistent": bool(res["style_consistent"]),
+            "has_unwanted_text": bool(res["has_unwanted_text"]),
+            "reason_es": res.get("reason_es", ""),
+            "improved_scene_en": improved_en,
+            "improved_full_prompt": improved_full,
+        }
+        results.append(entry)
+        audits_by_idx[idx] = {
+            "match_score": entry["match_score"],
+            "aligned": entry["aligned"],
+            "style_consistent": entry["style_consistent"],
+            "has_unwanted_text": entry["has_unwanted_text"],
+            "reason_es": entry["reason_es"],
+            "improved_scene_en": improved_en,
+            "improved_full_prompt": improved_full,
+        }
+
+    if not results:
+        raise HTTPException(status_code=400, detail="Genera al menos una imagen de escena antes de auditar coincidencia visual.")
+
+    if audits_by_idx:
+        with _get_project_meta_lock(project_id):
+            fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            for item in fresh_meta.get("scenes", []):
+                i_idx = int(item.get("index", 0))
+                if i_idx in audits_by_idx:
+                    item["visual_audit"] = audits_by_idx[i_idx]
+            meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    scored = [r["match_score"] for r in results if not r.get("error")]
+    avg_score = int(round(sum(scored) / max(1, len(scored)))) if scored else 0
+    misaligned_count = sum(1 for r in results if not r.get("aligned"))
+    return {
+        "average_score": avg_score,
+        "total_checked": len(results),
+        "misaligned_count": misaligned_count,
+        "results": results,
+    }
 
 
 @app.get("/api/project/{project_id}/publish-kit")

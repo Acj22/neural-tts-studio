@@ -816,98 +816,266 @@ def generate_free_llm_text(
     return txt
 
 
+def _parse_json_object_safe(raw_text: Optional[str]) -> Optional[dict[str, Any]]:
+    """Extrae un diccionario JSON tolerante desde respuestas LLM envueltas o con texto extra."""
+    if not raw_text:
+        return None
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw_text).strip(), flags=re.DOTALL).strip()
+    try:
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if m:
+            try:
+                parsed2 = json.loads(m.group(0))
+                return parsed2 if isinstance(parsed2, dict) else None
+            except Exception:
+                return None
+    return None
+
+
+def extract_video_visual_bible(
+    spanish_texts: list[str],
+    style_key: str = "cinematic",
+    custom_style_prompt: Optional[str] = None,
+) -> dict[str, Any]:
+    """Analiza el guion completo una sola vez para fijar la Biblia Visual del video:
+    sujeto protagonista, entorno base, vestuario/accesorios del personaje y paleta,
+    evitando que frases con pronombres ('esto', 'allí abajo') dibujen escenas genéricas."""
+    joined = "\n".join(t.strip() for t in (spanish_texts or []) if str(t or "").strip())
+    if len(joined) < 20:
+        return {}
+
+    style_context = (custom_style_prompt or STYLE_PRESETS.get(style_key, "")).strip()[:220]
+    sys_p = (
+        "You are a Visual Continuity Director for 2D educational explainer videos. "
+        "Always return strictly valid JSON."
+    )
+    user_p = (
+        f"Visual Art Style: {style_context}\n\n"
+        f"FULL SPANISH SCRIPT:\n{joined[:2800]}\n\n"
+        "Extract a concise English Visual Bible so every single scene stays 100% faithful to the exact topic, country/location, species, organ, or historical setting.\n"
+        "Return ONLY valid JSON with these keys:\n"
+        "{\n"
+        '  "main_subject": "Specific physical subject or creature or organ (e.g. translucent blind cave catfish with long whiskers, or human stomach lining)",\n'
+        '  "base_environment": "Specific recurring setting (e.g. dark limestone underwater cavern in Agua Blanca, Tabasco, Mexico)",\n'
+        '  "character_outfit": "Recurring costume/props for the white stickman narrator if applicable (e.g. white stickman explorer wearing a yellow cave helmet with headlamp)",\n'
+        '  "key_props": ["prop 1", "prop 2", "prop 3"],\n'
+        '  "color_palette": "3-5 dominant colors matching the mood"\n'
+        "}"
+    )
+    raw, _ = generate_free_llm_text_with_meta(
+        user_prompt=user_p,
+        system_prompt=sys_p,
+        json_mode=True,
+        temperature=0.25,
+        timeout_sec=28,
+        max_output_tokens=900,
+    )
+    parsed = _parse_json_object_safe(raw)
+    if not parsed:
+        return {}
+
+    key_props = parsed.get("key_props")
+    if isinstance(key_props, list):
+        props_clean = [str(p).strip() for p in key_props if str(p).strip()][:5]
+    elif isinstance(key_props, str):
+        props_clean = [p.strip() for p in key_props.split(",") if p.strip()][:5]
+    else:
+        props_clean = []
+
+    return {
+        "main_subject": str(parsed.get("main_subject") or "").strip()[:180],
+        "base_environment": str(parsed.get("base_environment") or "").strip()[:180],
+        "character_outfit": str(parsed.get("character_outfit") or "").strip()[:160],
+        "key_props": props_clean,
+        "color_palette": str(parsed.get("color_palette") or "").strip()[:120],
+    }
+
+
+def format_visual_bible_summary(visual_bible: Optional[dict[str, Any]]) -> str:
+    """Convierte la Biblia Visual a una línea compacta para continuidad entre escenas."""
+    if not isinstance(visual_bible, dict) or not visual_bible:
+        return ""
+    parts: list[str] = []
+    if visual_bible.get("main_subject"):
+        parts.append(f"Subject: {visual_bible['main_subject']}")
+    if visual_bible.get("base_environment"):
+        parts.append(f"Setting: {visual_bible['base_environment']}")
+    if visual_bible.get("character_outfit"):
+        parts.append(f"Character outfit: {visual_bible['character_outfit']}")
+    props = visual_bible.get("key_props")
+    if isinstance(props, list) and props:
+        parts.append(f"Key props: {', '.join(str(p) for p in props[:4])}")
+    return " | ".join(parts).strip()
+
+
+def _normalize_stickman_cue(text_en: str, is_stickman: bool) -> str:
+    if not is_stickman:
+        return text_en
+    low_i = (text_en or "").lower()
+    if any(tok in low_i for tok in ("stickman", "stick-figure", "stick figure")):
+        return text_en
+    patched = re.sub(r"\bthe explorer\b", "the white stickman explorer", text_en, flags=re.IGNORECASE)
+    patched = re.sub(r"\bthe presenter\b", "the white stickman presenter", patched, flags=re.IGNORECASE)
+    patched = re.sub(r"\bthe scientist\b", "the white stickman scientist", patched, flags=re.IGNORECASE)
+    patched = re.sub(r"\bthe character\b", "the white stickman character", patched, flags=re.IGNORECASE)
+    if not any(tok in patched.lower() for tok in ("stickman", "stick-figure", "stick figure")):
+        patched = f"Minimalist 2D white stickman scene: {patched}"
+    return patched
+
+
 def _generate_storyboard_descriptions_with_gemini_llm(
     spanish_texts: list[str],
     style_key: str = "cinematic",
     custom_style_prompt: Optional[str] = None,
     ref_style_descriptor: Optional[str] = None,
+    visual_bible: Optional[dict[str, Any]] = None,
 ) -> Optional[list[str]]:
-    """Usa la cadena triple de IA gratuita como Director de Storyboard para convertir cada oración del guion
-    en una composición visual icónica en inglés, respetando el personaje/estilo maestro (ej. Stickman)
-    y alternando planos cinematográficos."""
+    """Usa el motor IA prioritario (Gemini Pro) como Director de Storyboard en lotes de 8 escenas
+    con Biblia Visual fija, resolución de pronombres, plano cinematográfico intencional y 35-55 palabras visuales."""
     if not spanish_texts:
         return None
 
     char_rule, _ = _detect_recurring_character_brief(style_key, custom_style_prompt, ref_style_descriptor)
     style_context = (custom_style_prompt or STYLE_PRESETS.get(style_key, "")).strip()[:240]
     is_stickman = any(k in style_context.lower() for k in ("stickman", "stick figure", "stick-figure", "white stick"))
+    vb_summary = format_visual_bible_summary(visual_bible)
 
     results: list[str] = []
-    batch_size = 20
+    batch_size = 8
 
     for start_idx in range(0, len(spanish_texts), batch_size):
         batch = spanish_texts[start_idx : start_idx + batch_size]
         numbered = "\n".join(f"{i + 1}. {txt}" for i, txt in enumerate(batch))
+        prev_scene_ctx = results[-1] if results else ""
+
         sys_p = (
-            "You are a world-class YouTube Storyboard Director (like Kurzgesagt / Paint Explainer / MinuteEarth) "
-            "designing high-retention visual scenes. Always output valid JSON."
+            "You are an elite YouTube Storyboard Director (Kurzgesagt / Paint Explainer / MinuteEarth) "
+            "converting Spanish narration into 100% literal, unmistakable 2D visual scenes. Always output valid JSON."
         )
         user_p = (
             f"Visual Art Style Context: {style_context}\n"
+            f"{('VIDEO VISUAL BIBLE (MUST STAY CONSISTENT ACROSS ALL SCENES): ' + vb_summary + chr(10)) if vb_summary else ''}"
+            f"{('PREVIOUS SCENE CONTEXT: ' + prev_scene_ctx[:220] + chr(10)) if prev_scene_ctx else ''}"
             f"{char_rule + chr(10) if char_rule else ''}"
-            f"Below are {len(batch)} consecutive Spanish narration lines from a script.\n"
-            "For EACH numbered line, design ONE unmistakable, dynamic visual scene (20 to 32 English words max) that directly illustrates the exact point being spoken.\n"
-            "CRITICAL RULES FOR IMAGE GENERATORS:\n"
-            "1. Put the MAIN PHYSICAL SUBJECT or ICONIC PROP front and center in full view.\n"
-            "2. VARY CAMERA ANGLES across consecutive scenes so two adjacent scenes NEVER look repetitive (alternate between: monumental wide shot with tiny character for scale, medium character reaction/action shot, cross-section cutaway diagram, top-down aerial view, or dramatic low-angle close-up).\n"
-            "3. NEVER use confusing abstract metaphors AND NEVER ask for red 'X' marks, checkmarks, UI icons, written words, text labels, letters, or numbers.\n"
-            f'Return ONLY a JSON object with key "scenes" containing an array of {len(batch)} English strings in the exact same order:\n'
-            '{"scenes": ["scene 1...", "scene 2..."]}\n\n'
+            f"Below are {len(batch)} consecutive Spanish narration lines (numbered 1 to {len(batch)}).\n"
+            "For EACH numbered line, design ONE concrete, unmistakable visual scene (35 to 55 English words) directly illustrating the EXACT meaning spoken.\n"
+            "CRITICAL FIDELITY RULES:\n"
+            "1. FORMULA PER SCENE: [Intentional camera shot] + [Stickman character pose/facial emotion] + [Literal physical subject/analogy matching the spoken line] + [Background setting from the Visual Bible].\n"
+            "2. RESOLVE ALL PRONOUNS & ABSTRACT IDEAS: Never write vague things like 'it', 'this', 'down there', or 'energy'. Replace them with the concrete physical subject (e.g., if line talks about saving energy, show a low glowing battery beside dark unlit eyes; if about sound/water vibrations, show concentric glowing ripples hitting sensory whiskers).\n"
+            "3. CHOOSE FRAMING BY LINE TYPE: Use cross-section cutaway diagram for internal biology/mechanisms; side-by-side scale comparison (WITHOUT written numbers) for stats/sizes; monumental wide shot with tiny stickman for landmarks/nature; dramatic close-up or expressive action shot for hooks/twists.\n"
+            "4. ZERO TEXT: NEVER request words, labels, letters, numbers, captions, red X marks, or checkmarks.\n"
+            f'Return ONLY valid JSON: {{"scenes": [{{"index": 1, "visual": "..."}}, ... {{"index": {len(batch)}, "visual": "..."}}]}}\n\n'
             f"{numbered}"
         )
 
-        raw_reply = generate_free_llm_text(
+        raw_reply, _ = generate_free_llm_text_with_meta(
             user_prompt=user_p,
             system_prompt=sys_p,
             json_mode=True,
-            temperature=0.32,
-            timeout_sec=28,
+            temperature=0.30,
+            timeout_sec=34,
+            max_output_tokens=2600,
         )
         if not raw_reply:
             return None
 
         cand_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_reply.strip(), flags=re.DOTALL).strip()
-        batch_out: Optional[list[str]] = None
+        indexed_map: dict[int, str] = {}
         try:
-            parsed = json.loads(cand_text)
-            if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list):
-                arr = parsed["scenes"]
-            elif isinstance(parsed, list):
-                arr = parsed
-            else:
-                arr = []
-            if len(arr) == len(batch):
-                batch_out = [str(item).strip() for item in arr]
+            parsed = _parse_json_object_safe(cand_text)
+            arr = parsed.get("scenes") if isinstance(parsed, dict) else None
+            if arr is None:
+                m_arr = re.search(r"\[[\s\S]*\]", cand_text)
+                if m_arr:
+                    arr = json.loads(m_arr.group(0))
+            if isinstance(arr, list):
+                for pos, item in enumerate(arr, start=1):
+                    if isinstance(item, dict):
+                        try:
+                            idx_val = int(item.get("index") or pos)
+                        except Exception:
+                            idx_val = pos
+                        vis_txt = str(item.get("visual") or item.get("scene") or item.get("description") or "").strip()
+                        if 1 <= idx_val <= len(batch) and vis_txt:
+                            indexed_map[idx_val] = vis_txt
+                    elif isinstance(item, str) and item.strip() and 1 <= pos <= len(batch):
+                        indexed_map[pos] = item.strip()
         except Exception:
-            # Intentar extraer array JSON si vino envuelto en texto extra
-            m_arr = re.search(r"\[[\s\S]*\]", cand_text)
-            if m_arr:
-                try:
-                    arr2 = json.loads(m_arr.group(0))
-                    if isinstance(arr2, list) and len(arr2) == len(batch):
-                        batch_out = [str(item).strip() for item in arr2]
-                except Exception:
-                    batch_out = None
+            indexed_map = {}
 
-        if not batch_out:
+        if len(indexed_map) < max(1, (len(batch) + 1) // 2):
             return None
-        if is_stickman:
-            normalized_batch: list[str] = []
-            for item in batch_out:
-                low_i = item.lower()
-                if not any(tok in low_i for tok in ("stickman", "stick-figure", "stick figure")):
-                    patched = re.sub(r"\bthe explorer\b", "the white stickman explorer", item, flags=re.IGNORECASE)
-                    patched = re.sub(r"\bthe presenter\b", "the white stickman presenter", patched, flags=re.IGNORECASE)
-                    patched = re.sub(r"\bthe character\b", "the white stickman character", patched, flags=re.IGNORECASE)
-                    if not any(tok in patched.lower() for tok in ("stickman", "stick-figure", "stick figure")):
-                        patched = f"Minimalist 2D white stickman scene: {patched}"
-                    normalized_batch.append(patched)
-                else:
-                    normalized_batch.append(item)
-            batch_out = normalized_batch
+
+        batch_out: list[str] = []
+        for idx_1, orig_es in enumerate(batch, start=1):
+            vis_desc = indexed_map.get(idx_1)
+            if not vis_desc:
+                tr_fb = translate_es_to_en(orig_es)
+                vis_desc = f"{tr_fb.rstrip('.')}. ({vb_summary})" if vb_summary else tr_fb
+            batch_out.append(_normalize_stickman_cue(vis_desc, is_stickman))
+
         results.extend(batch_out)
 
     return results
+
+
+def generate_single_scene_literal_prompt(
+    scene_text: str,
+    prev_text: str = "",
+    next_text: str = "",
+    visual_bible: Optional[dict[str, Any]] = None,
+    style_key: str = "cinematic",
+    custom_style_prompt: Optional[str] = None,
+    ref_style_descriptor: Optional[str] = None,
+) -> tuple[str, str]:
+    """Reconstruye un prompt visual 100% literal y detallado (35-55 palabras) para una sola escena,
+    resolviendo pronombres con la Biblia Visual y las escenas vecinas."""
+    style_context = (custom_style_prompt or STYLE_PRESETS.get(style_key, "")).strip()[:240]
+    is_stickman = any(k in style_context.lower() for k in ("stickman", "stick figure", "stick-figure", "white stick"))
+    vb_summary = format_visual_bible_summary(visual_bible)
+
+    sys_p = (
+        "You are an elite 2D YouTube Storyboard Director converting one Spanish narration line "
+        "into a crystal-clear 35-55 word English visual scene. Always return valid JSON."
+    )
+    user_p = (
+        f"Visual Art Style: {style_context}\n"
+        f"{('VISUAL BIBLE: ' + vb_summary + chr(10)) if vb_summary else ''}"
+        f"{('PREVIOUS LINE (context only): ' + prev_text + chr(10)) if prev_text else ''}"
+        f"TARGET NARRATION LINE TO ILLUSTRATE LITERALLY: {scene_text}\n"
+        f"{('NEXT LINE (context only): ' + next_text + chr(10)) if next_text else ''}\n"
+        "Write ONE vivid visual scene (35 to 55 English words) with: [camera shot] + [character action/emotion] + "
+        "[exact physical object/analogy of the target line] + [consistent setting]. Resolve pronouns into real objects. NO text or letters.\n"
+        'Return ONLY JSON: {"visual": "..."}'
+    )
+    raw, _ = generate_free_llm_text_with_meta(
+        user_prompt=user_p,
+        system_prompt=sys_p,
+        json_mode=True,
+        temperature=0.30,
+        timeout_sec=28,
+        max_output_tokens=500,
+    )
+    parsed = _parse_json_object_safe(raw)
+    vis_en = str((parsed or {}).get("visual") or "").strip() if parsed else ""
+    if not vis_en:
+        vis_en = translate_es_to_en(scene_text)
+        if vb_summary:
+            vis_en = f"{vis_en.rstrip('.')}. ({vb_summary})"
+    vis_en = _normalize_stickman_cue(vis_en, is_stickman)
+
+    full_prompt = build_scene_prompt(
+        scene_text=scene_text,
+        style_key=style_key,
+        custom_style_prompt=custom_style_prompt,
+        ref_style_descriptor=ref_style_descriptor,
+        translated_en=vis_en,
+        global_context_en=vb_summary or None,
+    )
+    return vis_en, full_prompt
 
 
 def _sanitize_text_triggers(english_text: str) -> str:
@@ -1052,18 +1220,27 @@ def populate_timestamp_visual_prompts(
     style_key: str = "cinematic",
     custom_style_prompt: Optional[str] = None,
     ref_style_descriptor: Optional[str] = None,
+    visual_bible: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
     """Una vez calculados los timestamps exactos de la narración:
-    1. Si hay clave gratuita de Google AI Studio, usa Gemini 3.1 Flash como Director de Storyboard consciente
-       del Estilo/Personaje Maestro (ej. Stickman) para diseñar composiciones variadas y fieles al guion.
-    2. Si no hay clave Gemini, traduce en paralelo y aplica expansión visual + ancla de personaje si aplica."""
+    1. Usa Biblia Visual fija + Director de Storyboard en lotes de 8 con Gemini Pro para diseñar
+       escenas literales y fieles al estilo maestro (ej. Stickman 2D).
+    2. Como último recurso si la IA falla, traduce en paralelo conservando contexto de Biblia Visual."""
     texts_es = [sc["text"] for sc in scenes_meta]
+    if visual_bible is None and len(texts_es) >= 2:
+        visual_bible = extract_video_visual_bible(
+            texts_es,
+            style_key=style_key,
+            custom_style_prompt=custom_style_prompt,
+        )
+
     _, fallback_char_cue = _detect_recurring_character_brief(style_key, custom_style_prompt, ref_style_descriptor)
     gemini_scenes_en = _generate_storyboard_descriptions_with_gemini_llm(
         texts_es,
         style_key=style_key,
         custom_style_prompt=custom_style_prompt,
         ref_style_descriptor=ref_style_descriptor,
+        visual_bible=visual_bible,
     )
     if gemini_scenes_en and len(gemini_scenes_en) == len(texts_es):
         translations_en = gemini_scenes_en
@@ -1079,7 +1256,7 @@ def populate_timestamp_visual_prompts(
                     enriched_en.append(tr)
             translations_en = enriched_en
 
-    global_context_en = _extract_visual_setting_anchor(translations_en)
+    global_context_en = format_visual_bible_summary(visual_bible) or _extract_visual_setting_anchor(translations_en)
 
     total = len(scenes_meta)
     for i, (sc, tr_en) in enumerate(zip(scenes_meta, translations_en)):
@@ -1753,9 +1930,14 @@ async def _download_gemini_generated_image(
     return None, f"Error downloading image: {last_status or 'unknown'} ({last_err})"
 
 
-def _format_gemini_pro_image_prompts(prompt: str, aspect_str: str) -> tuple[str, str]:
-    """Construye el prompt principal y el de reintento colocando SIEMPRE el estilo primero
-    y reforzando el bloqueo anti-fotorrealismo cuando el estilo es 2D / stickman / cartoon."""
+def _format_gemini_pro_image_prompts(
+    prompt: str,
+    aspect_str: str,
+    narration_es: Optional[str] = None,
+    visual_bible_summary: Optional[str] = None,
+) -> tuple[str, str]:
+    """Construye el prompt dual colocando SIEMPRE el estilo 2D primero (con bloqueo anti-fotorrealismo),
+    seguido de continuidad visual, composición exacta y la intención literal del narrador."""
     if "STYLE:" in prompt:
         raw_scene_p, raw_style_p = prompt.split("STYLE:", 1)
         scene_part = raw_scene_p.replace("SCENE TO DRAW:", "").strip().rstrip(".")
@@ -1777,23 +1959,38 @@ def _format_gemini_pro_image_prompts(prompt: str, aspect_str: str) -> tuple[str,
         if is_2d_style
         else ""
     )
+    clean_nar = re.sub(r'["«»\n\r]+', " ", (narration_es or "").strip())
+    clean_nar = re.sub(r"\s{2,}", " ", clean_nar).strip()[:280]
+    clean_vb = (visual_bible_summary or "").strip()[:240]
+
+    continuity_line = f"\nSTORY CONTINUITY: {clean_vb}" if clean_vb else ""
+    intent_line = (
+        f'\nNARRATOR INTENT TO ILLUSTRATE VISUALLY (DO NOT render any of these words as text — draw the exact visual meaning): "{clean_nar}"'
+        if clean_nar
+        else ""
+    )
+
     if style_part:
         detail_cue = "clean composition" if is_2d_style else "rich details"
         full_prompt = (
             f"Generate an image ({aspect_str}) using your image generation tool.\n"
-            f"STRICT VISUAL STYLE (MUST FOLLOW): {style_part}{anti_photo_guard}\n"
+            f"STRICT VISUAL STYLE (MUST FOLLOW): {style_part}{anti_photo_guard}"
+            f"{continuity_line}\n"
             f"SCENE TO DRAW ({detail_cue}, no text, no letters, no watermark): {scene_part}"
+            f"{intent_line}"
         )
+        retry_vb = f" Continuity: {clean_vb}." if clean_vb else ""
+        retry_intent = f' Exact spoken meaning to depict visually (no text): "{clean_nar}".' if clean_nar else ""
         retry_prompt = (
             f"Generate an image using your image generation tool ({aspect_str}). "
-            f"STRICT ART STYLE: {style_part}.{anti_photo_guard} "
-            f"SCENE: {scene_part}. No text, no watermark."
+            f"STRICT ART STYLE: {style_part}.{anti_photo_guard}{retry_vb} "
+            f"SCENE: {scene_part}.{retry_intent} No text, no watermark."
         )
     else:
         full_prompt = (
             f"Generate a high-quality image ({aspect_str}) using your image generation tool. "
             f"Depict the following scene with rich details, no text, no letters, no watermark:\n\n"
-            f"{prompt}"
+            f"{prompt}{continuity_line}{intent_line}"
         )
         retry_prompt = (
             f"Generate an image using your image generation tool ({aspect_str}): {scene_part}. "
@@ -1954,11 +2151,18 @@ def _generate_with_gemini_pro_web(
     width: int,
     height: int,
     reference_image_path: Optional[Path] = None,
+    narration_es: Optional[str] = None,
+    visual_bible_summary: Optional[str] = None,
 ) -> tuple[Optional[Image.Image], str]:
     """Usa directamente la suscripción de Gemini Pro (gemini.google.com) del usuario mediante gemini-webapi
     para generar ilustraciones con Nano Banana / Imagen 3 sin pagar API adicional."""
     aspect_str = "16:9 widescreen horizontal landscape" if width >= height else "9:16 vertical portrait"
-    full_prompt, retry_prompt = _format_gemini_pro_image_prompts(prompt, aspect_str)
+    full_prompt, retry_prompt = _format_gemini_pro_image_prompts(
+        prompt,
+        aspect_str,
+        narration_es=narration_es,
+        visual_bible_summary=visual_bible_summary,
+    )
     return _run_gemini_pro_image_prompts(full_prompt, retry_prompt, reference_image_path)
 
 
@@ -2160,13 +2364,22 @@ def generate_image_for_scene(
     seed: Optional[int] = None,
     reference_image_path: Optional[Path] = None,
     color_match_strength: float = 0.45,
+    narration_es: Optional[str] = None,
+    visual_bible_summary: Optional[str] = None,
 ) -> Path:
     """Genera la imagen de una escena EXCLUSIVAMENTE con tu suscripción de Gemini Pro
     (sin respaldos a Pollinations, Hugging Face, MagicStudio ni otros motores para no mezclar estilos)."""
     if seed is None:
         seed = random.randint(1000, 9999999)
 
-    generated_img, last_error = _generate_with_gemini_pro_web(prompt, width, height, reference_image_path)
+    generated_img, last_error = _generate_with_gemini_pro_web(
+        prompt,
+        width,
+        height,
+        reference_image_path,
+        narration_es=narration_es,
+        visual_bible_summary=visual_bible_summary,
+    )
     if generated_img is None:
         err_low = str(last_error or "").lower()
         auth_markers = (
@@ -2184,7 +2397,14 @@ def generate_image_for_scene(
         if not any(m in err_low for m in auth_markers):
             logger.warning(f"[GEMINI_PRO] Error transitorio ({last_error}); reintentando una vez en 2.5s...")
             time.sleep(2.5)
-            generated_img, last_error = _generate_with_gemini_pro_web(prompt, width, height, reference_image_path)
+            generated_img, last_error = _generate_with_gemini_pro_web(
+                prompt,
+                width,
+                height,
+                reference_image_path,
+                narration_es=narration_es,
+                visual_bible_summary=visual_bible_summary,
+            )
 
     if generated_img is None:
         logger.warning(f"[GEMINI_PRO] Falló generación exclusiva con Gemini Pro: {last_error}")
@@ -2207,6 +2427,115 @@ def generate_image_for_scene(
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     generated_img.save(dest_path, format="PNG")
     return dest_path
+
+
+def audit_scene_image_alignment_with_gemini_pro(
+    image_path: Path,
+    narration_es: str,
+    current_prompt: str,
+    visual_bible: Optional[dict[str, Any]] = None,
+    custom_style_prompt: str = "",
+) -> dict[str, Any]:
+    """Usa Gemini Pro Vision para auditar si una imagen realmente ilustra lo que dice el narrador,
+    respeta el estilo 2D Stickman y está libre de texto no deseado; si falla coincidencia, propone prompt corregido."""
+    psid = str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+    psidts = str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+    if not (psid and psidts):
+        return {
+            "error": "Faltan cookies activas de Gemini Pro para auditar visualmente.",
+            "auth_error": True,
+        }
+    if not image_path or not image_path.exists():
+        return {"error": "No existe la imagen en disco para esta escena."}
+
+    vb_summary = format_visual_bible_summary(visual_bible)
+    style_hint = (custom_style_prompt or "").strip()[:200]
+    vision_prompt = (
+        "Evalúa estrictamente esta imagen generada para un video educativo 2D.\n"
+        f"NARRACIÓN EXACTA DEL LOCUTOR (ES): \"{narration_es}\"\n"
+        f"{('BIBLIA VISUAL DEL VIDEO: ' + vb_summary + chr(10)) if vb_summary else ''}"
+        f"{('ESTILO 2D ESPERADO: ' + style_hint + chr(10)) if style_hint else ''}"
+        f"PROMPT ACTUAL UTILIZADO: {current_prompt[:320]}\n\n"
+        "Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas:\n"
+        "{\n"
+        '  "match_score": 0-100,\n'
+        '  "aligned": true o false (>=75 es aligned=true),\n'
+        '  "style_consistent": true o false (¿mantiene el estilo 2D cartoon/stickman sin volverse fotorrealista o 3D?),\n'
+        '  "has_unwanted_text": true o false (¿aparecen letras, palabras o marcas no deseadas?),\n'
+        '  "reason_es": "1 oración clara en español explicando qué coincide o qué falta respecto a lo que dice el narrador",\n'
+        '  "improved_scene_en": "Si match_score < 75 o style_consistent es false o has_unwanted_text es true, escribe aquí una NUEVA descripción visual en inglés (35-55 palabras, sin texto, con el estilo stickman/2D y los elementos literales exactos que faltaron); de lo contrario cadena vacía"\n'
+        "}"
+    )
+
+    import asyncio
+    from gemini_webapi import GeminiClient
+
+    _patch_gemini_webapi_cookie_loader()
+    res_box: list[dict[str, Any]] = [{"error": "Tiempo de espera agotado al auditar imagen con Gemini Pro."}]
+
+    async def _run_vision_audit() -> dict[str, Any]:
+        _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
+        client = GeminiClient(psid or None, psidts)
+        _configure_gemini_web_client_cookies(client, psid, psidts)
+        try:
+            await asyncio.wait_for(client.init(timeout=20, auto_close=False, auto_refresh=False), timeout=22)
+            _persist_gemini_rotated_ts(client)
+            acc_status = getattr(client, "account_status", None)
+            if (
+                acc_status == 1016
+                or str(acc_status).endswith("UNAUTHENTICATED")
+                or not getattr(client, "access_token", None)
+            ):
+                return {
+                    "error": "Sesión de Gemini Pro expirada (UNAUTHENTICATED). Reconecta Gemini Pro arriba.",
+                    "auth_error": True,
+                }
+            resp = await asyncio.wait_for(
+                client.generate_content(vision_prompt, files=[str(image_path)], temporary=True),
+                timeout=35,
+            )
+            parsed = _parse_json_object_safe(getattr(resp, "text", None))
+            if not parsed:
+                return {"error": "Gemini Pro Vision no devolvió un JSON válido de auditoría."}
+            try:
+                score = max(0, min(100, int(parsed.get("match_score", 0))))
+            except Exception:
+                score = 0
+            aligned = bool(parsed.get("aligned", score >= 75)) and score >= 75
+            style_ok = bool(parsed.get("style_consistent", True))
+            unwanted_txt = bool(parsed.get("has_unwanted_text", False))
+            if not style_ok or unwanted_txt:
+                aligned = False
+            return {
+                "match_score": score,
+                "aligned": aligned,
+                "style_consistent": style_ok,
+                "has_unwanted_text": unwanted_txt,
+                "reason_es": str(parsed.get("reason_es") or "").strip(),
+                "improved_scene_en": str(parsed.get("improved_scene_en") or "").strip(),
+                "auth_error": False,
+            }
+        except asyncio.TimeoutError:
+            return {"error": "Tiempo límite excedido en Gemini Pro Vision."}
+        except Exception as exc:
+            return {"error": f"Error al auditar imagen: {type(exc).__name__}"}
+        finally:
+            try:
+                await asyncio.wait_for(client.close(), timeout=4)
+            except Exception:
+                pass
+
+    def _runner() -> None:
+        try:
+            with _GEMINI_PRO_LOCK:
+                res_box[0] = asyncio.run(_run_vision_audit())
+        except Exception as exc:
+            res_box[0] = {"error": f"Error en auditoría visual: {type(exc).__name__}"}
+
+    th = _threading.Thread(target=_runner, daemon=True)
+    th.start()
+    th.join(timeout=45)
+    return res_box[0]
 
 
 def _load_ui_font(size: int, bold: bool = True) -> ImageFont.ImageFont:

@@ -1425,7 +1425,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
               <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Storyboard por Timestamps (Puedes editar cualquier prompt y regenerar su imagen)
               </h3>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   id="btnAuditYTScenes"
@@ -1435,9 +1435,19 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 >
                   🔍 Auditar Escenas
                 </button>
+                <button
+                  type="button"
+                  id="btnAuditVisualAlignment"
+                  onclick="auditCurrentProjectVisualAlignment()"
+                  class="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-200 text-[11px] font-semibold transition"
+                  title="Revisa con Gemini Pro Vision si cada imagen ilustrada coincide 100% con lo que dice el narrador"
+                >
+                  👁️ Auditar Coincidencia Visual (IA)
+                </button>
                 <span id="ytScenesCountBadge" class="text-xs text-slate-400 mono"></span>
               </div>
             </div>
+            <div id="ytVisualBibleBox" class="hidden p-3 rounded-xl bg-indigo-950/50 border border-indigo-500/35 text-[11px] text-indigo-100 space-y-1"></div>
             <div id="ytAuditSummaryBox" class="hidden p-3 rounded-xl text-xs space-y-1.5"></div>
 
             <div id="ytScenesList" class="space-y-4"></div>
@@ -2968,6 +2978,24 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         }
       }
 
+      const vbBox = document.getElementById("ytVisualBibleBox");
+      if (vbBox) {
+        const vb = currentProject.visual_bible || {};
+        if (vb.main_subject || vb.base_environment || vb.character_outfit) {
+          const esc = (s) => String(s || "").replace(/</g, "&lt;");
+          vbBox.innerHTML =
+            `<div class="font-bold text-indigo-300 flex items-center gap-1.5">📖 Biblia Visual del Video (Continuidad 2D en todas las escenas)</div>` +
+            `<div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5 text-slate-300">` +
+            `<div><strong class="text-indigo-300">Sujeto:</strong> ${esc(vb.main_subject || "—")}</div>` +
+            `<div><strong class="text-indigo-300">Entorno:</strong> ${esc(vb.base_environment || "—")}</div>` +
+            `<div><strong class="text-indigo-300">Stickman / Props:</strong> ${esc(vb.character_outfit || (Array.isArray(vb.key_props) ? vb.key_props.join(", ") : "—"))}</div>` +
+            `</div>`;
+          vbBox.classList.remove("hidden");
+        } else {
+          vbBox.classList.add("hidden");
+        }
+      }
+
       const listEl = document.getElementById("ytScenesList");
       listEl.innerHTML = "";
 
@@ -2992,6 +3020,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <span class="px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs mono">
                   ⏱ ${sc.timestamp_label} (${sc.duration_sec}s)
                 </span>
+                ${sc.visual_audit && Number.isFinite(Number(sc.visual_audit.match_score))
+                  ? `<span id="sceneAuditBadge_${sc.index}" class="px-2 py-0.5 rounded-md text-[10px] font-bold ${sc.visual_audit.aligned ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-amber-500/20 text-amber-200 border border-amber-500/40"}" title="${String(sc.visual_audit.reason_es || "").replace(/"/g, "&quot;")}">${sc.visual_audit.aligned ? "✅" : "⚠️"} ${sc.visual_audit.match_score}% fiel</span>`
+                  : `<span id="sceneAuditBadge_${sc.index}" class="hidden"></span>`}
               </div>
               <audio src="${sc.audio_url}" controls class="h-7 w-44"></audio>
             </div>
@@ -3037,15 +3068,26 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 </div>
               </div>
               ${sc.translated_en ? `
-              <div class="pt-1 border-t border-slate-800/80 text-[11px] text-indigo-300">
+              <div id="sceneTranslatedBox_${sc.index}" class="pt-1 border-t border-slate-800/80 text-[11px] text-indigo-300">
                 <span class="font-semibold text-indigo-400">🎯 Escena alusiva traducida (EN):</span> ${sc.translated_en.replace(/</g, "&lt;")}
-              </div>` : ""}
+              </div>` : `<div id="sceneTranslatedBox_${sc.index}" class="hidden pt-1 border-t border-slate-800/80 text-[11px] text-indigo-300"></div>`}
             </div>
 
             <div>
-              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                Prompt Completo de Imagen IA (Basado en este Timestamp + Estilo):
-              </label>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Prompt Completo de Imagen IA (Basado en este Timestamp + Estilo):
+                </label>
+                <button
+                  type="button"
+                  id="btnRefreshPrompt_${sc.index}"
+                  onclick="refreshSingleScenePrompt(${sc.index})"
+                  class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/40 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold transition shrink-0"
+                  title="Reescribe el prompt con Gemini Pro para que describa literalmente lo que dice el narrador"
+                >
+                  🎯 Rehacer Prompt Literal
+                </button>
+              </div>
               <textarea
                 id="promptInput_${sc.index}"
                 rows="3"
@@ -3705,6 +3747,143 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (btn) {
           btn.disabled = false;
           btn.textContent = "🔍 Auditar Escenas";
+        }
+      }
+    }
+
+    window._visualAuditSuggestedPrompts = {};
+    window._lastMisalignedIndices = [];
+
+    async function refreshSingleScenePrompt(sceneIndex) {
+      if (!currentProject) return;
+      const btn = document.getElementById(`btnRefreshPrompt_${sceneIndex}`);
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Reescribiendo...";
+      }
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/scene/${sceneIndex}/refresh-prompt`, { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        const sc = currentProject.scenes.find((s) => s.index === sceneIndex);
+        if (sc) {
+          sc.translated_en = data.translated_en || sc.translated_en;
+          sc.image_prompt = data.image_prompt || sc.image_prompt;
+          delete sc.visual_audit;
+        }
+        const promptEl = document.getElementById(`promptInput_${sceneIndex}`);
+        if (promptEl && data.image_prompt) {
+          promptEl.value = data.image_prompt;
+          promptEl.dataset.dirty = "false";
+        }
+        const trBox = document.getElementById(`sceneTranslatedBox_${sceneIndex}`);
+        if (trBox && data.translated_en) {
+          trBox.innerHTML = `<span class="font-semibold text-indigo-400">🎯 Escena alusiva traducida (EN):</span> ${String(data.translated_en).replace(/</g, "&lt;")}`;
+          trBox.classList.remove("hidden");
+        }
+        const ab = document.getElementById(`sceneAuditBadge_${sceneIndex}`);
+        if (ab) ab.classList.add("hidden");
+      } catch (err) {
+        alert("Error al rehacer prompt literal: " + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🎯 Rehacer Prompt Literal";
+        }
+      }
+    }
+
+    async function applyImprovedPromptAndRegenerate(sceneIndex) {
+      const prompt = window._visualAuditSuggestedPrompts[sceneIndex];
+      if (!prompt) return;
+      const promptEl = document.getElementById(`promptInput_${sceneIndex}`);
+      if (promptEl) {
+        promptEl.value = prompt;
+        promptEl.dataset.dirty = "true";
+      }
+      const sc = currentProject && currentProject.scenes ? currentProject.scenes.find((s) => s.index === sceneIndex) : null;
+      if (sc) sc.image_prompt = prompt;
+      await generateSceneImage(sceneIndex, true, false);
+    }
+
+    async function regenerateAllMisalignedScenes() {
+      const list = Array.isArray(window._lastMisalignedIndices) ? [...window._lastMisalignedIndices] : [];
+      for (const idx of list) {
+        if (window._visualAuditSuggestedPrompts[idx]) {
+          await applyImprovedPromptAndRegenerate(idx);
+        } else {
+          await generateSceneImage(idx, true, false);
+        }
+      }
+    }
+
+    async function auditCurrentProjectVisualAlignment() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnAuditVisualAlignment");
+      const box = document.getElementById("ytAuditSummaryBox");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Revisando con Gemini Pro Vision...";
+      }
+      try {
+        const res = await fetch(`/api/project/${currentProject.project_id}/audit-visual-alignment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const report = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(report, res.status));
+
+        window._visualAuditSuggestedPrompts = {};
+        window._lastMisalignedIndices = [];
+        const results = report.results || [];
+        results.forEach((it) => {
+          const sc = currentProject.scenes.find((s) => s.index === it.scene_index);
+          if (sc && !it.error) {
+            sc.visual_audit = it;
+          }
+          const ab = document.getElementById(`sceneAuditBadge_${it.scene_index}`);
+          if (ab && !it.error) {
+            ab.className = `px-2 py-0.5 rounded-md text-[10px] font-bold ${it.aligned ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-amber-500/20 text-amber-200 border border-amber-500/40"}`;
+            ab.textContent = `${it.aligned ? "✅" : "⚠️"} ${it.match_score}% fiel`;
+            ab.title = it.reason_es || "";
+          }
+          if (!it.aligned) {
+            window._lastMisalignedIndices.push(it.scene_index);
+            if (it.improved_full_prompt) {
+              window._visualAuditSuggestedPrompts[it.scene_index] = it.improved_full_prompt;
+            }
+          }
+        });
+
+        if (box) {
+          const tone = report.average_score >= 85
+            ? "bg-emerald-500/15 border border-emerald-500/40 text-emerald-200"
+            : (report.average_score >= 65
+                ? "bg-amber-500/15 border border-amber-500/40 text-amber-200"
+                : "bg-rose-500/15 border border-rose-500/40 text-rose-200");
+          box.className = `p-3 rounded-xl text-xs space-y-2 ${tone}`;
+          const esc = (s) => String(s || "").replace(/</g, "&lt;");
+          const regenAllBtn = report.misaligned_count > 0
+            ? `<button type="button" onclick="regenerateAllMisalignedScenes()" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] transition">🔄 Regenerar ${report.misaligned_count} Desalineada(s)</button>`
+            : "";
+          const head = `<div class="font-bold flex flex-wrap items-center justify-between gap-2"><span>👁️ Coincidencia Visual Narración ↔ Imagen: ${report.average_score}% promedio (${report.total_checked} revisadas · ${report.misaligned_count} por corregir)</span>${regenAllBtn}</div>`;
+          const rows = results.map((it) => {
+            const fixBtn = (!it.aligned && it.improved_full_prompt)
+              ? `<button type="button" onclick="applyImprovedPromptAndRegenerate(${it.scene_index})" class="ml-2 px-2 py-0.5 rounded bg-amber-500/30 hover:bg-amber-500/50 border border-amber-400/50 text-amber-100 text-[10px] font-bold">✨ Aplicar Prompt Corregido y Regenerar</button>`
+              : "";
+            const icon = it.aligned ? "✅" : "⚠️";
+            return `<li class="leading-relaxed"><strong>${icon} Escena #${it.scene_index} (${it.match_score}%):</strong> ${esc(it.reason_es)}${fixBtn}</li>`;
+          }).join("");
+          box.innerHTML = head + `<ul class="space-y-1.5 text-[11px] pl-1">${rows}</ul>`;
+          box.classList.remove("hidden");
+        }
+      } catch (err) {
+        alert("Error en auditoría visual: " + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "👁️ Auditar Coincidencia Visual (IA)";
         }
       }
     }
