@@ -1718,13 +1718,23 @@ class YouTubeScriptSearchRequest(BaseModel):
     query: str = Field("", max_length=500, description="Tema o pregunta específica a investigar o vacío para tema sugerido")
     duration_mode: str = Field("shorts", description="'shorts' (60-78s 9:16), 'youtube_2_3m' (2-3 min 16:9), 'youtube_4_6m' (4-6 min 16:9) o 'youtube_8_10m' (8-10 min 16:9)")
     seamless_loop: bool = Field(True, description="Enlazar final con inicio en Shorts para bucle infinito")
+    hook_style: str = Field("auto", description="auto | myth_contrast | personal_body | impossible_stat | hidden_secret | high_stakes_question | in_media_res")
+
+
+class YouTubeScriptPolishRequest(BaseModel):
+    script: str = Field(..., min_length=20, max_length=25000, description="Texto completo del guion a auditar y pulir")
+    topic: str = Field("", max_length=500, description="Tema o título del video")
+    category: str = Field("datos_mexico")
+    duration_mode: str = Field("shorts")
+    hook_style: str = Field("auto")
+    seamless_loop: bool = Field(True)
 
 
 @app.get("/api/youtube/script-search-catalog")
 def get_youtube_script_search_catalog():
-    """Devuelve las categorías de búsqueda de guiones (Historia de México, Misterio, Terror, Lugares del Mundo) y sus temas sugeridos."""
-    from studio.youtube_script_searcher import YOUTUBE_SEARCH_CATEGORIES
-    return {"categories": YOUTUBE_SEARCH_CATEGORIES}
+    """Devuelve las categorías de búsqueda de guiones y los estilos de gancho disponibles."""
+    from studio.youtube_script_searcher import YOUTUBE_SEARCH_CATEGORIES, HOOK_STYLE_PRESETS
+    return {"categories": YOUTUBE_SEARCH_CATEGORIES, "hook_styles": HOOK_STYLE_PRESETS}
 
 
 def _collect_created_project_keywords() -> list[set[str]]:
@@ -1823,7 +1833,7 @@ def get_topic_categories_endpoint():
 
 @app.post("/api/youtube/search-script")
 def search_youtube_script_endpoint(req: YouTubeScriptSearchRequest):
-    """Investiga en tiempo real el tema o categoría elegida y genera el guion + mejor título + alternativas para Shorts/TikTok o YouTube 4-6 min."""
+    """Investiga en tiempo real el tema o categoría elegida y genera el guion + mejor título + alternativas + auditoría de retención."""
     from studio.youtube_script_searcher import search_and_generate_youtube_script
     try:
         return search_and_generate_youtube_script(
@@ -1831,9 +1841,27 @@ def search_youtube_script_endpoint(req: YouTubeScriptSearchRequest):
             query=req.query,
             duration_mode=req.duration_mode,
             seamless_loop=req.seamless_loop,
+            hook_style=req.hook_style,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error al buscar y generar el guion: {exc}") from exc
+
+
+@app.post("/api/youtube/polish-script")
+def polish_youtube_script_endpoint(req: YouTubeScriptPolishRequest):
+    """Audita coherencia, elimina repeticiones y refuerza el gancho y retención de un guion existente."""
+    from studio.youtube_script_searcher import polish_youtube_script
+    try:
+        return polish_youtube_script(
+            script_text=req.script,
+            topic=req.topic,
+            category=req.category,
+            duration_mode=req.duration_mode,
+            hook_style=req.hook_style,
+            seamless_loop=req.seamless_loop,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al pulir el guion: {exc}") from exc
 
 
 @app.get("/api/project/{project_id}")

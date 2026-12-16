@@ -464,97 +464,107 @@ def _extract_valid_gemini_api_key() -> str:
     return m.group(1) if m else ""
 
 
-def generate_free_llm_text(
+def _try_google_ai_studio_text(
+    full_prompt: str,
+    temperature: float = 0.45,
+    timeout_sec: int = 34,
+    max_output_tokens: int = 4096,
+    json_mode: bool = False,
+) -> Optional[str]:
+    """Intenta generar texto usando Google AI Studio (API Key AIza...)."""
+    api_key = _extract_valid_gemini_api_key()
+    if not api_key:
+        return None
+    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]
+    gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_output_tokens}
+    if json_mode:
+        gen_cfg["responseMimeType"] = "application/json"
+    for model_name in models:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}",
+                json={"contents": [{"parts": [{"text": full_prompt}]}], "generationConfig": gen_cfg},
+                timeout=min(45, timeout_sec),
+            )
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                if cands:
+                    parts = ((cands[0].get("content") or {}).get("parts")) or []
+                    txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                    if txt:
+                        return txt
+        except Exception:
+            continue
+    return None
+
+
+def _try_gemini_pro_web_text(
+    full_prompt: str,
+    timeout_sec: int = 34,
+) -> Optional[str]:
+    """Intenta generar texto usando la sesión autenticada de Gemini Pro Web (gemini.google.com)."""
+    psid = str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+    psidts = str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+    if not (psid and psidts):
+        return None
+    try:
+        import asyncio
+        import threading
+        from gemini_webapi import GeminiClient
+
+        extra_cookies = {
+            c["name"]: c["value"]
+            for c in (IMAGE_SETTINGS.get("gemini_cookies_list") or [])
+            if c.get("name") and c.get("value")
+        }
+        compact_prompt = full_prompt if len(full_prompt) <= 14000 else (full_prompt[:13950] + "\n}")
+
+        async def _ask_gweb_auth() -> Optional[str]:
+            _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
+            client = GeminiClient(psid, psidts, cookies=extra_cookies or None)
+            try:
+                await client.init(timeout=20, auto_close=False, auto_refresh=False)
+                acc_status = getattr(client, "account_status", None)
+                if (
+                    acc_status == 1016
+                    or str(acc_status).endswith("UNAUTHENTICATED")
+                    or not getattr(client, "access_token", None)
+                ):
+                    return None
+                resp = await client.generate_content(compact_prompt, temporary=True)
+                return (resp.text or "").strip() or None
+            finally:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
+
+        out_box: list[Optional[str]] = [None]
+
+        def _run_t():
+            try:
+                out_box[0] = asyncio.run(_ask_gweb_auth())
+            except Exception:
+                out_box[0] = None
+
+        th = threading.Thread(target=_run_t, daemon=True)
+        th.start()
+        th.join(timeout=max(24, min(65, timeout_sec)))
+        if out_box[0]:
+            return out_box[0]
+    except Exception:
+        pass
+    return None
+
+
+def _try_pollinations_text(
     user_prompt: str,
     system_prompt: str = "",
     json_mode: bool = False,
     temperature: float = 0.45,
     timeout_sec: int = 34,
-    max_output_tokens: int = 4096,
 ) -> Optional[str]:
-    """Cadena triple de IA gratuita y ultra-resiliente para Guiones y Director de Storyboard:
-    1. Google AI Studio oficial (si hay una API Key válida AIza...).
-    2. Sesión autenticada de Gemini Pro Web (gemini_webapi, solo si las cookies están vigentes; aborta rápido si expiraron).
-    3. Endpoint gratuito OpenAI-compatible (Pollinations Text AI, sin llave ni cuenta, con auto-espera de cooldown si se llama seguido)."""
-    full_prompt = f"{system_prompt.strip()}\n\n{user_prompt.strip()}".strip() if system_prompt else user_prompt.strip()
-
-    # 1. Motor 1: Google AI Studio (si existe clave AIza... válida)
-    api_key = _extract_valid_gemini_api_key()
-    if api_key:
-        models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]
-        gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_output_tokens}
-        if json_mode:
-            gen_cfg["responseMimeType"] = "application/json"
-        for model_name in models:
-            try:
-                r = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}",
-                    json={"contents": [{"parts": [{"text": full_prompt}]}], "generationConfig": gen_cfg},
-                    timeout=min(45, timeout_sec),
-                )
-                if r.status_code == 200:
-                    cands = r.json().get("candidates") or []
-                    if cands:
-                        parts = ((cands[0].get("content") or {}).get("parts")) or []
-                        txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
-                        if txt:
-                            return txt
-            except Exception:
-                continue
-
-    # 2. Motor 2: Gemini Pro Web (únicamente si hay cookies autenticadas vigentes)
-    psid = str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
-    psidts = str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
-    if psid and psidts:
-        try:
-            import asyncio
-            import threading
-            from gemini_webapi import GeminiClient
-
-            extra_cookies = {
-                c["name"]: c["value"]
-                for c in (IMAGE_SETTINGS.get("gemini_cookies_list") or [])
-                if c.get("name") and c.get("value")
-            }
-            compact_prompt = full_prompt if len(full_prompt) <= 14000 else (full_prompt[:13950] + "\n}")
-
-            async def _ask_gweb_auth() -> Optional[str]:
-                _apply_gemini_authuser_endpoints(int(IMAGE_SETTINGS.get("gemini_authuser") or 0))
-                client = GeminiClient(psid, psidts, cookies=extra_cookies or None)
-                try:
-                    await client.init(timeout=20, auto_close=False, auto_refresh=False)
-                    acc_status = getattr(client, "account_status", None)
-                    if (
-                        acc_status == 1016
-                        or str(acc_status).endswith("UNAUTHENTICATED")
-                        or not getattr(client, "access_token", None)
-                    ):
-                        return None
-                    resp = await client.generate_content(compact_prompt, temporary=True)
-                    return (resp.text or "").strip() or None
-                finally:
-                    try:
-                        await client.close()
-                    except Exception:
-                        pass
-
-            out_box: list[Optional[str]] = [None]
-
-            def _run_t():
-                try:
-                    out_box[0] = asyncio.run(_ask_gweb_auth())
-                except Exception:
-                    out_box[0] = None
-
-            th = threading.Thread(target=_run_t, daemon=True)
-            th.start()
-            th.join(timeout=max(24, min(65, timeout_sec)))
-            if out_box[0]:
-                return out_box[0]
-        except Exception:
-            pass
-
-    # 3. Motor 3: Endpoint gratuito OpenAI-compatible (Pollinations Text AI, sin llave ni cuenta)
+    """Intenta generar texto usando el endpoint gratuito OpenAI-compatible de Pollinations."""
     messages = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt.strip()})
@@ -592,8 +602,95 @@ def generate_free_llm_text(
             break
         except Exception:
             break
-
     return None
+
+
+def generate_free_llm_text_with_meta(
+    user_prompt: str,
+    system_prompt: str = "",
+    json_mode: bool = False,
+    temperature: float = 0.45,
+    timeout_sec: int = 34,
+    max_output_tokens: int = 4096,
+    prefer_gemini_pro: Optional[bool] = None,
+) -> tuple[Optional[str], str]:
+    """Cadena triple de IA priorizando la suscripción Gemini Pro cuando está configurada,
+    devolviendo (texto, motor_usado) con motor_usado en {'gemini_pro', 'google_ai_studio', 'pollinations', 'none'}."""
+    full_prompt = f"{system_prompt.strip()}\n\n{user_prompt.strip()}".strip() if system_prompt else user_prompt.strip()
+
+    use_pro_first = (
+        prefer_gemini_pro
+        if prefer_gemini_pro is not None
+        else (str(IMAGE_SETTINGS.get("provider") or "gemini_pro") in ("gemini_pro", "auto"))
+    )
+    has_pro_cookies = bool(
+        str(IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+        and str(IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+    )
+
+    attempts: list[tuple[str, Any]] = []
+    if use_pro_first and has_pro_cookies:
+        attempts.append(("gemini_pro", lambda: _try_gemini_pro_web_text(full_prompt, timeout_sec=timeout_sec)))
+        attempts.append((
+            "google_ai_studio",
+            lambda: _try_google_ai_studio_text(
+                full_prompt,
+                temperature=temperature,
+                timeout_sec=timeout_sec,
+                max_output_tokens=max_output_tokens,
+                json_mode=json_mode,
+            ),
+        ))
+    else:
+        attempts.append((
+            "google_ai_studio",
+            lambda: _try_google_ai_studio_text(
+                full_prompt,
+                temperature=temperature,
+                timeout_sec=timeout_sec,
+                max_output_tokens=max_output_tokens,
+                json_mode=json_mode,
+            ),
+        ))
+        if has_pro_cookies:
+            attempts.append(("gemini_pro", lambda: _try_gemini_pro_web_text(full_prompt, timeout_sec=timeout_sec)))
+
+    attempts.append((
+        "pollinations",
+        lambda: _try_pollinations_text(
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            json_mode=json_mode,
+            temperature=temperature,
+            timeout_sec=timeout_sec,
+        ),
+    ))
+
+    for engine_name, fn in attempts:
+        txt = fn()
+        if txt and str(txt).strip():
+            return str(txt).strip(), engine_name
+    return None, "none"
+
+
+def generate_free_llm_text(
+    user_prompt: str,
+    system_prompt: str = "",
+    json_mode: bool = False,
+    temperature: float = 0.45,
+    timeout_sec: int = 34,
+    max_output_tokens: int = 4096,
+) -> Optional[str]:
+    """Wrapper compatible que devuelve únicamente el texto generado por la cadena triple de IA."""
+    txt, _ = generate_free_llm_text_with_meta(
+        user_prompt=user_prompt,
+        system_prompt=system_prompt,
+        json_mode=json_mode,
+        temperature=temperature,
+        timeout_sec=timeout_sec,
+        max_output_tokens=max_output_tokens,
+    )
+    return txt
 
 
 def _generate_storyboard_descriptions_with_gemini_llm(

@@ -36,6 +36,86 @@ STICKMAN_DEFAULT_STYLE_PROMPT = (
     "consistent line weight, no text, no watermarks."
 )
 
+HOOK_STYLE_PRESETS: dict[str, dict[str, str]] = {
+    "auto": {
+        "id": "auto",
+        "name": "⚡ Automático (Mejor gancho según tema)",
+        "short_label": "Automático",
+        "description": "Elige la fórmula de apertura con mayor retención según la categoría y el ángulo del tema.",
+        "prompt_rule": (
+            "Elige la fórmula de gancho más potente entre contraste, impacto personal o cifra imposible, "
+            "abriendo en la primera frase sin saludos ni rodeos."
+        ),
+    },
+    "myth_contrast": {
+        "id": "myth_contrast",
+        "name": "🔥 Mito Roto / Contraste",
+        "short_label": "Mito Roto",
+        "description": "Rompe una creencia común en 3 segundos ('Parece X… pero ocurre lo contrario').",
+        "prompt_rule": (
+            "GANCHO OBLIGATORIO (Mito Roto / Contraste): La primera oración DEBE enfrentar lo que casi todos "
+            "creen ('Parece…', 'Te enseñaron que…') contra la realidad sorprendente en menos de 18 palabras."
+        ),
+    },
+    "personal_body": {
+        "id": "personal_body",
+        "name": "🫀 Impacto Personal / Sensorial",
+        "short_label": "Impacto Personal",
+        "description": "Involucra directamente al espectador ('En este mismo instante dentro de tu cuerpo…').",
+        "prompt_rule": (
+            "GANCHO OBLIGATORIO (Impacto Personal): Habla en segunda persona ('tu cuerpo', 'ahora mismo', 'sin que lo notes') "
+            "para que el espectador sienta el fenómeno en carne propia desde la primera frase."
+        ),
+    },
+    "impossible_stat": {
+        "id": "impossible_stat",
+        "name": "📊 Cifra o Comparación Imposible",
+        "short_label": "Cifra Imposible",
+        "description": "Arranca con la escala o récord más extremo antes de revelar el nombre.",
+        "prompt_rule": (
+            "GANCHO OBLIGATORIO (Cifra o Comparación Imposible): Inicia directamente con el número, peso, distancia "
+            "o comparación visual más extrema antes de mencionar el nombre técnico o ubicación."
+        ),
+    },
+    "hidden_secret": {
+        "id": "hidden_secret",
+        "name": "🗝️ Secreto Oculto / Hallazgo Real",
+        "short_label": "Secreto Oculto",
+        "description": "Genera intriga sobre algo escondido o poco conocido que acaba de revelarse.",
+        "prompt_rule": (
+            "GANCHO OBLIGATORIO (Secreto Oculto): Abre revelando que algo permaneció oculto bajo tierra, en archivos "
+            "o a plena vista en México/la historia hasta que la evidencia mostró la verdad."
+        ),
+    },
+    "high_stakes_question": {
+        "id": "high_stakes_question",
+        "name": "❓ Pregunta de Tensión",
+        "short_label": "Pregunta de Tensión",
+        "description": "Plantea un escenario de riesgo o duda imposible de ignorar ('¿Qué pasaría si…?').",
+        "prompt_rule": (
+            "GANCHO OBLIGATORIO (Pregunta de Tensión): La primera frase debe ser una pregunta breve, aguda y visual "
+            "con consecuencias claras ('¿Qué pasaría si…? / ¿Por qué exactamente…?'), sin sonar genérica."
+        ),
+    },
+    "in_media_res": {
+        "id": "in_media_res",
+        "name": "⚡ Directo a la Acción (In Media Res)",
+        "short_label": "Directo a la Acción",
+        "description": "Sumerge al espectador en el instante crítico del suceso y explica el porqué después.",
+        "prompt_rule": (
+            "GANCHO OBLIGATORIO (In Media Res): Arranca en el instante exacto más intenso o visual del fenómeno "
+            "(como una escena de película en movimiento) y justo después explica qué lo provoca."
+        ),
+    },
+}
+
+_LLM_ENGINE_LABELS: dict[str, str] = {
+    "gemini_pro": "⭐ Gemini Pro (Suscripción)",
+    "google_ai_studio": "🏆 Google AI Studio",
+    "pollinations": "🌐 Pollinations IA (Respaldo gratuito)",
+    "fallback_wikipedia": "⚠️ Respaldo Wikipedia (IA no disponible)",
+}
+
 # ==============================================================================
 # 1. CATÁLOGO DE CATEGORÍAS DEL GENERADOR DE GUIONES
 # ==============================================================================
@@ -356,6 +436,75 @@ def _fetch_wikipedia_articles(query: str, lang: str = "es", max_articles: int = 
     return articles
 
 
+_POP_CULTURE_NOISE_MARKERS = (
+    "película", "álbum", "canción", "telenovela", "serie de televisión",
+    "videojuego", "banda de rock", "sencillo de", "discografía", "film",
+)
+
+
+def _normalize_search_text(text: str) -> str:
+    raw = unicodedata.normalize("NFD", (text or "").lower())
+    return "".join(ch for ch in raw if unicodedata.category(ch) != "Mn")
+
+
+def _filter_relevant_wiki_articles(
+    articles: list[dict[str, str]],
+    query: str,
+    category_key: str,
+) -> list[dict[str, str]]:
+    """Puntúa y filtra artículos de Wikipedia para descartar homónimos o temas incoherentes."""
+    if not articles:
+        return []
+
+    head = re.split(r"[:(—–]", query or "")[0].strip()
+    head_norm = _normalize_search_text(head)
+    q_norm = _normalize_search_text(query)
+    raw_tokens = re.findall(r"\b[a-z0-9]{3,}\b", q_norm)
+    key_tokens = [
+        t for t in raw_tokens
+        if t not in {_normalize_search_text(w) for w in _CONVERSATIONAL_STOPWORDS}
+    ]
+    if not key_tokens:
+        key_tokens = raw_tokens
+
+    wants_pop = any(m in q_norm for m in ("pelicula", "cancion", "album", "serie", "videojuego", "novela"))
+
+    scored: list[tuple[float, dict[str, str]]] = []
+    for art in articles:
+        title_clean = re.sub(r"\s*\(EN\)\s*$", "", str(art.get("title") or "")).strip()
+        title_norm = _normalize_search_text(title_clean)
+        ext_norm = _normalize_search_text((art.get("extract") or "")[:2200])
+        score = 0.0
+
+        if head_norm and (head_norm in title_norm or title_norm in head_norm):
+            score += 4.5
+
+        title_hits = sum(1 for tk in key_tokens if tk in title_norm)
+        body_hits = sum(1 for tk in key_tokens if tk in ext_norm)
+        score += title_hits * 2.4 + min(5, body_hits) * 1.1
+
+        if category_key in ("datos_mexico", "historia_mexico"):
+            if any(k in ext_norm for k in ("mexico", "mexican", "prehispan", "inah", "yucatan", "chihuahua", "oaxaca", "cdmx")):
+                score += 1.8
+        elif category_key == "cuerpo_humano":
+            if any(k in ext_norm for k in ("cuerpo", "celula", "organo", "sangre", "cerebro", "hueso", "tejido", "anatom", "musculo", "human")):
+                score += 1.8
+
+        if not wants_pop and any(noise in ext_norm[:450] or noise in title_norm for noise in _POP_CULTURE_NOISE_MARKERS):
+            score -= 4.5
+
+        if "desambiguacion" in title_norm or "disambiguation" in title_norm:
+            score -= 6.0
+
+        scored.append((score, art))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    kept = [art for sc, art in scored if sc >= 2.2]
+    if not kept and scored and scored[0][0] >= 0.8:
+        kept = [scored[0][1]]
+    return kept
+
+
 def _extract_factual_sentences(text: str) -> list[str]:
     """Extrae oraciones informativas limpias tanto de historia/geografía como de anatomía, biología y ciencia."""
     cleaned = re.sub(r"\([^)]{1,110}\)", "", text or "")
@@ -417,21 +566,66 @@ def _clean_script_text(script_text: str) -> str:
     return "\n\n".join(cleaned_paras)
 
 
-def _build_canal_system_prompt(loop_instruction: str, json_mode: bool = True) -> str:
-    json_rule = "\nResponde SIEMPRE en JSON válido." if json_mode else "\nResponde ÚNICAMENTE con el texto narrado listo para locutar (sin JSON, sin títulos, ni encabezados)."
+def _resolve_hook_style(hook_style: str, category_key: str) -> str:
+    hk = (hook_style or "auto").strip().lower()
+    if hk in HOOK_STYLE_PRESETS and hk != "auto":
+        return hk
+    if hk == "auto":
+        if category_key == "cuerpo_humano":
+            return "personal_body"
+        if category_key == "historia_mexico":
+            return "hidden_secret"
+        if category_key == "datos_mexico":
+            return "impossible_stat"
+        return "auto"
+    return "auto"
+
+
+def _build_canal_system_prompt(
+    loop_instruction: str,
+    json_mode: bool = True,
+    hook_style: str = "auto",
+    duration_mode: str = "shorts",
+) -> str:
+    json_rule = (
+        "\nResponde SIEMPRE en JSON válido."
+        if json_mode
+        else "\nResponde ÚNICAMENTE con el texto narrado listo para locutar (sin JSON, sin títulos, ni encabezados)."
+    )
+    hook_meta = HOOK_STYLE_PRESETS.get(hook_style or "auto", HOOK_STYLE_PRESETS["auto"])
+    if duration_mode == "shorts":
+        structure_rule = (
+            "6. ARQUITECTURA OBLIGATORIA DE 5 BEATS PARA SHORTS (RETENCIÓN >90%):\n"
+            "   - Beat 1 (0-3s): Gancho directo de MÁXIMO 18 palabras que rompa el scroll (cero saludos, cero introducciones).\n"
+            "   - Beat 2 (4-14s): Promesa de tensión: explica por qué esto importa o qué misterio hay detrás.\n"
+            "   - Beat 3 (15-38s): Mecanismo paso a paso con analogías físicas dibujables en caricatura 2D.\n"
+            "   - Beat 4 (39-55s): Giro o dato inesperado (~65% del guion) que re-enganche al espectador antes del final.\n"
+            "   - Beat 5 (cierre): Remate contundente que conecte con el inicio sin perder sentido lógico.\n"
+        )
+    else:
+        structure_rule = (
+            "6. INGENIERÍA DE RETENCIÓN PARA VIDEO LARGO (OPEN LOOPS):\n"
+            "   - Cierra cada bloque o capítulo dejando un 'bucle abierto' (open loop / re-hook) antes de pasar al siguiente dato "
+            "(ej: 'Pero ese ni siquiera era el verdadero obstáculo…', 'Lo que descubrieron debajo cambió por completo la explicación…').\n"
+            "   - Mantén progresión lógica estricta causa -> efecto y NUNCA repitas un dato ya explicado en párrafos anteriores.\n"
+        )
+
     return (
         "Eres un guionista experto en videos educativos virales en español (estilo divulgación visual ágil con personajes Stickman 2D, "
         "especializado en Datos de México, Cuerpo Humano, Historia de México y Curiosidades Científicas).\n\n"
         "ESTILO Y TONO OBLIGATORIO DEL CANAL (MUY IMPORTANTE):\n"
-        "1. APERTURA DE CONTRASTE INMEDIATO (PRIMEROS 4 SEGUNDOS): Empieza directo al grano contrastando lo que parece normal con la realidad sorprendente. "
-        "Ejemplos reales del estilo exacto que debes imitar:\n"
-        "   - 'Tus huesos parecen estructuras rígidas y secas como la piedra… pero en realidad están vivos y se destruyen y reconstruyen por completo cada diez años.'\n"
-        "   - 'En el norte de México existe un lago donde el agua no solo es salada… sino tan densa y rica en minerales que te mantiene flotando sin esfuerzo.'\n"
-        "   - 'En lo profundo de las montañas de Chihuahua existe un sistema de cañones tan colosal… que una sola de sus gargantas es más profunda que el Gran Cañón de Arizona.'\n"
-        "2. CERO RELLENO ENCICLOPÉDICO O FRASES ACARTONADAS: Prohibido escribir frases vacías como 'En los anales de la historia', 'Las crónicas conservan registros', 'Los especialistas continúan investigando', ni mencionar nombres de otros canales.\n"
-        "3. EXPLICACIÓN SÚPER VISUAL PASO A PASO: Explica el 'cómo' y el 'por qué' usando imágenes concretas y analogías cotidianas fáciles de dibujar en caricatura 2D (por ejemplo: células que trabajan como un equipo de demolición y arquitectos, ríos invisibles bajo la roca caliza, escudos protectores, relevos a toda velocidad).\n"
-        "4. DATOS 100% REALES Y PRECISOS: Usa medidas, estados de México, órganos, nombres reales y cifras verificadas de las fuentes proporcionadas. No inventes datos falsos ni uses dudas ('algo así como', 'más o menos').\n"
-        "5. RITMO DE ORACIONES ÁGILES: Oraciones claras y naturales de 14 a 24 palabras para que cada frase tenga su propia escena ilustrada.\n"
+        f"1. {hook_meta['prompt_rule']}\n"
+        "   Ejemplos reales de nivel viral:\n"
+        "   - 'Tus huesos parecen piedra sólida… pero están vivos y se destruyen y reconstruyen por completo cada diez años.'\n"
+        "   - 'En este preciso segundo, tu estómago fabrica un ácido capaz de disolver metal… y aun así no se digiere a sí mismo.'\n"
+        "   - 'Bajo una ciudad entera en México permaneció oculta durante siglos una obra de ingeniería que parecía imposible.'\n"
+        "2. CERO RELLENO ENCICLOPÉDICO O FRASES ACARTONADAS: Prohibido escribir 'En los anales de la historia', 'Las crónicas conservan registros', "
+        "'Los especialistas continúan investigando', 'Hola amigos' o mencionar otros canales.\n"
+        "3. EXPLICACIÓN SÚPER VISUAL PASO A PASO: Explica el 'cómo' y el 'por qué' usando imágenes concretas y analogías cotidianas fáciles de dibujar en caricatura 2D.\n"
+        "4. DATOS 100% REALES Y COHERENCIA LÓGICA ESTRICTA: Usa medidas, estados de México, órganos, nombres reales y cifras verificadas de las fuentes proporcionadas. "
+        "Si un dato de contexto no encaja con la pregunta principal, descártalo. Nunca inventes cifras ni mezcles temas ajenos.\n"
+        "5. RITMO DE ORACIONES ÁGILES: Oraciones claras y naturales de 12 a 24 palabras para que cada frase tenga su propia escena ilustrada.\n"
+        f"{structure_rule}"
         f"{loop_instruction}"
         f"{json_rule}"
     )
@@ -455,45 +649,125 @@ def _parse_json_dict(raw_resp: Optional[str]) -> Optional[dict[str, Any]]:
     return None
 
 
+def _pick_primary_engine(engines: list[str]) -> str:
+    priority = ("gemini_pro", "google_ai_studio", "pollinations")
+    for p in priority:
+        if p in engines:
+            return p
+    for eng in engines:
+        if eng and eng != "none":
+            return eng
+    return "none"
+
+
+def _compact_short_script_preserving_ending(
+    script_text: str,
+    query_topic: str,
+    seamless_loop: bool,
+) -> tuple[str, str]:
+    """Compacta un Short excedido de palabras conservando el gancho inicial y el remate/bucle final."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", script_text) if p.strip()]
+    if len(script_text.split()) <= 245 or len(paras) <= 3:
+        return script_text, "none"
+
+    loop_note = (
+        "Mantén el remate final conectado naturalmente con la frase inicial (efecto bucle)."
+        if seamless_loop
+        else "Mantén el remate final y su cierre contundente."
+    )
+    sys_p = _build_canal_system_prompt(
+        f"- COMPACTACIÓN: {loop_note}",
+        json_mode=False,
+        hook_style="auto",
+        duration_mode="shorts",
+    )
+    user_p = (
+        f"Tema: {query_topic}\n\n"
+        f"GUION ACTUAL ({len(script_text.split())} palabras, demasiado largo para Short):\n{script_text}\n\n"
+        "INSTRUCCIÓN: Reescribe y compacta este mismo guion a ENTRE 165 y 205 palabras totales "
+        "(en 5 a 7 párrafos separados por \\n\\n). CONSERVA intactos el gancho del primer párrafo, los datos reales más asombrosos "
+        "y el cierre/giro del último párrafo. NO cortes el final ni agregues títulos."
+    )
+    compacted_raw, eng = video_pipeline.generate_free_llm_text_with_meta(
+        user_prompt=user_p,
+        system_prompt=sys_p,
+        json_mode=False,
+        temperature=0.35,
+        timeout_sec=30,
+        max_output_tokens=1400,
+    )
+    compacted = _clean_script_text(compacted_raw or "")
+    c_wc = len(compacted.split())
+    if 125 <= c_wc <= 245:
+        return compacted, eng
+
+    # Respaldo seguro: recortar únicamente párrafos intermedios preservando SIEMPRE inicio y cierre
+    first_p = paras[0]
+    last_p = paras[-1]
+    middle = paras[1:-1]
+    kept_mid: list[str] = []
+    running = len(first_p.split()) + len(last_p.split())
+    for p in middle:
+        pw = len(p.split())
+        if running + pw <= 220 or len(kept_mid) < 2:
+            kept_mid.append(p)
+            running += pw
+    return "\n\n".join([first_p, *kept_mid, last_p]), "none"
+
+
 def _expand_script_if_short(
     script_text: str,
     query_topic: str,
     category_meta: dict[str, Any],
     target_min_words: int,
     wiki_context: str,
-) -> str:
-    """Expande automáticamente un guion que quedó corto añadiendo párrafos profundos sin repetir lo anterior."""
+    hook_style: str = "auto",
+    duration_mode: str = "youtube_4_6m",
+) -> tuple[str, str]:
+    """Expande un guion corto insertando desarrollo ANTES del párrafo de cierre para evitar dobles finales."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", script_text) if p.strip()]
+    if len(paras) >= 3:
+        body_text = "\n\n".join(paras[:-1])
+        closing_para = paras[-1]
+    else:
+        body_text = script_text
+        closing_para = ""
+
     curr_wc = len(script_text.split())
     missing = max(120, target_min_words - curr_wc + 70)
-    tail = "\n\n".join(script_text.split("\n\n")[-2:])
+    tail = "\n\n".join(body_text.split("\n\n")[-2:])
     sys_p = _build_canal_system_prompt(
-        "- CIERRE MEMORABLE: Termina con una reflexión sorprendente sobre lo descubierto y una pregunta breve y natural para comentarios.",
+        "- TRANSICIÓN AL CIERRE: Deja el puente listo para enlazar directamente con el párrafo final sin cerrar el video todavía.",
         json_mode=False,
+        hook_style=hook_style,
+        duration_mode=duration_mode,
     )
     user_p = (
         f"Categoría: {category_meta['name']}\n"
         f"Guía de enfoque: {category_meta['focus_guide']}\n"
         f"Tema: {query_topic}\n\n"
         f"INFORMACIÓN VERIFICADA:\n{wiki_context[:2800]}\n\n"
-        f"ÚLTIMOS PÁRRAFOS YA REDACTADOS:\n{tail}\n\n"
-        f"INSTRUCCIÓN: Continúa directamente este guion añadiendo entre {missing} y {missing + 150} palabras NUEVAS "
-        "(entre 3 y 6 párrafos separados por doble salto de línea \\n\\n) con datos concretos, comparaciones de escala, "
-        "analogías visuales paso a paso y un cierre memorable. NO repitas datos ni saludos ya dichos, NO pongas títulos ni asteriscos."
+        f"ÚLTIMOS PÁRRAFOS DEL DESARROLLO ACTUAL:\n{tail}\n\n"
+        f"PÁRRAFO FINAL YA RESERVADO (NO lo repitas ni escribas otro cierre): {closing_para}\n\n"
+        f"INSTRUCCIÓN: Escribe entre {missing} y {missing + 140} palabras NUEVAS de desarrollo profundo "
+        "(entre 3 y 5 párrafos separados por \\n\\n) para insertar JUSTO ANTES del párrafo final reservado. "
+        "Incluye datos concretos, comparaciones de escala y analogías visuales sin repetir hechos ya dichos ni añadir despedidas."
     )
-    extra_raw = video_pipeline.generate_free_llm_text(
+    extra_raw, eng = video_pipeline.generate_free_llm_text_with_meta(
         user_prompt=user_p,
         system_prompt=sys_p,
         json_mode=False,
-        temperature=0.52,
+        temperature=0.48,
         timeout_sec=45,
         max_output_tokens=3000,
     )
     if not extra_raw:
-        return script_text
+        return script_text, eng
     extra_clean = _clean_script_text(extra_raw)
     if len(extra_clean.split()) < 45:
-        return script_text
-    return f"{script_text}\n\n{extra_clean}".strip()
+        return script_text, eng
+    parts = [p for p in (body_text, extra_clean, closing_para) if p]
+    return "\n\n".join(parts).strip(), eng
 
 
 def _default_longform_chapters(query_topic: str, duration_mode: str) -> list[dict[str, Any]]:
@@ -522,8 +796,10 @@ def _generate_longform_script_package_with_ai(
     duration_mode: str,
     wiki_articles: list[dict[str, str]],
     editorial_angle_hint: str = "",
+    hook_style: str = "auto",
 ) -> Optional[dict[str, Any]]:
-    """Genera guiones largos reales (4-6 min o 8-10 min) en dos etapas: escaleta + redacción por bloques."""
+    """Genera guiones largos reales (4-6 min o 8-10 min) en dos etapas: escaleta + redacción continua por bloques."""
+    resolved_hook = _resolve_hook_style(hook_style, category_meta["id"])
     wiki_context = "\n\n".join(
         f"FUENTE ({art['title']}):\n{art['extract'][:2000]}"
         for art in wiki_articles[:3]
@@ -542,10 +818,14 @@ def _generate_longform_script_package_with_ai(
         block_slices = [(0, 3), (3, 5)]
         fmt_desc = "DOCUMENTAL DE YOUTUBE DE 4 A 6 MINUTOS (680 a 860 palabras totales en 5 capítulos)"
 
-    # Etapa 1: Escaleta de capítulos + Títulos + Ganchos
+    engines_used: list[str] = []
+
+    # Etapa 1: Escaleta de capítulos + Títulos + 4 Ganchos A/B
     outline_sys = _build_canal_system_prompt(
-        "- CIERRE MEMORABLE: Diseña una progresión narrativa que culmine en una reflexión impactante.",
+        "- CIERRE MEMORABLE: Diseña una progresión narrativa con bucles abiertos entre capítulos.",
         json_mode=True,
+        hook_style=resolved_hook,
+        duration_mode=duration_mode,
     )
     angle_block = f"\n{editorial_angle_hint}\n" if (editorial_angle_hint or "").strip() else ""
     outline_user = (
@@ -562,15 +842,16 @@ def _generate_longform_script_package_with_ai(
         '  "thumbnail_hook": "TEXTO CORTO 2-4 PALABRAS",\n'
         '  "pinned_comment": "Pregunta interesante sobre este dato para fijar en comentarios 👇",\n'
         '  "hooks": [\n'
-        '    {"id": "contrast", "type_name": "🔥 Contraste Sorprendente", "text": "Primera oración alternativa de contraste..."},\n'
-        '    {"id": "question", "type_name": "❓ Pregunta Directa", "text": "Primera oración alternativa en pregunta..."},\n'
-        '    {"id": "scale", "type_name": "📊 Dato Impactante", "text": "Primera oración arrancando con cifra extrema..."}\n'
+        '    {"id": "contrast", "type_name": "🔥 Mito Roto / Contraste", "text": "Primera oración alternativa de contraste..."},\n'
+        '    {"id": "personal_or_secret", "type_name": "🗝️ Impacto / Secreto", "text": "Primera oración alternativa sensorial o hallazgo oculto..."},\n'
+        '    {"id": "question", "type_name": "❓ Pregunta de Tensión", "text": "Primera oración alternativa en pregunta aguda..."},\n'
+        '    {"id": "scale", "type_name": "📊 Cifra Imposible", "text": "Primera oración arrancando con cifra o escala extrema..."}\n'
         "  ],\n"
         f'  "chapters": [{{"title": "Nombre capítulo", "goal": "Qué hechos y analogías visuales cubre", "target_words": {target_words // num_chapters}}}]\n'
         "}"
     )
 
-    raw_outline = video_pipeline.generate_free_llm_text(
+    raw_outline, eng_outline = video_pipeline.generate_free_llm_text_with_meta(
         user_prompt=outline_user,
         system_prompt=outline_sys,
         json_mode=True,
@@ -578,6 +859,8 @@ def _generate_longform_script_package_with_ai(
         timeout_sec=36,
         max_output_tokens=2200,
     )
+    if eng_outline != "none":
+        engines_used.append(eng_outline)
     outline_data = _parse_json_dict(raw_outline) or {}
     fallback_meta = _build_clean_fallback_titles(query_topic, category_meta["id"], duration_mode)
 
@@ -585,8 +868,9 @@ def _generate_longform_script_package_with_ai(
     if not isinstance(chapters, list) or len(chapters) < num_chapters - 1:
         chapters = _default_longform_chapters(query_topic, duration_mode)
 
-    # Etapa 2: Redacción profunda por bloques en texto plano (sin límites de JSON gigante)
+    # Etapa 2: Redacción profunda por bloques manteniendo memoria de hechos ya contados
     block_scripts: list[str] = []
+    covered_points: list[str] = []
     for blk_idx, (c_start, c_end) in enumerate(block_slices):
         blk_chapters = chapters[c_start:c_end]
         if not blk_chapters:
@@ -607,29 +891,37 @@ def _generate_longform_script_package_with_ai(
         if block_scripts:
             prev_paras = [p.strip() for p in "\n\n".join(block_scripts).split("\n\n") if p.strip()]
             prev_tail = "\n\n".join(prev_paras[-2:])
+        covered_brief = "\n".join(f"• {pt}" for pt in covered_points[-8:])
 
         if is_first:
             stage_rule = (
-                "INICIO DEL VIDEO: Empieza con la apertura de contraste inmediato en los primeros 4 segundos "
-                "y desarrolla con profundidad esta primera parte. Al final deja un puente abierto hacia lo que viene, SIN cerrar el video."
+                "INICIO DEL VIDEO: Empieza con el gancho indicado en los primeros 3 segundos "
+                "y desarrolla con profundidad esta primera parte. Al final deja un bucle abierto (open loop) hacia lo que viene, SIN cerrar el video."
             )
-            closing_rule = "- TRANSICIÓN ABIERTA: Termina con una frase puente que invite a seguir escuchando."
+            closing_rule = "- TRANSICIÓN ABIERTA (OPEN LOOP): Termina con una frase puente que deje intriga para el siguiente bloque."
         elif is_last:
             stage_rule = (
                 f"PARTE FINAL DEL VIDEO (continúa directamente desde lo anterior SIN saludar ni repetir datos):\n"
+                f"HECHOS YA EXPLICADOS (PROHIBIDO REPETIRLOS):\n{covered_brief}\n\n"
                 f"ÚLTIMOS PÁRRAFOS ANTERIORES:\n{prev_tail}\n\n"
                 "Desarrolla los capítulos finales con ritmo intenso y cierra el video de forma inolvidable."
             )
             closing_rule = "- CIERRE MEMORABLE: Termina con una reflexión sorprendente sobre lo descubierto y una pregunta breve para comentarios."
         else:
             stage_rule = (
-                f"PARTE CENTRAL DEL VIDEO (continúa directamente desde lo anterior SIN reiniciar el saludo ni repetir hechos ya contados):\n"
+                f"PARTE CENTRAL DEL VIDEO (continúa directamente desde lo anterior SIN reiniciar el saludo ni repetir hechos):\n"
+                f"HECHOS YA EXPLICADOS (PROHIBIDO REPETIRLOS):\n{covered_brief}\n\n"
                 f"ÚLTIMOS PÁRRAFOS ANTERIORES:\n{prev_tail}\n\n"
-                "Profundiza con ejemplos concretos, escalas físicas y analogías visuales; termina con una transición natural hacia el cierre."
+                "Profundiza con ejemplos concretos, escalas físicas y analogías visuales; termina con un bucle abierto hacia el cierre."
             )
-            closing_rule = "- TRANSICIÓN ABIERTA: Cierra este bloque con un puente narrativo natural."
+            closing_rule = "- TRANSICIÓN ABIERTA (OPEN LOOP): Cierra este bloque con un gancho puente hacia la parte final."
 
-        blk_sys = _build_canal_system_prompt(closing_rule, json_mode=False)
+        blk_sys = _build_canal_system_prompt(
+            closing_rule,
+            json_mode=False,
+            hook_style=resolved_hook if is_first else "auto",
+            duration_mode=duration_mode,
+        )
         blk_user = (
             f"Categoría: {category_meta['name']}\n"
             f"Guía de enfoque: {category_meta['focus_guide']}\n"
@@ -641,26 +933,51 @@ def _generate_longform_script_package_with_ai(
             f"{stage_rule}"
         )
 
-        raw_blk = video_pipeline.generate_free_llm_text(
-            user_prompt=blk_user,
-            system_prompt=blk_sys,
-            json_mode=False,
-            temperature=0.52,
-            timeout_sec=50,
-            max_output_tokens=3200,
-        )
-        clean_blk = _clean_script_text(raw_blk or "")
-        if len(clean_blk.split()) >= 80:
-            block_scripts.append(clean_blk)
+        clean_blk = ""
+        for temp_try in (0.50, 0.36):
+            raw_blk, eng_blk = video_pipeline.generate_free_llm_text_with_meta(
+                user_prompt=blk_user,
+                system_prompt=blk_sys,
+                json_mode=False,
+                temperature=temp_try,
+                timeout_sec=50,
+                max_output_tokens=3200,
+            )
+            if eng_blk != "none":
+                engines_used.append(eng_blk)
+            candidate_blk = _clean_script_text(raw_blk or "")
+            if len(candidate_blk.split()) >= 80:
+                clean_blk = candidate_blk
+                break
+
+        if not clean_blk:
+            # No saltar silenciosamente un bloque intermedio causando huecos lógicos
+            return None
+
+        block_scripts.append(clean_blk)
+        for p_item in [p.strip() for p in clean_blk.split("\n\n") if p.strip()]:
+            first_sent = re.split(r"(?<=[.!?])\s+", p_item)[0][:150]
+            if first_sent:
+                covered_points.append(first_sent)
 
     full_script = "\n\n".join(block_scripts).strip()
     wc = len(full_script.split())
     if wc == 0:
         return None
 
-    # Etapa 3: Auto-expansión si quedó corto respecto a la duración solicitada
+    # Etapa 3: Auto-expansión ANTES del cierre si quedó corto respecto a la duración solicitada
     if 180 <= wc < min_words:
-        full_script = _expand_script_if_short(full_script, query_topic, category_meta, min_words, wiki_context)
+        full_script, eng_exp = _expand_script_if_short(
+            full_script,
+            query_topic,
+            category_meta,
+            min_words,
+            wiki_context,
+            hook_style=resolved_hook,
+            duration_mode=duration_mode,
+        )
+        if eng_exp != "none":
+            engines_used.append(eng_exp)
         wc = len(full_script.split())
 
     if wc < 220:
@@ -674,6 +991,7 @@ def _generate_longform_script_package_with_ai(
         "hooks": outline_data.get("hooks") if isinstance(outline_data.get("hooks"), list) and outline_data.get("hooks") else fallback_meta["hooks"],
         "chapters": chapters,
         "script": full_script,
+        "llm_engine_used": _pick_primary_engine(engines_used),
     }
 
 
@@ -684,8 +1002,10 @@ def _generate_complete_script_package_with_ai(
     wiki_articles: list[dict[str, str]],
     seamless_loop: bool = True,
     editorial_angle_hint: str = "",
+    hook_style: str = "auto",
 ) -> Optional[dict[str, Any]]:
-    """Genera el guion + mejor título + alternativas + ganchos usando el estilo real del canal del usuario."""
+    """Genera el guion + mejor título + alternativas + 4 ganchos usando el estilo viral del canal."""
+    resolved_hook = _resolve_hook_style(hook_style, category_meta["id"])
     wiki_context = "\n\n".join(
         f"FUENTE ({art['title']}):\n{art['extract'][:1200]}"
         for art in wiki_articles[:2]
@@ -693,10 +1013,10 @@ def _generate_complete_script_package_with_ai(
 
     if duration_mode == "shorts":
         dur_spec = (
-            "FORMATO SHORTS / REELS (60 a 78 segundos de voz -> ENTRE 155 Y 205 PALABRAS en total, "
-            "distribuidas en 6 a 8 párrafos cortos y dinámicos de 1 a 2 oraciones cada uno)."
+            "FORMATO SHORTS / REELS (60 a 75 segundos de voz -> ENTRE 155 Y 205 PALABRAS en total, "
+            "distribuidas en 5 a 7 párrafos cortos siguiendo los 5 beats de retención)."
         )
-        min_words, max_words = 125, 255
+        min_words, max_words = 125, 245
     elif duration_mode == "youtube_2_3m":
         dur_spec = (
             "FORMATO VIDEO CORTO DE YOUTUBE DE 2 A 3 MINUTOS (16:9 -> ENTRE 340 Y 450 PALABRAS en total, "
@@ -717,12 +1037,17 @@ def _generate_complete_script_package_with_ai(
         min_words, max_words = 560, 1080
 
     loop_instruction = (
-        "- CIERRE CON FLUIDEZ / BUCLE SUAVE: Termina con una conclusión sorprendente y memorable que conecte de forma natural con la idea inicial (sin despedidas largas ni 'hola amigos')."
+        "- CIERRE CON BUCLE REAL: La última frase del último párrafo debe enlazar gramaticalmente con el inicio del guion para generar repeticiones naturales (sin despedidas)."
         if (duration_mode == "shorts" and seamless_loop)
-        else "- CIERRE MEMORABLE: Termina con una reflexión sorprendente sobre lo que acabamos de descubrir y una pregunta breve y natural para comentarios."
+        else "- CIERRE MEMORABLE: Termina con una reflexión sorprendente sobre lo descubierto y una pregunta breve y natural para comentarios."
     )
 
-    system_prompt = _build_canal_system_prompt(loop_instruction, json_mode=True)
+    system_prompt = _build_canal_system_prompt(
+        loop_instruction,
+        json_mode=True,
+        hook_style=resolved_hook,
+        duration_mode=duration_mode,
+    )
 
     angle_block = f"\n{editorial_angle_hint}" if (editorial_angle_hint or "").strip() else ""
     user_prompt = (
@@ -738,22 +1063,27 @@ def _generate_complete_script_package_with_ai(
         '  "thumbnail_hook": "TEXTO CORTO 2-4 PALABRAS",\n'
         '  "pinned_comment": "Pregunta específica e interesante sobre este dato para fijar en comentarios 👇",\n'
         '  "hooks": [\n'
-        '    {"id": "contrast", "type_name": "🔥 Contraste Sorprendente", "text": "Primera oración alternativa de contraste..."},\n'
-        '    {"id": "question", "type_name": "❓ Pregunta Directa", "text": "Primera oración alternativa en forma de pregunta intrigante..."},\n'
-        '    {"id": "scale", "type_name": "📊 Dato Impactante", "text": "Primera oración alternativa arrancando con la cifra o fenómeno más extremo..."}\n'
+        '    {"id": "contrast", "type_name": "🔥 Mito Roto / Contraste", "text": "Primera oración alternativa de contraste (<18 palabras)..."},\n'
+        '    {"id": "personal_or_secret", "type_name": "🗝️ Impacto / Secreto", "text": "Primera oración alternativa sensorial o hallazgo oculto (<18 palabras)..."},\n'
+        '    {"id": "question", "type_name": "❓ Pregunta de Tensión", "text": "Primera oración alternativa en pregunta aguda (<18 palabras)..."},\n'
+        '    {"id": "scale", "type_name": "📊 Cifra Imposible", "text": "Primera oración arrancando con cifra o fenómeno extremo (<18 palabras)..."}\n'
         "  ],\n"
         '  "script": "Texto completo del guion listo para locutar, sin encabezados ni asteriscos, separando cada párrafo con \\n\\n"\n'
         "}"
     )
 
-    raw_resp = video_pipeline.generate_free_llm_text(
+    engines_used: list[str] = []
+    raw_resp, eng_main = video_pipeline.generate_free_llm_text_with_meta(
         user_prompt=user_prompt,
         system_prompt=system_prompt,
         json_mode=True,
-        temperature=0.52,
+        temperature=0.50,
         timeout_sec=40 if duration_mode != "shorts" else 32,
         max_output_tokens=4096,
     )
+    if eng_main != "none":
+        engines_used.append(eng_main)
+
     parsed = _parse_json_dict(raw_resp)
     if not parsed:
         return None
@@ -761,28 +1091,34 @@ def _generate_complete_script_package_with_ai(
     script_clean = _clean_script_text(str(parsed.get("script") or ""))
     wc = len(script_clean.split())
     if duration_mode != "shorts" and 150 <= wc < min_words:
-        script_clean = _expand_script_if_short(script_clean, query_topic, category_meta, min_words, wiki_context)
+        script_clean, eng_exp = _expand_script_if_short(
+            script_clean,
+            query_topic,
+            category_meta,
+            min_words,
+            wiki_context,
+            hook_style=resolved_hook,
+            duration_mode=duration_mode,
+        )
+        if eng_exp != "none":
+            engines_used.append(eng_exp)
         wc = len(script_clean.split())
 
     if wc < min_words and (duration_mode == "shorts" or wc < 220):
         return None
 
-    # Si en modo Shorts se pasó ligeramente de palabras, recortar con elegancia por párrafos completos
+    # En Shorts excedidos, compactar con IA conservando inicio y cierre en vez de cortar el final
     if duration_mode == "shorts" and wc > max_words:
-        paras = [p.strip() for p in script_clean.split("\n\n") if p.strip()]
-        kept: list[str] = []
-        running = 0
-        for p in paras:
-            pw = len(p.split())
-            if running + pw <= 225 or len(kept) < 5:
-                kept.append(p)
-                running += pw
-            else:
-                break
-        if len(kept) >= 5:
-            script_clean = "\n\n".join(kept)
+        script_clean, eng_cmp = _compact_short_script_preserving_ending(
+            script_clean,
+            query_topic=query_topic,
+            seamless_loop=seamless_loop,
+        )
+        if eng_cmp != "none":
+            engines_used.append(eng_cmp)
 
     parsed["script"] = script_clean
+    parsed["llm_engine_used"] = _pick_primary_engine(engines_used)
     return parsed
 
 
@@ -863,6 +1199,258 @@ def _build_clean_fallback_titles(topic_title: str, category_key: str, duration_m
 
 
 # ==============================================================================
+# 3B. EVALUADOR HEURÍSTICO + SEGUNDA PASADA DE COHERENCIA Y RETENCIÓN
+# ==============================================================================
+
+_CLICHE_FILLERS_RE = re.compile(
+    r"\b(en los anales de la historia|las crónicas conservan|los especialistas continúan investigando|"
+    r"hoy en día es importante recordar|hola amigos|bienvenidos a un nuevo video|alguna vez te has puesto a pensar)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def evaluate_script_heuristics(
+    script_text: str,
+    duration_mode: str = "shorts",
+    seamless_loop: bool = True,
+) -> dict[str, Any]:
+    """Auditoría determinista de retención, gancho 0-3s, coherencia y ritmo locutable."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", script_text or "") if p.strip()]
+    warnings: list[str] = []
+
+    if not paras:
+        return {
+            "overall_score": 0,
+            "coherence_score": 0,
+            "hook_score": 0,
+            "pacing_score": 0,
+            "verdict": "Guion vacío.",
+            "fixes_applied": [],
+            "warnings": ["El guion no contiene texto locutable."],
+        }
+
+    hook_para = paras[0]
+    hook_first_sent = re.split(r"(?<=[.!?])\s+", hook_para)[0].strip()
+    hook_wc = len(hook_first_sent.split())
+    hook_score = 92
+    if hook_wc > 24:
+        hook_score -= min(28, (hook_wc - 20) * 2)
+        warnings.append(f"El gancho inicial es largo ({hook_wc} palabras); ideal ≤18 palabras para los primeros 3s.")
+    elif hook_wc < 5:
+        hook_score -= 18
+        warnings.append("El gancho inicial es demasiado corto o débil.")
+
+    if _CLICHE_FILLERS_RE.search(hook_para):
+        hook_score -= 22
+        warnings.append("El inicio usa muletillas o saludos genéricos que reducen la retención.")
+
+    # Checar coherencia: párrafos casi repetidos o clichés
+    coherence_score = 92
+    trigram_sets: list[set[str]] = []
+    duplicate_hits = 0
+    for p in paras:
+        toks = re.findall(r"\b[a-záéíóúüñ0-9]{3,}\b", p.lower())
+        tris = {" ".join(toks[i : i + 3]) for i in range(max(0, len(toks) - 2))}
+        if tris and any(len(tris & prev) >= max(4, int(len(tris) * 0.45)) for prev in trigram_sets):
+            duplicate_hits += 1
+        trigram_sets.append(tris)
+
+    if duplicate_hits:
+        coherence_score -= min(30, duplicate_hits * 15)
+        warnings.append(f"Se detectaron {duplicate_hits} bloque(s) con ideas repetidas.")
+    if _CLICHE_FILLERS_RE.search(script_text or ""):
+        coherence_score -= 10
+        warnings.append("Contiene frases de relleno enciclopédico.")
+
+    # Checar ritmo de oraciones para TTS y storyboard
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", " ".join(paras)) if s.strip()]
+    avg_sw = (sum(len(s.split()) for s in sents) / max(1, len(sents))) if sents else 0.0
+    long_sents = sum(1 for s in sents if len(s.split()) > 34)
+    pacing_score = 92
+    if avg_sw > 26 or long_sents >= 2:
+        pacing_score -= min(24, long_sents * 7)
+        warnings.append("Hay oraciones demasiado largas (>34 palabras) que cansan la narración.")
+    if len(paras) < 4 and duration_mode == "shorts":
+        pacing_score -= 15
+        warnings.append("Pocas transiciones visuales para Short; divide en 5–7 bloques cortos.")
+
+    # Checar cierre en bucle en Shorts
+    if duration_mode == "shorts" and seamless_loop and len(paras) >= 3:
+        last_p = paras[-1].lower()
+        if any(bye in last_p for bye in ("suscríbete", "nos vemos", "hasta la próxima")):
+            pacing_score -= 12
+            warnings.append("El cierre usa despedida tradicional en vez de enlazar con el inicio (bucle).")
+
+    hook_score = max(35, min(99, int(hook_score)))
+    coherence_score = max(35, min(99, int(coherence_score)))
+    pacing_score = max(35, min(99, int(pacing_score)))
+    overall = int(round((hook_score * 0.36) + (coherence_score * 0.36) + (pacing_score * 0.28)))
+
+    if overall >= 85:
+        verdict = "Excelente gancho, coherencia y ritmo listos para retención alta."
+    elif overall >= 70:
+        verdict = "Buen guion; se sugieren pequeños ajustes de ritmo o gancho."
+    else:
+        verdict = "Requiere pulido de gancho o coherencia antes de producir."
+
+    return {
+        "overall_score": overall,
+        "coherence_score": coherence_score,
+        "hook_score": hook_score,
+        "pacing_score": pacing_score,
+        "verdict": verdict,
+        "fixes_applied": [],
+        "warnings": warnings,
+    }
+
+
+def polish_youtube_script(
+    script_text: str,
+    topic: str = "",
+    category: str = "datos_mexico",
+    duration_mode: str = "shorts",
+    hook_style: str = "auto",
+    seamless_loop: bool = True,
+    wiki_context: str = "",
+) -> dict[str, Any]:
+    """Segunda pasada dedicada (Editor de Coherencia y Retención): corrige saltos lógicos,
+    elimina repeticiones, refuerza el gancho 0-3s, pule el cierre y genera 4 ganchos A/B."""
+    clean_input = _clean_script_text(script_text or "")
+    resolved_cat = _LEGACY_CATEGORY_ALIASES.get(category, category)
+    cat_key = resolved_cat if resolved_cat in YOUTUBE_SEARCH_CATEGORIES else "datos_mexico"
+    resolved_hook = _resolve_hook_style(hook_style, cat_key)
+    hook_meta = HOOK_STYLE_PRESETS.get(resolved_hook, HOOK_STYLE_PRESETS["auto"])
+
+    baseline = evaluate_script_heuristics(clean_input, duration_mode=duration_mode, seamless_loop=seamless_loop)
+    if len(clean_input.split()) < 25:
+        return {
+            "script": clean_input,
+            "hooks": [],
+            "retention_audit": baseline,
+            "llm_engine_used": "none",
+            "llm_engine_label": "Sin cambios (guion demasiado corto)",
+            "hook_style": resolved_hook,
+        }
+
+    in_wc = len(clean_input.split())
+    if duration_mode == "shorts":
+        length_rule = "Conserva una extensión ideal de Short: ENTRE 155 y 210 palabras (5 a 7 párrafos ágiles)."
+    else:
+        min_keep = max(240, int(in_wc * 0.85))
+        max_keep = max(min_keep + 120, int(in_wc * 1.15))
+        length_rule = (
+            f"Conserva la profundidad del formato largo ({min_keep} a {max_keep} palabras) y agrega puentes "
+            "de intriga (open loops) entre secciones para sostener la retención."
+        )
+
+    loop_note = (
+        "En Shorts con bucle activo, asegúrate de que la última oración conecte fluidamente con la primera sin saludos ni despedidas."
+        if (duration_mode == "shorts" and seamless_loop)
+        else "Asegura un cierre memorable con reflexión impactante o pregunta natural para comentarios."
+    )
+
+    editor_sys = (
+        "Eres el Editor Jefe de Retención y Coherencia de un canal top de divulgación visual (Stickman 2D) en español.\n"
+        "Tu misión es AUDITAR Y PULIR el guion recibido SIN cambiar el tema real ni inventar datos falsos.\n"
+        "Corrige estrictamente:\n"
+        "1. Cualquier frase sin sentido, salto ilógico o mezcla de temas ajenos.\n"
+        "2. Repeticiones de datos ya contados en párrafos previos.\n"
+        "3. Gancho débil: los primeros 3 segundos DEBEN atrapar en <=18 palabras siguiendo el estilo indicado.\n"
+        "4. Ritmo locutable: divide oraciones confusas o muy largas en frases claras de 12-22 palabras separadas en párrafos (\\n\\n).\n"
+        "5. Cierre limpio: sin dobles finales ni relleno.\n"
+        "Responde SIEMPRE en JSON válido."
+    )
+
+    ctx_block = f"\nFUENTES REALES DE REFERENCIA:\n{wiki_context[:1800]}\n" if wiki_context else ""
+    editor_user = (
+        f"Tema principal: {topic or 'Deducir del guion'}\n"
+        f"Estilo de gancho objetivo: {hook_meta['name']} -> {hook_meta['prompt_rule']}\n"
+        f"Regla de extensión: {length_rule}\n"
+        f"Regla de cierre: {loop_note}\n"
+        f"{ctx_block}\n"
+        f"GUION A AUDITAR Y PULIR:\n{clean_input}\n\n"
+        "Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:\n"
+        "{\n"
+        '  "polished_script": "Guion pulido listo para locutar, sin encabezados ni asteriscos, párrafos separados con \\n\\n",\n'
+        '  "hooks": [\n'
+        '    {"id": "contrast", "type_name": "🔥 Mito Roto / Contraste", "text": "Gancho alternativo 1 (<18 palabras)..."},\n'
+        '    {"id": "personal_or_secret", "type_name": "🗝️ Impacto / Secreto", "text": "Gancho alternativo 2 (<18 palabras)..."},\n'
+        '    {"id": "question", "type_name": "❓ Pregunta de Tensión", "text": "Gancho alternativo 3 (<18 palabras)..."},\n'
+        '    {"id": "scale", "type_name": "📊 Cifra Imposible", "text": "Gancho alternativo 4 (<18 palabras)..."}\n'
+        "  ],\n"
+        '  "coherence_score": 92,\n'
+        '  "hook_score": 94,\n'
+        '  "pacing_score": 90,\n'
+        '  "verdict": "Resumen breve de 1 oración sobre la calidad lograda",\n'
+        '  "fixes_applied": ["Mejora concreta 1 aplicada", "Mejora concreta 2 aplicada"],\n'
+        '  "warnings": []\n'
+        "}"
+    )
+
+    raw_polish, eng_polish = video_pipeline.generate_free_llm_text_with_meta(
+        user_prompt=editor_user,
+        system_prompt=editor_sys,
+        json_mode=True,
+        temperature=0.35,
+        timeout_sec=38,
+        max_output_tokens=4096,
+    )
+    parsed = _parse_json_dict(raw_polish)
+
+    if parsed and parsed.get("polished_script"):
+        polished_clean = _clean_script_text(str(parsed.get("polished_script") or ""))
+        p_wc = len(polished_clean.split())
+        # Evitar aceptar una respuesta truncada respecto al guion original
+        min_acceptable = 100 if duration_mode == "shorts" else max(180, int(in_wc * 0.65))
+        if p_wc >= min_acceptable:
+            if duration_mode == "shorts" and p_wc > 245:
+                polished_clean, _ = _compact_short_script_preserving_ending(
+                    polished_clean,
+                    query_topic=topic or clean_input[:80],
+                    seamless_loop=seamless_loop,
+                )
+            post_heur = evaluate_script_heuristics(polished_clean, duration_mode=duration_mode, seamless_loop=seamless_loop)
+            try:
+                coh = int(parsed.get("coherence_score") or post_heur["coherence_score"])
+                hk = int(parsed.get("hook_score") or post_heur["hook_score"])
+                pac = int(parsed.get("pacing_score") or post_heur["pacing_score"])
+            except Exception:
+                coh, hk, pac = post_heur["coherence_score"], post_heur["hook_score"], post_heur["pacing_score"]
+            coh = max(40, min(99, coh))
+            hk = max(40, min(99, hk))
+            pac = max(40, min(99, pac))
+            overall = int(round(hk * 0.36 + coh * 0.36 + pac * 0.28))
+            fixes = [str(f).strip() for f in (parsed.get("fixes_applied") or []) if str(f).strip()][:5]
+            warns = [str(w).strip() for w in (parsed.get("warnings") or []) if str(w).strip()][:4]
+            hooks_out = parsed.get("hooks") if isinstance(parsed.get("hooks"), list) else []
+            return {
+                "script": polished_clean,
+                "hooks": hooks_out,
+                "retention_audit": {
+                    "overall_score": overall,
+                    "coherence_score": coh,
+                    "hook_score": hk,
+                    "pacing_score": pac,
+                    "verdict": str(parsed.get("verdict") or post_heur["verdict"]).strip(),
+                    "fixes_applied": fixes,
+                    "warnings": warns or post_heur["warnings"],
+                },
+                "llm_engine_used": eng_polish,
+                "llm_engine_label": _LLM_ENGINE_LABELS.get(eng_polish, eng_polish),
+                "hook_style": resolved_hook,
+            }
+
+    return {
+        "script": clean_input,
+        "hooks": [],
+        "retention_audit": baseline,
+        "llm_engine_used": eng_polish if eng_polish != "none" else "none",
+        "llm_engine_label": _LLM_ENGINE_LABELS.get(eng_polish, "Auditoría local"),
+        "hook_style": resolved_hook,
+    }
+
+
+# ==============================================================================
 # 4. FUNCIÓN PÚBLICA PRINCIPAL
 # ==============================================================================
 
@@ -871,11 +1459,13 @@ def search_and_generate_youtube_script(
     query: str = "",
     duration_mode: str = "shorts",
     seamless_loop: bool = True,
+    hook_style: str = "auto",
 ) -> dict[str, Any]:
-    """Investiga en tiempo real el tema elegido y genera un guion ágil, verificado y listo para ilustrar."""
+    """Investiga en tiempo real el tema elegido y genera un guion ágil, coherente y con alta retención."""
     resolved_cat = _LEGACY_CATEGORY_ALIASES.get(category, category)
     cat_key = resolved_cat if resolved_cat in YOUTUBE_SEARCH_CATEGORIES else "datos_mexico"
     cat_meta = YOUTUBE_SEARCH_CATEGORIES[cat_key]
+    resolved_hook = _resolve_hook_style(hook_style, cat_key)
 
     if duration_mode in ("shorts", "youtube_2_3m", "youtube_4_6m", "youtube_8_10m"):
         dur_mode = duration_mode
@@ -915,15 +1505,17 @@ def search_and_generate_youtube_script(
 
     is_longform = dur_mode in ("youtube_4_6m", "youtube_8_10m")
 
-    # 1. Investigación real en Wikipedia ES + suplemento en Wikipedia EN si hace falta más detalle
-    wiki_articles = _fetch_wikipedia_articles(clean_query, lang="es", max_articles=4 if is_longform else 3)
+    # 1. Investigación en Wikipedia ES/EN + filtro estricto de relevancia para evitar mezclar temas
+    raw_wiki_es = _fetch_wikipedia_articles(clean_query, lang="es", max_articles=5 if is_longform else 4)
+    wiki_articles = _filter_relevant_wiki_articles(raw_wiki_es, clean_query, cat_key)
     total_es_chars = sum(len(a.get("extract", "")) for a in wiki_articles)
-    min_wiki_chars = 2400 if is_longform else 900
+    min_wiki_chars = 2200 if is_longform else 800
     if total_es_chars < min_wiki_chars:
-        en_articles = _fetch_wikipedia_articles(clean_query, lang="en", max_articles=2)
-        wiki_articles.extend(en_articles)
+        raw_wiki_en = _fetch_wikipedia_articles(clean_query, lang="en", max_articles=3)
+        wiki_articles.extend(_filter_relevant_wiki_articles(raw_wiki_en, clean_query, cat_key))
+    wiki_articles = wiki_articles[: (4 if is_longform else 3)]
 
-    # 2. Generar guion + títulos + ganchos con la cadena triple de IA (2 etapas para videos largos)
+    # 2. Generar guion + títulos + ganchos con prioridad en Gemini Pro
     if is_longform:
         ai_pkg = _generate_longform_script_package_with_ai(
             query_topic=clean_query,
@@ -931,6 +1523,7 @@ def search_and_generate_youtube_script(
             duration_mode=dur_mode,
             wiki_articles=wiki_articles,
             editorial_angle_hint=editorial_angle_hint,
+            hook_style=resolved_hook,
         )
         if not ai_pkg:
             ai_pkg = _generate_complete_script_package_with_ai(
@@ -940,6 +1533,7 @@ def search_and_generate_youtube_script(
                 wiki_articles=wiki_articles,
                 seamless_loop=seamless_loop,
                 editorial_angle_hint=editorial_angle_hint,
+                hook_style=resolved_hook,
             )
     else:
         ai_pkg = _generate_complete_script_package_with_ai(
@@ -949,9 +1543,14 @@ def search_and_generate_youtube_script(
             wiki_articles=wiki_articles,
             seamless_loop=seamless_loop,
             editorial_angle_hint=editorial_angle_hint,
+            hook_style=resolved_hook,
         )
 
     fallback_titles = _build_clean_fallback_titles(clean_query, cat_key, dur_mode)
+    llm_engine_used = "fallback_wikipedia"
+    engine_warning = ""
+    retention_audit: dict[str, Any]
+
     if ai_pkg and ai_pkg.get("script"):
         script_text = ai_pkg["script"]
         best_title = str(ai_pkg.get("best_title") or fallback_titles["best_title"]).strip()
@@ -959,6 +1558,34 @@ def search_and_generate_youtube_script(
         thumb_hook = str(ai_pkg.get("thumbnail_hook") or fallback_titles["thumbnail_hook"]).strip()
         hooks_list = ai_pkg.get("hooks") if isinstance(ai_pkg.get("hooks"), list) and ai_pkg.get("hooks") else fallback_titles["hooks"]
         pinned_comment = str(ai_pkg.get("pinned_comment") or "").strip()
+        llm_engine_used = str(ai_pkg.get("llm_engine_used") or "none")
+
+        # 2B. Segunda pasada automática: Editor de Coherencia y Retención
+        wiki_ctx_polish = "\n".join(f"- {a['title']}: {a['extract'][:550]}" for a in wiki_articles[:2])
+        polished_res = polish_youtube_script(
+            script_text=script_text,
+            topic=clean_query,
+            category=cat_key,
+            duration_mode=dur_mode,
+            hook_style=resolved_hook,
+            seamless_loop=seamless_loop,
+            wiki_context=wiki_ctx_polish,
+        )
+        if polished_res.get("script"):
+            script_text = polished_res["script"]
+        if polished_res.get("hooks"):
+            hooks_list = polished_res["hooks"]
+        retention_audit = polished_res.get("retention_audit") or evaluate_script_heuristics(
+            script_text, duration_mode=dur_mode, seamless_loop=seamless_loop
+        )
+        if llm_engine_used == "none" and polished_res.get("llm_engine_used") not in (None, "none"):
+            llm_engine_used = polished_res["llm_engine_used"]
+
+        if llm_engine_used == "pollinations":
+            engine_warning = (
+                "Se usó Pollinations IA como respaldo porque tu sesión de Gemini Pro o API Key no respondieron; "
+                "revisa tu conexión arriba para máxima calidad narrativa."
+            )
     else:
         script_text = _build_verified_fallback_script(clean_query, cat_key, dur_mode, wiki_articles)
         best_title = fallback_titles["best_title"]
@@ -966,6 +1593,15 @@ def search_and_generate_youtube_script(
         thumb_hook = fallback_titles["thumbnail_hook"]
         hooks_list = fallback_titles["hooks"]
         pinned_comment = ""
+        llm_engine_used = "fallback_wikipedia"
+        retention_audit = evaluate_script_heuristics(script_text, duration_mode=dur_mode, seamless_loop=seamless_loop)
+        retention_audit["overall_score"] = min(58, retention_audit.get("overall_score", 55))
+        retention_audit["coherence_score"] = min(56, retention_audit.get("coherence_score", 54))
+        retention_audit["verdict"] = "Guion armado con oraciones de Wikipedia porque ningún motor IA estuvo disponible."
+        engine_warning = (
+            "Ningún motor IA respondió (ni Gemini Pro, ni AI Studio, ni Pollinations). "
+            "Conecta tu sesión de Gemini Pro arriba y vuelve a generar o pulir el guion."
+        )
 
     # 3. Normalización tipográfica suave (sin alterar tildes verbales/sustantivos que el LLM ya escribió correctamente)
     script_text = re.sub(r"[ \t]+", " ", script_text).strip()
@@ -1005,6 +1641,7 @@ def search_and_generate_youtube_script(
         "query_used": clean_query,
         "topic_title": best_title,
         "duration_mode": dur_mode,
+        "hook_style": resolved_hook,
         "seamless_loop": bool(seamless_loop and is_short),
         "aspect_ratio": "9:16" if is_short else "16:9",
         "best_title": best_title,
@@ -1022,6 +1659,10 @@ def search_and_generate_youtube_script(
         "estimated_duration_sec": est_seconds,
         "estimated_duration_label": duration_label,
         "sources": sources,
+        "llm_engine_used": llm_engine_used,
+        "llm_engine_label": _LLM_ENGINE_LABELS.get(llm_engine_used, llm_engine_used),
+        "engine_warning": engine_warning,
+        "retention_audit": retention_audit,
         "recommended_settings": {
             "aspect_ratio": "9:16" if is_short else "16:9",
             "scene_mode": "paragraph" if dur_mode in ("youtube_4_6m", "youtube_8_10m") else "sentence",

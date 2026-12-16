@@ -3,36 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Neural TTS &amp; YouTube Auto-Video Studio</title>
-  <script>
-    // Safeguards inmediatos en window para evitar ReferenceErrors en inline onclick/onchange
-    window.expLoadProject = function(id) {
-      if (typeof window.expLoadProjectById === "function" && window.expLoadProjectById !== window.expLoadProject) {
-        return window.expLoadProjectById(id);
-      }
-    };
-    window.expLoadProjectById = window.expLoadProject;
-
-    window.searchAndGenerateOpuscarScript = function(useRandom) {
-      if (typeof window._realSearchAndGenerateOpuscarScript === "function") {
-        return window._realSearchAndGenerateOpuscarScript(useRandom);
-      }
-      setTimeout(() => {
-        if (typeof window._realSearchAndGenerateOpuscarScript === "function") {
-          window._realSearchAndGenerateOpuscarScript(useRandom);
-        } else {
-          console.warn("Cargando motor de guiones Opuscar...");
-        }
-      }, 300);
-    };
-    window.searchAndGenerateOpusCarScript = window.searchAndGenerateOpuscarScript;
-    window.onOpuscarSearchCategoryChange = function(r) {
-      if (typeof window._realOnOpuscarSearchCategoryChange === "function") {
-        return window._realOnOpuscarSearchCategoryChange(r);
-      }
-    };
-    window.onOpusCarSearchCategoryChange = window.onOpuscarSearchCategoryChange;
-  </script>
+  <title>YouTube Auto-Video Studio · Neural TTS</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
@@ -67,76 +38,25 @@
         </div>
         <div>
           <div class="flex flex-wrap items-center gap-2">
-            <h1 class="text-xl font-bold tracking-tight text-white">AI VIDEO STUDIO</h1>
-            <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-              🧊 3D BLENDER EEVEE
-            </span>
+            <h1 class="text-xl font-bold tracking-tight text-white">YOUTUBE AUTO-VIDEO STUDIO</h1>
             <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-              ✨ LEMO-OPUSCAR 99 ESTILOS
+              ⭐ GEMINI PRO + STICKMAN 2D
             </span>
           </div>
-          <p class="text-xs text-slate-400">Estudio Unificado de Animación 3D Procedimental, Cine en Código y Narración Neuronal</p>
+          <p class="text-xs text-slate-400">Generador de Guiones Virales de Alta Retención, Voz Neuronal, Escenas IA y Publicación Directa en YouTube</p>
         </div>
       </div>
 
-      <!-- Pestañas de Navegación del Menú Principal -->
+      <!-- Pestañas de Navegación del Menú Principal (Solo Automatizador YouTube) -->
       <div class="flex flex-wrap items-center gap-2">
         <div class="p-1 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center gap-1">
           <button
-            id="tabBtnOmni"
-            onclick="switchMode('omni')"
-            class="px-3.5 py-2 rounded-lg text-xs font-bold transition bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 text-white shadow-lg flex items-center gap-1.5 ring-1 ring-amber-400/50"
-          >
-            <span>👑</span>
-            <span>Omni-Studio (Cine Híbrido ★★★)</span>
-          </button>
-          <button
-            id="tabBtnBlender"
-            onclick="switchMode('blender')"
-            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white flex items-center gap-1.5"
-          >
-            <span>🧊</span>
-            <span>Motor 3D Blender (Maqueta ★)</span>
-          </button>
-          <button
-            id="tabBtnOpuscar"
-            onclick="switchMode('opuscar')"
-            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition text-indigo-300 hover:text-white flex items-center gap-1.5"
-          >
-            <span>✨</span>
-            <span>Lemo-Opuscar (Cine en Código ★)</span>
-          </button>
-          <button
-            id="tabBtnShorts"
-            onclick="switchMode('shorts')"
-            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition text-violet-300 hover:text-white flex items-center gap-1.5"
-          >
-            <span>⚡</span>
-            <span>Animated Shorts (3D/WebGL + Foley)</span>
-          </button>
-          <button
             id="tabBtnYT"
             onclick="switchMode('youtube')"
-            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white flex items-center gap-1"
+            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-indigo-600 text-white shadow flex items-center gap-1.5"
           >
             <span>🎬</span>
             <span>Automatizador YouTube</span>
-          </button>
-          <button
-            id="tabBtnTTS"
-            onclick="switchMode('tts')"
-            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white flex items-center gap-1"
-          >
-            <span>🎙️</span>
-            <span>Estudio de Voz</span>
-          </button>
-          <button
-            id="tabBtnFruti"
-            onclick="switchMode('fruti')"
-            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white flex items-center gap-1"
-          >
-            <span>🍓</span>
-            <span>Frutinovelas</span>
           </button>
         </div>
 
@@ -258,1375 +178,9 @@
       </aside>
 
       <!-- ============================================================ -->
-      <!-- ✨ MÓDULO CINE & ANIMACIÓN PROCEDIMENTAL: LEMO-OPUSCAR         -->
-      <!-- ============================================================ -->
-      <main id="panelOpuscar" class="lg:col-span-8 space-y-5 hidden">
-        <div class="glass rounded-2xl p-5 space-y-5 border border-indigo-500/40 shadow-2xl">
-          <!-- Encabezado del Módulo -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="text-2xl">✨</span>
-                <h2 class="text-lg font-bold text-white tracking-tight">LEMO-OPUSCAR — CINE Y ANIMACIÓN EN CÓDIGO (99 ESTILOS)</h2>
-                <span class="px-2.5 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                  lemomo-ai/lemo-opuscar · $0 Costo · Procedural
-                </span>
-              </div>
-              <p class="text-xs text-slate-400 mt-1">
-                Genera animaciones cinemáticas mediante código procedimental puro (Canvas HTML5 / WebGL) evaluado en función de t. Sin modelos pesados de video ni APIs externas.
-              </p>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="text-xs text-emerald-400 font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
-                ● 60 FPS Determinista
-              </span>
-            </div>
-          </div>
-
-          <!-- Reproductor de Canvas en Vivo -->
-          <div class="space-y-3">
-            <div class="relative w-full rounded-2xl overflow-hidden bg-slate-950 border border-indigo-500/30 shadow-2xl flex items-center justify-center p-2">
-              <canvas id="opuscarCanvas" class="w-full h-80 sm:h-96 rounded-xl bg-slate-950"></canvas>
-            </div>
-
-            <!-- Barra de Transporte y Scrubber de Línea de Tiempo -->
-            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  id="btnOpuscarPlay"
-                  onclick="toggleOpuscarPlay()"
-                  class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition"
-                >
-                  ⏸ Pausar
-                </button>
-                <button
-                  type="button"
-                  onclick="scrubOpuscarTimeline(0)"
-                  class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition"
-                  title="Reiniciar animación"
-                >
-                  ⏮ Reiniciar
-                </button>
-              </div>
-
-              <!-- Slider de tiempo t -->
-              <div class="flex-1 max-w-md flex items-center gap-2">
-                <input
-                  id="opuscarTimeSlider"
-                  type="range"
-                  min="0"
-                  max="100"
-                  value="0"
-                  step="0.1"
-                  oninput="scrubOpuscarTimeline(this.value)"
-                  class="w-full accent-indigo-500 cursor-pointer"
-                />
-                <span id="opuscarTimeLabel" class="text-xs text-indigo-300 font-mono whitespace-nowrap min-w-[75px] text-right">0.00s / 6.0s</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Configuración del Estilo y Narración -->
-          <div class="space-y-4 pt-2">
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-indigo-300 mb-1">Estilo Cinematográfico (Opuscar)</label>
-                <select id="opuscarStyleSelect" class="w-full rounded-xl bg-slate-950 border border-indigo-500/40 px-3 py-2 text-xs text-white">
-                  <option value="paper_cutout_diorama" selected>🎭 Diorama Paper-Cut & Stickers (Viral Maestro ★)</option>
-                  <option value="chapultepec_diorama">🏰 Diorama Castillo de Chapultepec & Virreinato (Alcázar Real ★)</option>
-                  <option value="mayan_diorama">🏛️ Diorama Maya & Arqueología Prehispánica (LiDAR ★)</option>
-                  <option value="blueprint_cad">📐 Plano Técnico Blueprint (CAD Turbocompresor)</option>
-                  <option value="vector_flow">🌊 Dinámica de Fluidos & Vórtice Vectorial</option>
-                  <option value="da_vinci_codex">📜 Códice Da Vinci (Manuscrito Renacentista)</option>
-                  <option value="hud_telemetry">🛰️ HUD de Telemetría Militar & Aeroespacial</option>
-                  <option value="anime_speedlines">⚡ Líneas de Hipervelocidad Anime</option>
-                  <option value="chalkboard_physics">🎓 Pizarra Universitaria de Física</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Formato de Video</label>
-                <select id="opuscarFormatSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white">
-                  <option value="9:16" selected>📱 Vertical 9:16 (Shorts/TikTok/Reels)</option>
-                  <option value="16:9">📺 Horizontal 16:9 (YouTube HD)</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Voz del Narrador (Edge TTS)</label>
-                <select id="opuscarVoiceSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white">
-                  <option value="es-MX-DaliaNeural" selected>🇲🇽 Dalia (Natural, Expresiva, MX)</option>
-                  <option value="es-MX-JorgeNeural">🇲🇽 Jorge (Masculina, Dinámica, MX)</option>
-                  <option value="es-MX-BeatrizNeural">🇲🇽 Beatriz (Cálida, Educativa, MX)</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- 🔍 BUSCADOR INTELIGENTE DE GUIONES VIRALES (TIKTOK / REELS / SHORTS) -->
-            <div class="p-4 rounded-2xl bg-slate-900/90 border border-indigo-500/40 shadow-xl space-y-3">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                <div class="flex items-center gap-2">
-                  <span class="text-lg">🔍</span>
-                  <h3 class="text-xs font-bold text-white uppercase tracking-wider">
-                    Buscador y Generador de Guiones Virales (TikTok / Shorts / Reels)
-                  </h3>
-                  <span class="px-2 py-0.5 text-[9px] font-bold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    Investigación Real + Alto CTR
-                  </span>
-                </div>
-                <span class="text-[11px] text-slate-400">Guiones optimizados con ganchos de retención</span>
-              </div>
-
-              <!-- Selector de Categoría y Formato -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                <div class="md:col-span-2">
-                  <label class="block text-[10px] font-semibold uppercase tracking-wider text-indigo-300 mb-1">
-                    1. Categoría Temática
-                  </label>
-                  <select
-                    id="opuscarSearchCategory"
-                    onchange="onOpuscarSearchCategoryChange(false)"
-                    class="w-full rounded-xl bg-slate-950 border border-indigo-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-                  >
-                    <option value="historia_mexico" selected>🇲🇽 Curiosidades e Historia de México</option>
-                    <option value="misterio">🕵️ Sucesos de Misterio y Enigmas del Mundo</option>
-                    <option value="anomalias_tierra">🌋 Anomalías Geológicas y Abismos Terrestres</option>
-                    <option value="arqueologia_enigma">🏛️ Arqueología Documentada y Civilizaciones</option>
-                    <option value="ingenieria_extrema">⚙️ Megaestructuras e Ingeniería Extrema</option>
-                    <option value="espacio_profundo">🪐 Espacio Profundo y Señales Cósmicas</option>
-                    <option value="misterios_maritimos">🚢 Naufragios y Misterios del Océano</option>
-                    <option value="ciencia_tecnologia">🔬 Fronteras de la Ciencia y Física Disruptiva</option>
-                    <option value="terror">👻 Crímenes Reales y Casos Documentados</option>
-                    <option value="lugares_mundo">🌍 Lugares Asombrosos y Secretos del Mundo</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label class="block text-[10px] font-semibold uppercase tracking-wider text-amber-300 mb-1">
-                    2. Duración y Formato
-                  </label>
-                  <select
-                    id="opuscarSearchDuration"
-                    class="w-full rounded-xl bg-slate-950 border border-amber-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-                  >
-                    <option value="shorts" selected>📱 Shorts / TikTok (60-90s · 9:16)</option>
-                    <option value="youtube_4_6m">📺 Documental 4-6 min (16:9)</option>
-                    <option value="youtube_8_10m">🎬 Documental Largo 8-10 min (16:9)</option>
-                  </select>
-                </div>
-              </div>
-
-              <!-- Barra de Búsqueda y Botones -->
-              <div class="space-y-2">
-                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-300">
-                  3. Tema Específico o Palabras Clave (Opcional)
-                </label>
-                <div class="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="opuscarSearchQuery"
-                    type="text"
-                    placeholder="Escribe un tema (ej. 'La cueva de Naica', 'El pozo de Kola') o déjalo vacío..."
-                    class="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400"
-                  />
-                  <button
-                    type="button"
-                    id="btnOpuscarRandomScript"
-                    onclick="discoverRandomOpuscarTopic()"
-                    class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5 whitespace-nowrap"
-                    title="Seleccionar un tema viral sugerido al azar"
-                  >
-                    <span>🎲 Tema Sorpresa</span>
-                  </button>
-                  <button
-                    type="button"
-                    id="btnOpuscarSearchScript"
-                    onclick="searchAndGenerateOpuscarScript(false)"
-                    class="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-xs shadow-lg transition flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  >
-                    <span>✨ Investigar y Redactar</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Chips de Sugerencias Rápidas Dinámicas -->
-              <div class="space-y-1.5 pt-1">
-                <div class="flex items-center justify-between">
-                  <span class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">💡 Temas Sugeridos Dinámicos:</span>
-                  <button
-                    type="button"
-                    onclick="onOpuscarSearchCategoryChange(true)"
-                    class="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 transition"
-                    title="Consultar nuevos temas dinámicos"
-                  >
-                    <span>🔄 Más Temas (Wikipedia & Pool)</span>
-                  </button>
-                </div>
-                <div id="opuscarTopicChips" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                  <!-- Se llenan dinámicamente con JS -->
-                </div>
-              </div>
-
-              <!-- Tarjeta de Resultado con Título Recomendado y Ganchos -->
-              <div id="opuscarScriptResultCard" class="hidden p-3.5 rounded-xl bg-slate-950/90 border border-indigo-500/30 space-y-2.5">
-                <div class="flex items-center justify-between">
-                  <span class="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
-                    <span>✅</span> Guion Investigado con Éxito
-                  </span>
-                  <span id="opuscarResultDurationBadge" class="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 font-mono">
-                    ~75s (Shorts)
-                  </span>
-                </div>
-                <div>
-                  <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Título de Alto CTR:</span>
-                  <p id="opuscarResultBestTitle" class="text-xs font-bold text-amber-200 mt-0.5"></p>
-                </div>
-                <div class="flex flex-wrap gap-2 text-[10px] text-slate-400">
-                  <span id="opuscarResultHook" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300"></span>
-                  <span id="opuscarResultTags" class="text-indigo-400 font-mono"></span>
-                </div>
-                <!-- Selector de Ganchos Psicológicos de Retención -->
-                <div id="opuscarHooksSection" class="hidden pt-1 border-t border-slate-800/80">
-                  <span class="text-[10px] uppercase font-bold text-amber-300 tracking-wider flex items-center gap-1 mb-1.5">
-                    <span>🎯</span> Ganchos Virales de Retención (Haz clic para alternar inicio):
-                  </span>
-                  <div id="opuscarHooksContainer" class="flex flex-col gap-1.5"></div>
-                </div>
-                <!-- Vista Completa del Guion Investigado -->
-                <div class="pt-1 border-t border-slate-800/80">
-                  <div class="flex items-center justify-between mb-1">
-                    <span class="text-[10px] uppercase font-bold text-indigo-300 tracking-wider flex items-center gap-1">
-                      <span>📜</span> Guion Narrativo Generado:
-                    </span>
-                    <span id="opuscarResultWordCount" class="text-[10px] text-slate-400 font-mono"></span>
-                  </div>
-                  <div id="opuscarResultScriptPreview" class="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 font-sans leading-relaxed max-h-56 overflow-y-auto whitespace-pre-line select-text border-l-2 border-l-indigo-500"></div>
-                  <!-- Botones de Enlace Inter-Módulos -->
-                  <div class="pt-2 flex flex-wrap gap-2 border-t border-slate-800/60">
-                    <button
-                      type="button"
-                      onclick="exportOpuscarToYouTube()"
-                      class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-bold text-[11px] transition shadow flex items-center gap-1.5"
-                      title="Exportar este guion con timestamps al Automatizador YouTube"
-                    >
-                      <span>🎬</span>
-                      <span>Enviar a Automatizador YouTube (1-Clic)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onclick="switchMode('omni')"
-                      class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white font-bold text-[11px] transition shadow flex items-center gap-1.5"
-                      title="Producir como película híbrida en Omni-Studio"
-                    >
-                      <span>👑</span>
-                      <span>Producir en Omni-Studio Híbrido</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Título de la Pieza Animada</label>
-              <input
-                id="opuscarTitleInput"
-                type="text"
-                value="El Castillo de Chapultepec: El Único Alcázar Real de América"
-                placeholder="Título de la animación..."
-                class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
-              />
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300">Guion / Narración a Sincronizar</label>
-                <span id="opuscarNarrationCount" class="text-[10px] text-slate-400"></span>
-              </div>
-              <textarea
-                id="opuscarNarrationInput"
-                rows="5"
-                placeholder="Escribe la explicación a narrar y sincronizar..."
-                class="w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-xs text-white leading-relaxed focus:outline-none focus:border-indigo-500"
-              >En lo alto del Cerro del Chapulín se alza una fortaleza única en todo el continente americano: el Castillo de Chapultepec, construido en 1785 a 2,325 metros sobre el nivel del mar.</textarea>
-            </div>
-
-            <!-- Botón de Renderizado de Video -->
-            <div class="pt-2">
-              <button
-                type="button"
-                id="btnRenderOpuscar"
-                onclick="renderOpuscarVideo()"
-                class="w-full px-5 py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-xs shadow-xl transition flex items-center justify-center gap-2"
-              >
-                <span>🎬</span>
-                <span>Generar y Compilar Video MP4 con Locución & Subtítulos (Lemo-Opuscar)</span>
-              </button>
-            </div>
-
-            <!-- Progreso y Errores -->
-            <div id="opuscarProgressBarContainer" class="hidden p-3.5 rounded-xl bg-slate-950 border border-indigo-500/40 space-y-2">
-              <div class="flex items-center justify-between text-xs">
-                <span id="opuscarProgressText" class="text-indigo-200 font-medium">Procesando fotogramas deterministas...</span>
-                <span class="mono text-indigo-300">En curso</span>
-              </div>
-              <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                <div id="opuscarProgressBar" class="h-full bg-gradient-to-r from-indigo-500 to-pink-500 transition-all duration-300" style="width: 25%"></div>
-              </div>
-            </div>
-
-            <div id="opuscarErrorBox" class="hidden p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"></div>
-
-            <!-- 🎬 REPRODUCTOR DE VIDEOS DIORAMA / LEMO-OPUSCAR -->
-            <div id="opuscarLastVideoCard" class="p-4 rounded-2xl bg-slate-950/90 border border-emerald-500/40 shadow-2xl space-y-3">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                <div class="flex items-center gap-2">
-                  <span class="text-emerald-400 text-base">🎬</span>
-                  <h3 class="text-xs font-bold text-white uppercase tracking-wider">Videos Diorama Compilados (Lemo-Opuscar 9:16)</h3>
-                  <span class="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                    Listo para Ver y Descargar
-                  </span>
-                </div>
-                <!-- Selector rápido de videos diorama disponibles -->
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onclick="selectOpuscarShowcase('sahara')"
-                    id="btnShowcaseSahara"
-                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition flex items-center gap-1"
-                  >
-                    <span>🌍 Ojo del Sahara</span>
-                  </button>
-                  <button
-                    type="button"
-                    onclick="selectOpuscarShowcase('chapultepec')"
-                    id="btnShowcaseChapultepec"
-                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition flex items-center gap-1"
-                  >
-                    <span>🏰 Castillo de Chapultepec</span>
-                  </button>
-                  <button
-                    type="button"
-                    onclick="selectOpuscarShowcase('maya')"
-                    id="btnShowcaseMaya"
-                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition flex items-center gap-1"
-                  >
-                    <span>🏛️ Ciudad Maya</span>
-                  </button>
-                  <button
-                    type="button"
-                    onclick="selectOpuscarShowcase('chile')"
-                    id="btnShowcaseChile"
-                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition flex items-center gap-1"
-                  >
-                    <span>🌶️ El Chile</span>
-                  </button>
-                </div>
-              </div>
-              <div class="flex flex-col sm:flex-row items-center justify-center gap-5 pt-1">
-                <div class="w-full max-w-[260px] rounded-xl overflow-hidden bg-black border border-emerald-500/30 shadow-2xl flex justify-center">
-                  <video
-                    id="opuscarPreviewPlayer"
-                    controls
-                    preload="metadata"
-                    src="/projects/opuscar_chapultepec/chapultepec_diorama_9_16.mp4"
-                    class="w-full h-auto aspect-[9/16] max-h-[460px] object-contain bg-black"
-                  ></video>
-                </div>
-                <div class="space-y-3 flex-1 text-xs text-slate-300">
-                  <div>
-                    <h4 id="opuscarPreviewTitle" class="font-bold text-sm text-amber-300">🏰 El Castillo de Chapultepec: El Único Alcázar Real de América</h4>
-                    <p id="opuscarPreviewMeta" class="text-[10px] text-emerald-400 font-mono mt-0.5">88.0s · 60 FPS · Dalia Neural + Vals Imperial + Subtítulos Big Focus 1:1</p>
-                    <p id="opuscarPreviewDesc" class="text-slate-400 text-[11px] mt-1.5 leading-relaxed">
-                      Animación diorama multicapa paper-cut: Cerro del Chapulín, alcázar neoclásico con reloj ornamental, bandera ondeante en tiempo real, cota vertical animada a 2,325 m s.n.m., Paseo de la Reforma con carruaje imperial de Maximiliano y Carlota, y votación final A vs B en los comentarios.
-                    </p>
-                  </div>
-                  <div class="flex flex-wrap gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onclick="openOpuscarCurrentInModal()"
-                      id="btnOpenOpuscarModal"
-                      class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-lg"
-                    >
-                      <span>✨ Ver en Modal</span>
-                    </button>
-                    <a
-                      id="opuscarDownloadBtn"
-                      href="/projects/opuscar_chapultepec/chapultepec_diorama_9_16.mp4"
-                      download="chapultepec_diorama_9_16.mp4"
-                      class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-lg"
-                    >
-                      <span>📥 Descargar MP4</span>
-                    </a>
-                    <a
-                      id="opuscarOpenTabBtn"
-                      href="/projects/opuscar_chapultepec/chapultepec_diorama_9_16.mp4"
-                      target="_blank"
-                      class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition flex items-center gap-1.5"
-                    >
-                      <span>↗️ Abrir en Pestaña Nueva</span>
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      <!-- ============================================================ -->
-      <!-- ⚡ MÓDULO NUEVO: ANIMATED SHORTS (3D/WebGL + RAPIER + PIXELFX + EARSHOT) -->
-      <!-- ============================================================ -->
-      <main id="panelShorts" class="lg:col-span-8 space-y-5 hidden">
-        <div class="glass rounded-2xl p-5 space-y-5 border border-violet-500/40 shadow-2xl">
-          <!-- Encabezado del Módulo -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="text-2xl">⚡</span>
-                <h2 class="text-lg font-bold text-white tracking-tight">ANIMATED SHORTS STUDIO (3D/WebGL · FÍSICA RAPIER · PIXELFX · EARSHOT)</h2>
-                <span class="px-2.5 py-0.5 text-[10px] font-bold rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/40">
-                  Suite Multi-Repo Unificada
-                </span>
-              </div>
-              <p class="text-xs text-slate-400 mt-1">
-                Generador de shorts verticales (9:16) con estética 3D WebGL, dinámica física con Rapier, partículas PixelFX y diseño sonoro procedural foley con Earshot.
-              </p>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="text-xs text-violet-400 font-semibold px-2.5 py-1 rounded-lg bg-violet-500/10 border border-violet-500/20">
-                ● 60 FPS · 5 Actos Narrativos
-              </span>
-            </div>
-          </div>
-
-          <!-- Selector de Temas Especializados -->
-          <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                <span>📚</span>
-                <span>Paso 1: Selecciona la Categoría Temática</span>
-              </label>
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  onclick="refreshShortsTopics()"
-                  class="px-2.5 py-1 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 text-[11px] font-semibold transition flex items-center gap-1 shadow-sm"
-                  title="Cargar nuevos presets variados"
-                >
-                  <span>🔄</span>
-                  <span>Más Temas (Variedad)</span>
-                </button>
-                <span class="text-[10px] text-slate-400">Reglas de Investigación Activas</span>
-              </div>
-            </div>
-            <div id="shortsTopicsContainer" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              <!-- Se inyecta dinámicamente desde shorts_studio.js -->
-            </div>
-          </div>
-
-          <!-- Selección y Edición de Título -->
-          <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
-            <input type="hidden" id="shortsActiveTopicId" value="arqueologia_enigma" />
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                <span>🎯</span>
-                <span>Paso 2: Título con Gancho y Precisión Documentada</span>
-              </label>
-              <div class="flex items-center gap-2 text-xs">
-                <span class="text-slate-400">Presets investigados:</span>
-                <select id="shortsPresetsSelect" class="bg-slate-950 border border-slate-700 text-xs text-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-violet-500">
-                  <!-- Se inyecta dinámicamente -->
-                </select>
-              </div>
-            </div>
-            <div class="flex gap-2">
-              <input
-                type="text"
-                id="shortsTitleInput"
-                class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs font-medium focus:outline-none focus:border-violet-500 transition"
-                placeholder="Escribe o personaliza el título..."
-              />
-              <button
-                type="button"
-                onclick="generateShortsScript()"
-                class="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-bold whitespace-nowrap shadow-lg shadow-violet-600/20 transition flex items-center gap-1.5"
-              >
-                <span>✨</span>
-                <span>Generar Guion Investigado</span>
-              </button>
-            </div>
-            <div id="shortsScriptStatus" class="min-h-[20px]"></div>
-          </div>
-
-          <!-- Contenedor del Guion en 5 Actos y Desglose de Foley Earshot -->
-          <div id="shortsScriptContainer" class="space-y-4">
-            <div class="p-8 rounded-xl bg-slate-950/40 border border-slate-800/60 text-center space-y-2">
-              <span class="text-3xl">🎬</span>
-              <h3 class="text-xs font-bold text-slate-300">Ningún guion generado aún</h3>
-              <p class="text-[11px] text-slate-500 max-w-md mx-auto">
-                Selecciona una categoría temática arriba y presiona "Generar Guion Investigado" para desglosar la historia en 5 actos con fuentes contrastadas y pistas foley de Earshot.
-              </p>
-            </div>
-          </div>
-
-          <!-- Controles de Compilación y Reproductor de Animated Short -->
-          <div id="shortsVideoSection" class="p-5 rounded-2xl bg-slate-900/90 border border-violet-500/30 space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 class="text-xs font-bold text-violet-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <span>🎬</span>
-                  <span>Paso 3: Renderizar Video 9:16 (WebGL / 3D / Foley / Subtítulos)</span>
-                </h3>
-                <p class="text-[11px] text-slate-400 mt-0.5">
-                  Generación de video Full HD 1080×1920 con movimiento de cámara continuo, partículas, audio foley y subtítulos Big Focus.
-                </p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  id="btnRenderAnimatedShort"
-                  onclick="renderAnimatedShortVideo()"
-                  class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30 transition flex items-center gap-2 whitespace-nowrap"
-                >
-                  <span>🚀</span>
-                  <span>Renderizar Video Completo (MP4)</span>
-                </button>
-                <button
-                  type="button"
-                  onclick="switchMode('omni')"
-                  class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white text-xs font-bold shadow-lg transition flex items-center gap-1.5 whitespace-nowrap"
-                  title="Llevar a Omni-Studio para renderizar con maqueta 3D Blender 5.3"
-                >
-                  <span>👑</span>
-                  <span>Producir en Omni-Studio Híbrido</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Selector de Voz dedicado para Animated Shorts -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 pb-1 border-t border-slate-800/80">
-              <div>
-                <label for="shortsVoiceSelect" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <span>🎙️</span>
-                  <span>Voz del Narrador (Locución Neuronal)</span>
-                </label>
-                <select id="shortsVoiceSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500">
-                  <option value="es-MX-JorgeNeural" selected>🇲🇽 Jorge (Masculina · Enérgica / Documental · MX)</option>
-                  <option value="es-MX-DaliaNeural">🇲🇽 Dalia (Femenina · Expresiva / Relato · MX)</option>
-                  <option value="es-MX-BeatrizNeural">🇲🇽 Beatriz (Femenina · Cálida / Educativa · MX)</option>
-                  <option value="es-ES-AlvaroNeural">🇪🇸 Álvaro (Masculina · Historia / Misterio · ES)</option>
-                  <option value="es-MX-CecilioNeural">🇲🇽 Cecilio (Masculina · Reflexiva / Profunda · MX)</option>
-                  <option value="es-MX-LarissaNeural">🇲🇽 Larissa (Femenina · Dinámica / Juvenil · MX)</option>
-                  <option value="en-US-ChristopherNeural">🇺🇸 Christopher (Inglés · Documental · US)</option>
-                </select>
-              </div>
-              <div class="flex flex-col justify-end">
-                <span class="text-[10px] text-slate-400 leading-relaxed">
-                  Audio sintetizado en alta definición, masterizado automáticamente con <strong>Foley Earshot</strong> y reducción sidechain (ducking) bajo la voz.
-                </span>
-              </div>
-            </div>
-
-            <!-- Barra de Progreso de Render -->
-            <div id="shortsRenderProgressBox" class="hidden space-y-2 p-3 rounded-xl bg-slate-950/80 border border-violet-500/20">
-              <div class="flex items-center justify-between text-xs">
-                <span id="shortsRenderProgressText" class="text-violet-300 font-semibold animate-pulse">Sintetizando locución y renderizando fotogramas a 60 fps...</span>
-              </div>
-              <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-                <div id="shortsRenderProgressBar" class="bg-gradient-to-r from-violet-500 to-emerald-400 h-2 rounded-full transition-all duration-300 w-1/4"></div>
-              </div>
-            </div>
-
-            <!-- Reproductor 9:16 de Animated Short -->
-            <div id="shortsVideoCard" class="hidden pt-2">
-              <div class="flex flex-col sm:flex-row items-center justify-center gap-5 p-4 rounded-xl bg-slate-950 border border-violet-500/40">
-                <div class="w-full max-w-[240px] rounded-xl overflow-hidden bg-black border border-violet-500/30 shadow-2xl flex justify-center">
-                  <video
-                    id="shortsPreviewPlayer"
-                    controls
-                    preload="metadata"
-                    class="w-full h-auto aspect-[9/16] max-h-[440px] object-contain bg-black"
-                  ></video>
-                </div>
-                <div class="space-y-3 flex-1 text-xs text-slate-300">
-                  <div>
-                    <h4 id="shortsPreviewTitle" class="font-bold text-sm text-violet-300">Título del Animated Short</h4>
-                    <p id="shortsPreviewMeta" class="text-[10px] text-emerald-400 font-mono mt-0.5">68.5s · 60 FPS · Dalia Neural + Foley Earshot + Subtítulos 1:1</p>
-                    <p id="shortsPreviewDesc" class="text-slate-400 text-[11px] mt-1.5 leading-relaxed">
-                      Video vertical 9:16 generado proceduralmente con 5 actos cinematográficos, partículas PixelFX y foley dinámico Earshot.
-                    </p>
-                  </div>
-                  <div class="flex flex-wrap gap-2.5 pt-2">
-                    <a
-                      id="shortsDownloadBtn"
-                      href="#"
-                      download="animated_short_9_16.mp4"
-                      class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-lg"
-                    >
-                      <span>📥 Descargar MP4</span>
-                    </a>
-                    <a
-                      id="shortsOpenTabBtn"
-                      href="#"
-                      target="_blank"
-                      class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition flex items-center gap-1.5"
-                    >
-                      <span>↗ Abrir en Pestaña</span>
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      <!-- ============================================================ -->
-      <!-- 👑 MÓDULO OMNI-STUDIO: CINE HÍBRIDO MULTIMODAL UNIFICADO    -->
-      <!-- ============================================================ -->
-      <main id="panelOmni" class="lg:col-span-8 space-y-5">
-        <div class="glass rounded-2xl p-5 space-y-5 border border-amber-500/40 shadow-2xl bg-gradient-to-b from-slate-900/90 via-slate-950/95 to-slate-950">
-          <!-- Encabezado del Módulo -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
-            <div>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-2xl">👑</span>
-                <h2 class="text-lg font-bold text-white tracking-tight">OMNI-STUDIO: CINE HÍBRIDO MULTIMODAL</h2>
-                <span class="px-2.5 py-0.5 text-[10px] font-bold rounded-full bg-gradient-to-r from-amber-500/20 via-rose-500/20 to-indigo-500/20 text-amber-300 border border-amber-500/40">
-                  Blender 5.3 + IA + Opuscar + Foley · 100% Gratuito
-                </span>
-              </div>
-              <p class="text-xs text-slate-400 mt-1 leading-relaxed">
-                La convergencia total de todos los motores del estudio: orquesta en una sola línea de producción la investigación histórica/científica, maqueta 3D en Blender 5.3 EEVEE Next local, cine en código Lemo-Opuscar, fotorrealismo IA, diseño sonoro Foley psicoacústico Earshot y masterización broadcast en un video Full HD listo para publicar.
-              </p>
-            </div>
-          </div>
-
-          <!-- Buscador y Generador de Temas Híbridos -->
-          <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
-            <div class="space-y-1.5">
-              <label for="omniTopicInput" class="block text-xs font-semibold text-slate-300">
-                <span>🎯 Tema a Investigar y Producir</span>
-              </label>
-              <div class="flex flex-col sm:flex-row gap-2">
-                <input
-                  id="omniTopicInput"
-                  type="text"
-                  placeholder="Escribe cualquier tema (ej. 'La acústica de Teotihuacán', 'Motor de 4 tiempos', 'El batallón de San Patricio')..."
-                  class="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                />
-                <button
-                  type="button"
-                  id="btnOmniRandomScript"
-                  onclick="discoverRandomOmniTopic()"
-                  class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  title="Elegir tema sorpresa verificado al azar"
-                >
-                  <span>🎲 Tema Sorpresa</span>
-                </button>
-                <button
-                  type="button"
-                  id="btnOmniGenerateScript"
-                  onclick="generateOmniScript(false)"
-                  class="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 hover:from-amber-400 hover:to-rose-500 text-white font-bold text-xs shadow-lg transition flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <span>✨ Redactar y Diseñar Escenas</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Sugerencias de Temas Rápidos -->
-            <div class="space-y-1.5 pt-1">
-              <span class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">💡 Temas de Hibridación Demostrada:</span>
-              <div id="omniTopicChips" class="flex flex-wrap gap-1.5"></div>
-            </div>
-
-            <!-- Selectores de Producción: Formato y Voz -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
-              <div>
-                <label for="omniFormatSelect" class="block text-[11px] font-semibold text-slate-300 mb-1">
-                  <span>📐 Formato de Video</span>
-                </label>
-                <select id="omniFormatSelect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400">
-                  <option value="vertical" selected>📱 Vertical 9:16 (Shorts / TikTok / Reels · 1080x1920)</option>
-                  <option value="horizontal">🎬 Horizontal 16:9 (Documental YouTube HD · 1920x1080)</option>
-                </select>
-              </div>
-              <div>
-                <label for="omniVoiceSelect" class="block text-[11px] font-semibold text-slate-300 mb-1">
-                  <span>🎙️ Voz Narrador (Edge TTS HD)</span>
-                </label>
-                <select id="omniVoiceSelect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400">
-                  <option value="es-MX-JorgeNeural" selected>🇲🇽 Jorge (Masculina · Enérgica / Documental · MX)</option>
-                  <option value="es-MX-DaliaNeural">🇲🇽 Dalia (Femenina · Expresiva / Relato · MX)</option>
-                  <option value="es-ES-AlvaroNeural">🇪🇸 Álvaro (Masculina · Historia / Misterio · ES)</option>
-                  <option value="es-MX-BeatrizNeural">🇲🇽 Beatriz (Femenina · Cálida / Educativa · MX)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <!-- Contenedor de Actos Híbridos Generados -->
-          <div id="omniScriptSection" class="hidden space-y-3">
-            <div class="flex items-center justify-between border-b border-slate-800/80 pb-2">
-              <h3 class="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                <span>📋</span>
-                <span>Guion Híbrido en 5 Actos con Asignación Multi-Motor</span>
-              </h3>
-              <span class="text-[10px] text-slate-400">Edita cualquier texto antes de renderizar</span>
-            </div>
-            <div id="omniActsList" class="space-y-2.5"></div>
-
-            <!-- Botón Principal de Compilación -->
-            <div class="pt-3">
-              <button
-                type="button"
-                id="btnOmniRenderMaster"
-                onclick="renderOmniMasterVideo()"
-                class="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:from-amber-400 hover:via-rose-400 hover:to-indigo-500 text-white font-extrabold text-sm shadow-xl shadow-rose-950/40 transition transform active:scale-[0.99] flex items-center justify-center gap-2"
-              >
-                <span>🚀</span>
-                <span>PRODUCIR OBRA MAESTRA HÍBRIDA (1 CLIC)</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Barra de Progreso Multi-Etapa -->
-          <div id="omniProgressBox" class="hidden space-y-2 p-3.5 rounded-xl bg-slate-950 border border-amber-500/30">
-            <div class="flex items-center justify-between text-xs">
-              <span id="omniProgressText" class="text-amber-300 font-semibold animate-pulse">Iniciando producción multimodal...</span>
-            </div>
-            <div class="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
-              <div id="omniProgressBar" class="bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-500 h-2.5 rounded-full transition-all duration-500 w-1/12"></div>
-            </div>
-          </div>
-
-          <!-- Reproductor Cinemático Integrado -->
-          <div id="omniVideoCard" class="hidden pt-2">
-            <div class="flex flex-col sm:flex-row items-center justify-center gap-5 p-4 rounded-xl bg-slate-950 border border-amber-500/40 shadow-2xl">
-              <div class="w-full max-w-[280px] rounded-xl overflow-hidden bg-black border border-amber-500/30 shadow-2xl flex justify-center">
-                <video
-                  id="omniVideoPlayer"
-                  controls
-                  preload="metadata"
-                  class="w-full h-auto max-h-[460px] object-contain bg-black"
-                ></video>
-              </div>
-              <div class="space-y-3 flex-1 text-xs text-slate-300">
-                <div>
-                  <h4 id="omniVideoTitle" class="font-bold text-base text-amber-300">Título de la Obra Maestra</h4>
-                  <p id="omniVideoMeta" class="text-[11px] text-emerald-400 font-mono mt-0.5">Full HD · Blender 5.3 + IA + Opuscar + Foley</p>
-                  <p class="text-slate-400 text-xs mt-1.5 leading-relaxed">
-                    Video producido con la unión de todos los módulos: animación 3D procedural en Blender 5.3, arte fotorrealista IA, cine en código Lemo-Opuscar, efectos de sonido Foley psicoacústicos Earshot y masterización con Spotify Pedalboard.
-                  </p>
-                </div>
-                <div class="flex flex-wrap gap-2.5 pt-2">
-                  <a
-                    id="omniDownloadBtn"
-                    href="#"
-                    download="obra_maestra_hibrida.mp4"
-                    class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white font-bold text-xs transition flex items-center gap-1.5 shadow-lg"
-                  >
-                    <span>📥 Descargar Video MP4</span>
-                  </a>
-                  <a
-                    id="omniZipBtn"
-                    href="#"
-                    download="paquete_hibrido.zip"
-                    class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition flex items-center gap-1.5 border border-slate-700"
-                  >
-                    <span>📦 Descargar Paquete ZIP</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      <!-- ============================================================ -->
-      <!-- 🧊 MÓDULO 3D DEDICADO: BLENDER 5.3 + EEVEE NEXT              -->
-      <!-- ============================================================ -->
-      <main id="panelBlender" class="lg:col-span-8 space-y-5">
-        <div class="glass rounded-2xl p-5 space-y-5 border border-cyan-500/40 shadow-2xl">
-          <!-- Encabezado del Módulo -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div>
-              <div class="flex items-center gap-2">
-                <span class="text-2xl">🧊</span>
-                <h2 class="text-lg font-bold text-white tracking-tight">MOTOR DE ANIMACIÓN 3D EDUCATIVA (BLENDER 5.3)</h2>
-                <span class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                  EEVEE Next · $0 Costo
-                </span>
-              </div>
-              <p class="text-xs text-slate-400 mt-1">
-                Generador de animaciones tridimensionales de maqueta técnica, despiece de componentes (Exploded View), cortes 120° (Cutaway) y cinemática mecánica en tiempo real. 100% Local sin APIs externas ni servicios en la nube.
-              </p>
-            </div>
-            <div id="blenderStatusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950 border border-emerald-500/40 text-emerald-300 text-xs font-semibold whitespace-nowrap">
-              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>Blender 5.3 Conectado</span>
-            </div>
-          </div>
-
-          <!-- Reproductor Principal Integrado de Video 3D (En Vivo) -->
-          <div class="space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
-                <span>🎬</span>
-                <span>Reproductor del Prototipo Oficial (Motor de 4 Tiempos · Punto 11)</span>
-              </div>
-              <span class="text-[11px] text-slate-400">Vertical 9:16 (1080×1920) · Full HD · Narración Neuronal + Subtítulos</span>
-            </div>
-
-            <!-- Contenedor del Video -->
-            <div class="relative rounded-2xl bg-slate-950 border border-cyan-500/30 overflow-hidden shadow-2xl flex flex-col md:flex-row items-center justify-center p-4 gap-6">
-              <div class="w-full max-w-[280px] sm:max-w-[320px] rounded-xl overflow-hidden bg-black border border-cyan-500/40 shadow-xl flex-shrink-0">
-                <video
-                  id="blenderLiveVideoPlayer"
-                  src="/projects/showcase_turbocharger_vertical_9_16/video_showcase_turbocharger_vertical_9_16.mp4"
-                  controls
-                  autoplay
-                  loop
-                  playsinline
-                  class="w-full h-auto aspect-[9/16] object-contain bg-black"
-                ></video>
-              </div>
-
-              <!-- Lista de Escenas Interactiva -->
-              <div class="flex-1 space-y-2 w-full text-xs">
-                <div class="font-bold text-amber-300 uppercase tracking-wider text-[11px] mb-1">
-                  📍 Selecciona una Escena para Visualizar en el Reproductor:
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  <button type="button" onclick="playCustomVideoUrl('/projects/showcase_turbocharger_vertical_9_16/video_showcase_turbocharger_vertical_9_16.mp4')" class="p-2.5 rounded-xl bg-gradient-to-r from-amber-600/40 to-orange-600/40 hover:from-amber-600/60 hover:to-orange-600/60 border border-amber-400/50 text-amber-100 font-bold text-left transition col-span-1 sm:col-span-2 flex items-center justify-between shadow-lg shadow-amber-500/10">
-                    <span class="flex items-center gap-1.5"><span>🔥</span><span>Video Maestro: Turbocompresor Automotriz (131s · 14 Tomas Dinámicas · 9:16)</span></span>
-                    <span class="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full border border-amber-500/30">NUEVO: ULTRA-DINÁMICO ★</span>
-                  </button>
-                  <button type="button" onclick="playCustomVideoUrl('/projects/showcase_refrigerator_vertical_9_16/video_showcase_refrigerador_vertical_9_16.mp4')" class="p-2.5 rounded-xl bg-gradient-to-r from-emerald-600/40 to-cyan-600/40 hover:from-emerald-600/60 hover:to-cyan-600/60 border border-emerald-400/50 text-emerald-100 font-bold text-left transition col-span-1 sm:col-span-2 flex items-center justify-between shadow-lg shadow-emerald-500/10">
-                    <span class="flex items-center gap-1.5"><span>❄️</span><span>Video Maestro: Refrigerador (105s · Voz Dalia · 9:16)</span></span>
-                    <span class="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30">FINALIZADO</span>
-                  </button>
-                  <button type="button" onclick="playBlenderScene('master')" class="p-2.5 rounded-xl bg-gradient-to-r from-cyan-600/30 to-indigo-600/30 hover:from-cyan-600/50 hover:to-indigo-600/50 border border-cyan-400/50 text-cyan-100 font-bold text-left transition col-span-1 sm:col-span-2 flex items-center justify-between">
-                    <span>🚗 Motor 4 Tiempos (Benchmark Prototipo · 46s)</span>
-                    <span class="text-[10px] text-cyan-300 font-normal">Vertical 9:16</span>
-                  </button>
-                  <button type="button" onclick="playBlenderScene(1)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">1. Hero View:</span> Presentación 3D del motor
-                  </button>
-                  <button type="button" onclick="playBlenderScene(2)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">2. Close-Up:</span> Acercamiento al cilindro
-                  </button>
-                  <button type="button" onclick="playBlenderScene(3)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">3. Exploded:</span> Despiece axial de piezas
-                  </button>
-                  <button type="button" onclick="playBlenderScene(4)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">4. Cutaway:</span> Carrera PMS a PMI
-                  </button>
-                  <button type="button" onclick="playBlenderScene(5)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">5. Válvulas:</span> Admisión y escape coordinadas
-                  </button>
-                  <button type="button" onclick="playBlenderScene(6)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">6. Crank Track:</span> Biela y cigüeñal (torque)
-                  </button>
-                  <button type="button" onclick="playBlenderScene(7)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">7. Proceso:</span> 4 Tiempos (Chispa + Fuego)
-                  </button>
-                  <button type="button" onclick="playBlenderScene(8)" class="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 text-slate-200 text-left transition">
-                    <span class="font-semibold text-cyan-300">8. Continuo:</span> Vista general régimen final
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 💡 PANEL DE BÚSQUEDA Y SUGERENCIAS DE TEMAS 3D (ASISTENTE PEDAGÓGICO) -->
-          <div class="p-4 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-cyan-950/40 border border-cyan-500/40 shadow-xl space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="text-xl">💡</span>
-                  <h3 class="text-xs font-bold text-white uppercase tracking-wider">Buscador de Temas Técnicos 3D & Sugerencias de Funcionamiento</h3>
-                  <span class="px-2 py-0.5 text-[9px] font-bold rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                    Asistente Pedagógico
-                  </span>
-                </div>
-                <p class="text-[11px] text-slate-400 mt-0.5">
-                  Escribe un mecanismo o pulsa sobre una sugerencia para ver cómo funciona cada componente, qué efectos sonoros (SFX) lleva y cómo animarlo en 3D.
-                </p>
-              </div>
-              <span class="text-[10px] text-cyan-400 font-mono bg-cyan-950/60 px-2.5 py-1 rounded-lg border border-cyan-800/40">
-                100% Procedural & Libre
-              </span>
-            </div>
-
-            <!-- Input de Búsqueda Libre y Botones -->
-            <div class="flex flex-col sm:flex-row gap-2">
-              <input
-                id="blenderTopicSearchQuery"
-                type="text"
-                placeholder="Escribe el mecanismo que deseas realizar (ej. 'Turbocompresor', 'GPU vs CPU', 'Motor Wankel', 'Reactor Nuclear')..."
-                class="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
-              />
-              <button
-                type="button"
-                id="btnBlenderRandomTopic"
-                onclick="searchAndApplyBlenderTopic(true)"
-                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5 whitespace-nowrap"
-                title="Elegir un mecanismo o sistema técnico al azar"
-              >
-                <span>🎲 Tema Sorpresa</span>
-              </button>
-              <button
-                type="button"
-                id="btnBlenderApplyTopic"
-                onclick="searchAndApplyBlenderTopic(false)"
-                class="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs shadow-lg transition flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <span>✨ Cargar Explicación</span>
-              </button>
-            </div>
-
-            <!-- Categorías y Chips de Sugerencias -->
-            <div class="space-y-2 pt-1">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">🔬 Sugerencias de Sistemas & Principios Físicos:</span>
-                <span class="text-[9px] text-slate-500">Haz clic en cualquier chip para ver cómo funciona</span>
-              </div>
-              
-              <!-- Chips por Categoría -->
-              <div class="flex flex-wrap gap-1.5">
-                <!-- Automotriz -->
-                <button type="button" onclick="loadBlenderTopic('turbocharger')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/30 hover:border-amber-400 text-amber-200 text-[11px] transition flex items-center gap-1">
-                  <span>🔥 Turbocompresor (Boost & Wastegate)</span>
-                </button>
-                <button type="button" onclick="loadBlenderTopic('combustion_engine')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>🚗 Motor 4 Tiempos (Ciclo Otto)</span>
-                </button>
-                <button type="button" onclick="loadBlenderTopic('automatic_transmission')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>⚙️ Transmisión Automática (Planetario)</span>
-                </button>
-                <button type="button" onclick="loadBlenderTopic('wankel_engine')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>🔄 Motor Wankel Rotativo</span>
-                </button>
-                <!-- Hardware & Computación (Inspirado en la imagen GPU) -->
-                <button type="button" onclick="loadBlenderTopic('gpu_vs_cpu')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 hover:border-emerald-400 text-emerald-200 text-[11px] transition flex items-center gap-1 font-semibold">
-                  <span>⚡ GPU vs CPU (Paralelismo Masivo en Gradas)</span>
-                </button>
-                <!-- Termodinámica & Fluidos -->
-                <button type="button" onclick="loadBlenderTopic('refrigerator_cycle')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>❄️ Ciclo Frigorífico (Joule-Thomson)</span>
-                </button>
-                <button type="button" onclick="loadBlenderTopic('turbofan_jet')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>✈️ Turbofán Aeronáutico (Reacción)</span>
-                </button>
-                <!-- Robótica y Energía -->
-                <button type="button" onclick="loadBlenderTopic('printer_3d_fdm')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>🖨️ Impresora 3D FDM (Cinemática CoreXY)</span>
-                </button>
-                <button type="button" onclick="loadBlenderTopic('nuclear_reactor')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-[11px] transition flex items-center gap-1">
-                  <span>⚛️ Reactor Nuclear PWR (Circuito Doble)</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Tarjeta Didáctica Desplegable: ¿Cómo funciona este mecanismo? -->
-            <div id="blenderTopicExplainerCard" class="p-4 rounded-xl bg-slate-950/95 border border-cyan-500/30 space-y-3">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
-                <div class="flex items-center gap-2">
-                  <span id="blenderTopicCardIcon" class="text-xl">🔥</span>
-                  <div>
-                    <h4 id="blenderTopicCardTitle" class="text-xs font-bold text-cyan-200 uppercase tracking-wider">
-                      Turbocompresor Automotriz (Flujo Dual Inconel & Boost)
-                    </h4>
-                    <span id="blenderTopicCardPrinciple" class="text-[10px] text-amber-300 font-mono">
-                      Principio: Termodinámica de Brayton modificada + Sobrealimentación forzada
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  id="btnInjectBlenderTopic"
-                  onclick="injectBlenderTopicToStudio()"
-                  class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-[11px] transition flex items-center gap-1.5 shadow-md whitespace-nowrap self-start sm:self-auto"
-                >
-                  <span>📝 Inyectar Guion al Estudio 3D</span>
-                </button>
-              </div>
-
-              <!-- Explicación de Funcionamiento Paso a Paso -->
-              <div class="space-y-2 text-xs">
-                <div>
-                  <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">¿Cómo Funciona?</span>
-                  <p id="blenderTopicCardDesc" class="text-slate-300 text-[11px] leading-relaxed mt-0.5">
-                    Los gases calientes de escape (~950°C) hacen girar el rodete de turbina Inconel a más de 150,000 RPM. A través de un eje central lubricado (CHRA), se acciona el rodete compresor de aluminio billet, aspirando y comprimiendo aire atmosférico fresco para inyectar oxígeno de alta densidad al motor. La válvula wastegate y blow-off evacuan el exceso de sobrepresión para proteger el bloque y prevenir choque de onda.
-                  </p>
-                </div>
-
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
-                  <!-- Componentes -->
-                  <div class="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-cyan-300">🧩 Componentes Clave:</span>
-                    <p id="blenderTopicCardComponents" class="text-[10px] text-slate-300 leading-tight">
-                      Caracola de escape Inconel, Turbina radial, Cartucho central CHRA a 150k RPM, Rodete compresor billet, Válvula wastegate con diafragma.
-                    </p>
-                  </div>
-
-                  <!-- Efectos Sonoros (SFX) -->
-                  <div class="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-amber-300">🔊 Efectos Sonoros (SFX):</span>
-                    <p id="blenderTopicCardSFX" class="text-[10px] text-slate-300 leading-tight">
-                      Silbido agudo de cojinetes cerámicos a 150,000 RPM, soplido de inducción forzada, despiece metálico axial y descarga blow-off valve (pssshh-tututu).
-                    </p>
-                  </div>
-
-                  <!-- Tomas de Cámara 3D -->
-                  <div class="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-300">🎥 Tomas 3D Sugeridas:</span>
-                    <p id="blenderTopicCardCamera" class="text-[10px] text-slate-300 leading-tight">
-                      Exploded View (despiece axial de caracolas y eje), Cutaway 120° (flujo rojo/azul de calor) y Extreme Close-Up a los álabes del compresor.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Estudio de Renderizado Personalizado 3D -->
-          <div class="space-y-4 pt-4 border-t border-slate-800">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-200">🛠️ Estudio de Renderizado de Escenas 3D (Blender EEVEE)</h3>
-              <span class="text-[11px] text-emerald-400 font-semibold">$0.00 / Procesamiento Local</span>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Modelo 3D Procedural</label>
-                <select id="blenderModelSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white">
-                  <option value="turbocharger" selected>🔥 Turbocompresor Automotriz (Turbina Inconel + Compresor Billet + CHRA + Wastegate)</option>
-                  <option value="refrigerator_cycle">❄️ Refrigerador (Circuito Cerrado + Compresor Seccionado + Capilar)</option>
-                  <option value="combustion_engine">🚗 Motor 4 Tiempos (Pistón, Biela, Cigüeñal, Válvulas, Bujía)</option>
-                  <option value="automatic_transmission">⚙️ Transmisión Automática (Tren Planetario Epicicloidal + Convertidor)</option>
-                  <option value="printer_3d_fdm">🖨️ Impresora 3D FDM (Pórtico V-Slot + Correas GT2 + Hotend + Capas)</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-cyan-300 mb-1">Composición / Cámara ★</label>
-                <select id="blenderCompositionSelect" class="w-full rounded-xl bg-slate-950 border border-cyan-500/40 px-3 py-2 text-xs text-white">
-                  <option value="hero_view">🌟 Hero Shot (Vista General de Estudio)</option>
-                  <option value="close_up_view">🔍 Close-Up (Acercamiento a Subsistema)</option>
-                  <option value="extreme_close_up">🔬 Extreme Close-Up (Macro Extremo)</option>
-                  <option value="cutaway_view">✂️ Cutaway (Corte Transversal Técnico)</option>
-                  <option value="exploded_view">💥 Exploded View (Despiece Axial)</option>
-                  <option value="internal_tracking">🎯 Internal Tracking (Cavidad Funcional)</option>
-                  <option value="tracking">🔄 Tracking Shot (Seguimiento de Movimiento)</option>
-                  <option value="isometric">📐 Isometric View (Perspectiva Técnica 38°)</option>
-                  <option value="side_view">↔️ Side View (Vista Lateral)</option>
-                  <option value="top_view">⬇️ Top View (Vista Superior)</option>
-                  <option value="turntable_orbit">🌐 Orbit Shot (Recorrido Orbital)</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Formato de Pantalla</label>
-                <select id="blenderFormatSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white">
-                  <option value="9:16" selected>📱 Vertical 9:16 (1080×1920 Shorts/TikTok/Reels)</option>
-                  <option value="16:9">📺 Horizontal 16:9 (1920×1080 YouTube HD)</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Perfil de Renderizado</label>
-                <select id="blenderProfileSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white">
-                  <option value="draft" selected>⚡ Draft (~0.3s/frame · 15fps · 8 muestras)</option>
-                  <option value="standard">⚖️ Estándar (~0.8s/frame · 24fps · 16 muestras)</option>
-                  <option value="high">💎 Alta Calidad (~1.5s/frame · 30fps · 32 muestras)</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Controles de Ritmo y Duración Dinámica (1 a 3 Minutos) -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-amber-300 mb-1 flex items-center justify-between">
-                  <span>⏱️ Duración de Video (1 a 3 Minutos)</span>
-                  <span class="text-[9px] text-amber-400 font-mono">Retención TikTok/Shorts</span>
-                </label>
-                <select id="blenderDurationSelect" class="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2 text-xs text-white">
-                  <option value="75">⚡ 1:15 min (75s · Viral Ágil / Alto CTR)</option>
-                  <option value="105">🎯 1:45 min (105s · Despiece Completo)</option>
-                  <option value="132" selected>🔥 2:12 min (132s · 14 Tomas Dinámicas ★ Recomendado)</option>
-                  <option value="180">🎓 3:00 min (180s · Masterclass Técnica Máxima)</option>
-                </select>
-              </div>
-
-              <div>
-                <label class="block text-[11px] font-semibold uppercase tracking-wider text-cyan-300 mb-1 flex items-center justify-between">
-                  <span>🎬 Ritmo Cinemático de Cámara</span>
-                  <span class="text-[9px] text-cyan-400 font-mono">Multi-Toma</span>
-                </label>
-                <select id="blenderPacingSelect" class="w-full rounded-xl bg-slate-950 border border-cyan-500/40 px-3 py-2 text-xs text-white">
-                  <option value="ultra_dynamic" selected>⚡ Ultra-Dinámico (Cortes cada 6-8s · 14 tomas · Cero planos estáticos ★)</option>
-                  <option value="standard">⚖️ Dinámico Moderado (Cortes cada 10-12s · 8 tomas)</option>
-                  <option value="documentary">🎥 Documental Suave (Tomas largas de 15-20s)</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Narración Opcional -->
-            <div>
-              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Narración a Sincronizar (Voz Neuronal + Subtítulos Dinámicos)</label>
-              <input
-                id="blenderNarrationInput"
-                type="text"
-                placeholder="Ejemplo: Observa cómo el pistón desciende succionando la mezcla de aire y combustible..."
-                value="Observa el movimiento sincronizado del pistón, la biela y el cigüeñal transformando la energía en movimiento rotativo."
-                class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
-              />
-            </div>
-
-            <!-- FASE 3.3: Director de Referencias Visuales (Modo A) & Director Visual Autónomo (Modo B) -->
-            <div class="p-3.5 rounded-xl bg-slate-950/90 border border-indigo-500/40 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-xs font-bold text-indigo-300">🎨 Fase 3.3 — Visual Reference Director (Modo A con Imagen) & Autonomous Director (Modo B)</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/40">OpenCV Local · 8 Perfiles</span>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Imagen de Referencia (Opcional · Modo A)</label>
-                  <input id="blenderReferenceFile" type="file" accept="image/*" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-200" />
-                  <input id="blenderReferencePathHidden" type="hidden" value="" />
-                </div>
-                <div>
-                  <label class="block text-[11px] font-semibold uppercase tracking-wider text-indigo-300 mb-1">Modalidad de Referencia</label>
-                  <select id="blenderReferenceModeSelect" class="w-full rounded-xl bg-slate-900 border border-indigo-500/40 px-3 py-2 text-xs text-white">
-                    <option value="full" selected>D. Referencia Completa (Estilo + Composición + Modelo)</option>
-                    <option value="style">A. Referencia de Estilo (Colores, Materiales, Luz, Fondo)</option>
-                    <option value="composition">B. Referencia de Composición (Escala, Encuadre, Márgenes)</option>
-                    <option value="model">C. Referencia de Modelo (Zonas y Componentes)</option>
-                    <option value="autonomous">🤖 Modo B Autónomo (Sin Imagen de Referencia)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">Perfil Visual Reutilizable (8 Perfiles)</label>
-                  <select id="blenderVisualProfileSelect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white">
-                    <option value="">✨ Selección Automática por Significado</option>
-                    <option value="maqueta_tecnica_educativa">1. Maqueta Técnica Educativa</option>
-                    <option value="corte_transversal_tecnico">2. Corte Transversal Técnico</option>
-                    <option value="isometrico_industrial">3. Isométrico Industrial</option>
-                    <option value="modelo_mecanico_estudio">4. Modelo Mecánico de Estudio</option>
-                    <option value="visualizacion_tecnologica">5. Visualización Tecnológica</option>
-                    <option value="anatomia_3d">6. Anatomía 3D</option>
-                    <option value="ciencia_visual">7. Ciencia Visual</option>
-                    <option value="vista_explosionada">8. Vista Explosionada</option>
-                  </select>
-                </div>
-              </div>
-              <div id="blenderVisualDirectionSummary" class="text-[11px] text-slate-400">
-                Si cargas una imagen se activará el Modo A (OpenCV extrae paleta, fondo, silueta, escala e iluminación). Si no cargas imagen, el Modo B Autónomo diseñará la dirección visual.
-              </div>
-            </div>
-
-            <!-- Botones de Acción -->
-            <div class="flex flex-col sm:flex-row items-center gap-3 pt-2">
-              <button
-                id="btnBlenderRenderScene"
-                type="button"
-                onclick="runCustomBlenderRender()"
-                class="flex-1 w-full sm:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg transition flex items-center justify-center gap-2"
-              >
-                <span>🎬</span>
-                <span>Renderizar Escena 3D Seleccionada</span>
-              </button>
-              <button
-                id="btnBlenderRebuildBenchmark"
-                type="button"
-                onclick="rebuildBlenderBenchmark()"
-                class="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs transition flex items-center gap-2"
-              >
-                <span>🔄</span>
-                <span>Re-Renderizar Benchmark Completo (8 Escenas)</span>
-              </button>
-            </div>
-
-            <!-- MEJORAS ARQUITECTÓNICAS MCP-FOR-BLENDER -->
-            <div class="p-3.5 rounded-xl bg-slate-950/90 border border-teal-500/40 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-xs font-bold text-teal-300">⚡ Calidad de Producción MCP-Blender: Inspección 2x2, Poly Haven PBR y Socket Bridge</span>
-                <span id="blenderBridgeBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Verificando Socket...</span>
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <!-- Herramienta 1: Inspección Visual Multi-Ángulo -->
-                <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-white">🔍 Inspección Multi-Ángulo (4 Vistas)</span>
-                    <span class="text-[10px] text-teal-400">Hero · Front · Top · Side</span>
-                  </div>
-                  <p class="text-[11px] text-slate-400">
-                    Genera una hoja de contacto técnica 2x2 de alta resolución para auditar proporciones, simetría y mallas del modelo seleccionado antes del render de video.
-                  </p>
-                  <button
-                    type="button"
-                    onclick="inspectBlenderModelMultiAngle()"
-                    id="btnInspectMultiAngle"
-                    class="w-full px-3 py-2 rounded-lg bg-teal-600/30 hover:bg-teal-600/50 border border-teal-500/40 text-teal-200 text-xs font-bold transition flex items-center justify-center gap-1.5"
-                  >
-                    <span>📸 Generar Hoja de Contacto 2x2</span>
-                  </button>
-                </div>
-
-                <!-- Herramienta 2: Catálogo de Materiales PBR Poly Haven -->
-                <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-white">🎨 Materiales PBR Poly Haven (CC0)</span>
-                    <span class="text-[10px] text-amber-400">850+ Texturas Gratuitas</span>
-                  </div>
-                  <div class="flex gap-2">
-                    <input
-                      id="polyhavenSearchInput"
-                      type="text"
-                      placeholder="Buscar: metal, steel, iron, dark..."
-                      value="metal"
-                      class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1 text-xs text-white"
-                    />
-                    <button
-                      type="button"
-                      onclick="searchPolyhavenPBR()"
-                      class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
-                    >
-                      Buscar
-                    </button>
-                  </div>
-                  <div class="flex gap-2 items-center">
-                    <select id="polyhavenTextureSelect" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1 text-xs text-white">
-                      <option value="metal_plate">Metal Plate (Industrial · usada en renders)</option>
-                      <option value="metal_plate_02">Metal Plate 02 (Industrial)</option>
-                      <option value="rusty_metal_02">Rusty Metal 02 (Desgaste)</option>
-                    </select>
-                    <button
-                      type="button"
-                      onclick="downloadSelectedPolyhavenPBR()"
-                      id="btnDownloadPBR"
-                      class="px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 border border-amber-500/40 text-amber-200 text-xs font-bold transition"
-                    >
-                      📥 Descargar PBR
-                    </button>
-                  </div>
-                  <div id="polyhavenStatusMsg" class="text-[10px] text-slate-400 truncate">Listo para consultar API de Poly Haven.</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Barra de Progreso y Mensajes -->
-            <div id="blenderProgressBarContainer" class="hidden p-3.5 rounded-xl bg-slate-950 border border-cyan-500/30 space-y-2">
-              <div class="flex items-center justify-between text-xs">
-                <span id="blenderProgressText" class="text-cyan-200 font-medium">Renderizando en Blender 5.3...</span>
-                <span id="blenderProgressPct" class="mono text-cyan-300">0%</span>
-              </div>
-              <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                <div id="blenderProgressBar" class="h-full bg-gradient-to-r from-cyan-400 to-indigo-500 transition-all duration-300" style="width: 10%"></div>
-              </div>
-            </div>
-
-            <div id="blenderErrorBox" class="hidden p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"></div>
-          </div>
-        </div>
-      </main>
-
-      <!-- MODO 1: Estudio de Voz Rápido -->
-      <main id="panelTTS" class="lg:col-span-8 space-y-5 hidden">
-        <div class="glass rounded-2xl p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <label for="textInput" class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              3. Texto a sintetizar (Soporta guiones largos +5,000 caracteres)
-            </label>
-            <div class="flex flex-wrap gap-1.5">
-              <button onclick="setPreset('es_welcome')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition">
-                🇪🇸 Bienvenida
-              </button>
-              <button onclick="setPreset('es_story')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition">
-                📖 Narración
-              </button>
-              <button onclick="setPreset('es_tech')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition">
-                🤖 Documental
-              </button>
-              <button onclick="setPreset('en_demo')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition">
-                🇺🇸 English Demo
-              </button>
-            </div>
-          </div>
-
-          <textarea
-            id="textInput"
-            rows="6"
-            placeholder="Escribe o pega aquí tu guion..."
-            class="w-full rounded-xl bg-slate-950/80 border border-slate-800 p-4 text-base text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 resize-y leading-relaxed"
-          >¡Hola! Este es nuestro propio sistema de Text to Speech neuronal corriendo cien por ciento en tu computadora, sin depender de servidores externos ni claves de API.</textarea>
-
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <span id="charCount" class="text-xs text-slate-400 mono">172 caracteres</span>
-
-            <button
-              id="generateBtn"
-              onclick="synthesize()"
-              class="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 hover:from-indigo-400 hover:to-pink-400 text-white font-semibold text-sm shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-2.5 transition transform active:scale-[0.99]"
-            >
-              <span id="genBtnText">▶ Generar Voz Neuronal (Ctrl + Enter)</span>
-            </button>
-          </div>
-
-          <div id="errorAlert" class="hidden p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"></div>
-        </div>
-
-        <!-- Reproductor y Visualizador de Espectro -->
-        <div class="glass rounded-2xl p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Monitor de Audio y Métricas
-            </span>
-            <div id="metricsBadges" class="flex items-center gap-2 hidden">
-              <span id="badgeLatency" class="px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-300 text-xs mono"></span>
-              <span id="badgeDuration" class="px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-300 text-xs mono"></span>
-              <span id="badgeRTF" class="px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs mono"></span>
-            </div>
-          </div>
-
-          <div class="relative rounded-xl overflow-hidden bg-slate-950/90 border border-slate-800/90 h-28 flex items-center justify-center">
-            <canvas id="visualizer" class="w-full h-full"></canvas>
-            <div id="visualizerPlaceholder" class="absolute inset-0 flex items-center justify-center text-xs text-slate-500 pointer-events-none">
-              Presiona "Generar Voz Neuronal" para escuchar y visualizar la onda
-            </div>
-          </div>
-
-          <div class="flex flex-col sm:flex-row items-center gap-3">
-            <audio id="audioPlayer" controls class="w-full h-10"></audio>
-            <a
-              id="downloadBtn"
-              href="#"
-              download="tts-output.wav"
-              class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap flex items-center gap-1.5 transition pointer-events-none opacity-40"
-            >
-              ⬇ Descargar WAV
-            </a>
-          </div>
-        </div>
-
-        <!-- Historial de la sesión -->
-        <div class="glass rounded-2xl p-5 space-y-3">
-          <div class="flex items-center justify-between">
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Historial de Generaciones</h2>
-            <span id="historyCount" class="text-xs text-slate-500">0 audios</span>
-          </div>
-          <div id="historyList" class="space-y-2 max-h-60 overflow-y-auto pr-1">
-            <p class="text-xs text-slate-500 py-2">Los audios que generes aparecerán aquí para compararlos o descargarlos.</p>
-          </div>
-        </div>
-      </main>
-
-      <!-- MODO 2: Automatizador de Videos de YouTube -->
-      <main id="panelYouTube" class="lg:col-span-8 space-y-5 hidden">
+      <!-- Otros módulos conservados en backend; UI enfocada únicamente en Automatizador YouTube -->
+      <!-- MODO PRINCIPAL: Automatizador de Videos de YouTube -->
+      <main id="panelYouTube" class="lg:col-span-8 space-y-5">
         <div class="glass rounded-2xl p-5 space-y-4 border-indigo-500/30">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1634,7 +188,7 @@
                 🎬 Automatizador de Guion a Video para YouTube
               </h2>
               <p class="text-xs text-slate-400">
-                Ingresa tu guion → Genera la narración con la voz elegida → Calcula los timestamps exactos → Crea las imágenes IA → Ensambla el video <code class="text-indigo-300">.MP4</code> y subtítulos <code class="text-indigo-300">.SRT</code>.
+                Conecta tu sesión Gemini Pro → Genera guion con ganchos y retención → Voz neuronal → Escenas IA → Ensambla y publica directo en YouTube.
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -1650,6 +204,137 @@
               </button>
             </div>
           </div>
+
+          <!-- ⭐ PASO 1 PRINCIPAL: Conexión a Suscripción de Gemini Pro al inicio de la pestaña -->
+          <details id="geminiProTopBox" open class="p-4 rounded-xl bg-gradient-to-br from-indigo-950/60 via-slate-900/95 to-purple-950/40 border border-indigo-500/50 space-y-3 shadow-lg">
+            <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-bold text-indigo-200">1. ⭐ Sesión de Gemini Pro (Guiones + Imágenes + Portadas)</span>
+                <span id="geminiProStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Gemini Pro: sin conectar</span>
+                <span id="geminiSessionBadge" class="hidden text-[10px] px-2 py-0.5 rounded-full font-medium"></span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="btnVerifyGeminiCookies"
+                  onclick="event.preventDefault(); event.stopPropagation(); verifyGeminiCookies();"
+                  class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-semibold transition"
+                  title="Verificar si la sesión actual sigue activa con Google"
+                >
+                  ⚡ Probar
+                </button>
+                <span class="text-[10px] text-slate-400">▼</span>
+              </div>
+            </summary>
+
+            <div class="pt-3 border-t border-indigo-500/25 space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <p class="text-[11px] text-slate-300">
+                  Inicia sesión primero con tu cuenta Google Gemini Pro para redactar guiones coherentes e ilustrar tus escenas y portadas en alta calidad.
+                </p>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    id="btnLoginGeminiPro"
+                    onclick="connectGeminiProBrowser()"
+                    class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-bold shadow-md transition whitespace-nowrap"
+                  >
+                    🌐 Conectar Gemini Pro en 1 Clic (Abrir Navegador)
+                  </button>
+                  <a
+                    href="https://gemini.google.com/app"
+                    target="_blank"
+                    class="px-3 py-2 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-indigo-100 text-xs font-semibold whitespace-nowrap transition text-center"
+                  >
+                    ↗ Abrir gemini.google.com
+                  </a>
+                </div>
+              </div>
+
+              <!-- Método cURL (1 solo clic tras copiar de F12) -->
+              <div class="p-2.5 rounded-lg bg-slate-950/80 border border-indigo-500/30 space-y-2">
+                <div class="flex items-center justify-between">
+                  <label class="text-[11px] font-semibold text-amber-300">
+                    ⚡ O sincronizar pegando cURL (cmd) de F12 → Network (gemini.google.com)
+                  </label>
+                  <span class="text-[10px] text-slate-400">Captura todas las cookies sincronizadas</span>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="geminiCurlInput"
+                    type="password"
+                    placeholder="Pega aquí el comando curl 'https://gemini.google.com/app'..."
+                    autocomplete="off"
+                    class="flex-1 rounded-lg bg-slate-900 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onclick="saveGeminiCurl()"
+                    class="px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-bold shadow-md transition whitespace-nowrap"
+                  >
+                    ⚡ Sincronizar Sesión
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-indigo-500/20">
+                  <label for="geminiAuthuserSelect" class="text-[11px] font-semibold text-indigo-200 whitespace-nowrap">
+                    👤 Cuenta Google activa (multilogin):
+                  </label>
+                  <select
+                    id="geminiAuthuserSelect"
+                    onchange="saveGeminiAuthuser()"
+                    class="rounded-lg bg-slate-900 border border-indigo-500/40 px-2.5 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="0">/u/0/ · Cuenta principal</option>
+                    <option value="1">/u/1/ · Cuenta secundaria</option>
+                    <option value="2">/u/2/ · Cuenta #3</option>
+                    <option value="3">/u/3/ · Cuenta #4</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Acordeón compacto de cookies individuales -->
+              <details class="text-xs text-slate-400">
+                <summary class="cursor-pointer text-[11px] text-slate-400 hover:text-indigo-300 font-medium py-0.5">
+                  ⚙️ O ingresar cookies individuales (1PSID, 1PSIDTS, OSID, SID, SSID)
+                </summary>
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-2">
+                  <div class="sm:col-span-3">
+                    <label id="lbl1psid" class="block text-[10px] text-slate-300 mb-1"><code>__Secure-1PSID</code>:</label>
+                    <input id="gemini1psidInput" type="password" placeholder="g.a000... (__Secure-1PSID)" autocomplete="off"
+                      class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
+                  </div>
+                  <div class="sm:col-span-3">
+                    <label id="lbl1psidts" class="block text-[10px] text-slate-300 mb-1"><code>__Secure-1PSIDTS</code>:</label>
+                    <input id="gemini1psidtsInput" type="password" placeholder="sidts-... (__Secure-1PSIDTS)" autocomplete="off"
+                      class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label id="lblOsid" class="block text-[10px] text-slate-300 mb-1"><code>OSID</code> / <code>__Secure-OSID</code>:</label>
+                    <input id="geminiOsidInput" type="password" placeholder="Cookie OSID" autocomplete="off"
+                      class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="block text-[10px] text-slate-300 mb-1"><code>SID</code> (Maestra):</label>
+                    <input id="geminiSidInput" type="password" placeholder="Cookie SID" autocomplete="off"
+                      class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="block text-[10px] text-slate-300 mb-1"><code>SSID</code> (Maestra):</label>
+                    <input id="geminiSsidInput" type="password" placeholder="Cookie SSID" autocomplete="off"
+                      class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
+                  </div>
+                </div>
+                <div class="pt-2 flex justify-end">
+                  <button type="button" onclick="saveImageSettings()" class="py-1 px-3 rounded-lg bg-indigo-500/30 hover:bg-indigo-500/50 border border-indigo-500/40 text-indigo-100 text-xs font-semibold transition text-center">
+                    Guardar Cookies Individuales
+                  </button>
+                </div>
+              </details>
+
+              <!-- Banner de Verificación en Vivo -->
+              <div id="geminiVerifyAlert" class="hidden p-2.5 rounded-xl text-xs transition"></div>
+            </div>
+          </details>
 
           <!-- 🔍 NUEVO: Buscador y Generador Inteligente de Guiones + Mejor Título Viral -->
           <div class="p-4 rounded-xl bg-gradient-to-br from-indigo-950/60 via-slate-900/90 to-purple-950/40 border border-indigo-500/40 space-y-3.5 shadow-lg">
@@ -1711,10 +396,29 @@
                 </select>
               </div>
 
-              <!-- Tema específico o aleatorio -->
+              <!-- Fórmula de Gancho Viral -->
               <div class="md:col-span-4">
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-rose-200 mb-1">
+                  3. Fórmula de Gancho (0–3 seg) ★
+                </label>
+                <select
+                  id="ytSearchHookStyle"
+                  class="w-full rounded-xl bg-slate-950 border border-rose-500/40 px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-400"
+                >
+                  <option value="auto" selected>⚡ Automático (El mejor según tema)</option>
+                  <option value="myth_contrast">🔥 Mito Roto / Contraste</option>
+                  <option value="personal_body">🫀 Impacto Personal / Sensorial</option>
+                  <option value="impossible_stat">📊 Cifra o Comparación Imposible</option>
+                  <option value="hidden_secret">🗝️ Secreto Oculto / Hallazgo Real</option>
+                  <option value="high_stakes_question">❓ Pregunta de Tensión</option>
+                  <option value="in_media_res">⚡ Directo a la Acción (In Media Res)</option>
+                </select>
+              </div>
+
+              <!-- Tema específico o aleatorio -->
+              <div class="md:col-span-12">
                 <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">
-                  3. Tema o Pregunta (o vacío para idea automática)
+                  4. Tema o Pregunta específica (déjalo vacío para idea automática)
                 </label>
                 <input
                   id="ytSearchQueryInput"
@@ -1848,6 +552,37 @@
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- 🔍 Semáforo de Retención, Coherencia y Motor IA + Botón de Pulido -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+              <span>📝 Guion del Video (Listo para Locutar)</span>
+              <span id="ytScriptEngineBadge" class="hidden px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-semibold"></span>
+            </div>
+            <button
+              id="btnPolishYTScript"
+              type="button"
+              onclick="polishCurrentYTScript()"
+              class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-500/80 to-amber-500/80 hover:from-rose-500 hover:to-amber-500 text-white text-xs font-bold shadow transition flex items-center gap-1.5"
+              title="Revisa coherencia lógica, elimina repeticiones y refuerza el gancho de los primeros 3 segundos"
+            >
+              <span>🔥 Pulir Gancho y Retención (IA)</span>
+            </button>
+          </div>
+
+          <div id="ytScriptQualityBar" class="hidden p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="ytAuditOverallPill" class="px-2.5 py-0.5 rounded-full font-bold text-[11px]">Retención: --/100</span>
+                <span id="ytAuditCoherencePill" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px]">Coherencia: --</span>
+                <span id="ytAuditHookPill" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px]">Gancho 0–3s: --</span>
+                <span id="ytAuditPacingPill" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px]">Ritmo: --</span>
+              </div>
+              <span id="ytAuditVerdict" class="text-[11px] text-slate-300"></span>
+            </div>
+            <div id="ytScriptEngineWarning" class="hidden p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px]"></div>
+            <div id="ytAuditDetailsList" class="text-[11px] text-slate-400 space-y-0.5"></div>
           </div>
 
           <textarea
@@ -2228,140 +963,15 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             </div>
           </div>
 
-          <!-- Ajustes de Motor de Generación de Imágenes IA -->
-          <details id="imgSettingsBox" class="p-4 rounded-xl bg-slate-900/80 border border-emerald-500/30" open>
+          <!-- Ajustes secundarios de Motores IA Alternativos y Claves (colapsado por defecto) -->
+          <details id="imgSettingsBox" class="p-4 rounded-xl bg-slate-900/80 border border-emerald-500/30">
             <summary class="cursor-pointer text-xs font-bold text-emerald-300 flex flex-wrap items-center gap-2">
-              <span>🔑 Motor de Imágenes IA (Suscripción Gemini Pro · Google AI Studio · Hugging Face · Runware)</span>
+              <span>🔑 Motores Alternativos y API Keys (Google AI Studio · Hugging Face · Runware · Respaldo)</span>
               <span id="providerStatusBadge" class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">Motor: Auto</span>
-              <span id="geminiProStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Gemini Pro: sin conectar</span>
               <span id="geminiStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">AI Studio: sin clave</span>
               <span id="tokenStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">HF: sin token</span>
             </summary>
             <div class="pt-3.5 space-y-3">
-              <!-- Tarjeta de Conexión Directa a Suscripción Gemini Pro (gemini.google.com) -->
-              <div class="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/40 space-y-3">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div class="text-xs font-bold text-indigo-200 flex items-center gap-1.5">
-                      <span>⭐ Conectar tu Suscripción de Gemini Pro (gemini.google.com)</span>
-                      <span id="geminiSessionBadge" class="hidden text-[10px] px-2 py-0.5 rounded-full font-medium"></span>
-                    </div>
-                    <p class="text-[11px] text-slate-300 mt-0.5">
-                      Para que Google autorice la generación continua de imágenes Imagen 3, requiere las cookies maestras completas del navegador (SID, SSID, 1PSID, OSID).
-                    </p>
-                  </div>
-                  <div class="flex flex-wrap gap-1.5">
-                    <a
-                      href="https://gemini.google.com/app"
-                      target="_blank"
-                      class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-400 hover:to-purple-400 text-white text-xs font-bold whitespace-nowrap shadow-md transition text-center"
-                    >
-                      🌐 Abrir gemini.google.com
-                    </a>
-                  </div>
-                </div>
-
-                <!-- Método 1: Pegar cURL Completo (Recomendado y 100% fiable) -->
-                <div class="p-2.5 rounded-lg bg-slate-950/80 border border-indigo-500/30 space-y-2">
-                  <div class="flex items-center justify-between">
-                    <label class="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
-                      <span>⚡ Opción 1 (Recomendada · 1 solo clic): Pegar cURL (cmd) de red</span>
-                    </label>
-                    <span class="text-[10px] text-slate-400">Captura las 18 cookies sincronizadas al instante</span>
-                  </div>
-                  <p class="text-[10px] text-slate-400 leading-relaxed">
-                    1. En <strong>gemini.google.com</strong> (con tu sesión iniciada) abre <strong>F12 → pestaña Red (Network)</strong>.<br/>
-                    2. Si al abrir la pestaña se agregan filas nuevas, puedes presionar <strong><code>Ctrl + E</code></strong> (o el botón rojo 🔴 arriba a la izquierda en F12) para <strong>pausar la lista</strong>, o simplemente usar la última fila que aparezca abajo.<br/>
-                    3. Haz clic derecho en esa fila (<code>batchexecute</code>, <code>StreamGenerate</code> o <code>log</code>) → <strong>Copy → Copy as cURL (cmd)</strong> (o <em>Copy as PowerShell</em>), pégalo aquí y pulsa <strong>⚡ Sincronizar Sesión</strong>:
-                  </p>
-                  <div class="flex gap-2">
-                    <input
-                      id="geminiCurlInput"
-                      type="password"
-                      placeholder="Pega aquí el comando curl 'https://gemini.google.com/app'..."
-                      autocomplete="off"
-                      class="flex-1 rounded-lg bg-slate-900 border border-indigo-500/40 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onclick="saveGeminiCurl()"
-                      class="px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-bold shadow-md transition whitespace-nowrap"
-                    >
-                      ⚡ Sincronizar Sesión
-                    </button>
-                    <button
-                      type="button"
-                      id="btnVerifyGeminiCookies"
-                      onclick="verifyGeminiCookies()"
-                      class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-semibold transition"
-                      title="Verificar si la sesión actual sigue activa con Google"
-                    >
-                      ⚡ Probar
-                    </button>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-indigo-500/20">
-                    <label for="geminiAuthuserSelect" class="text-[11px] font-semibold text-indigo-200 whitespace-nowrap">
-                      👤 Cuenta Google activa (multilogin Chrome):
-                    </label>
-                    <select
-                      id="geminiAuthuserSelect"
-                      onchange="saveGeminiAuthuser()"
-                      class="rounded-lg bg-slate-900 border border-indigo-500/40 px-2.5 py-1 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
-                    >
-                      <option value="0">/u/0/ · Cuenta principal</option>
-                      <option value="1">/u/1/ · Cuenta secundaria</option>
-                      <option value="2">/u/2/ · Cuenta #3</option>
-                      <option value="3">/u/3/ · Cuenta #4</option>
-                    </select>
-                    <span class="text-[10px] text-slate-400">
-                      Al pegar un cURL de <code>/u/1/</code> se autodetecta; también puedes alternar aquí en 1 clic sin abrir F12.
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Método 2: O ingresar cookies individuales (Acordeón desplegable) -->
-                <details class="text-xs text-slate-400">
-                  <summary class="cursor-pointer text-[11px] text-slate-400 hover:text-indigo-300 font-medium py-1">
-                    ⚙️ O ingresar cookies individuales (1PSID, 1PSIDTS, OSID, SID, SSID)
-                  </summary>
-                  <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-2">
-                    <div class="sm:col-span-3">
-                      <label id="lbl1psid" class="block text-[10px] text-slate-300 mb-1"><code>__Secure-1PSID</code>:</label>
-                      <input id="gemini1psidInput" type="password" placeholder="g.a000... (__Secure-1PSID)" autocomplete="off"
-                        class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
-                    </div>
-                    <div class="sm:col-span-3">
-                      <label id="lbl1psidts" class="block text-[10px] text-slate-300 mb-1"><code>__Secure-1PSIDTS</code>:</label>
-                      <input id="gemini1psidtsInput" type="password" placeholder="sidts-... (__Secure-1PSIDTS)" autocomplete="off"
-                        class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
-                    </div>
-                    <div class="sm:col-span-2">
-                      <label id="lblOsid" class="block text-[10px] text-slate-300 mb-1"><code>OSID</code> / <code>__Secure-OSID</code>:</label>
-                      <input id="geminiOsidInput" type="password" placeholder="Cookie OSID" autocomplete="off"
-                        class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
-                    </div>
-                    <div class="sm:col-span-2">
-                      <label class="block text-[10px] text-slate-300 mb-1"><code>SID</code> (Maestra):</label>
-                      <input id="geminiSidInput" type="password" placeholder="Cookie SID" autocomplete="off"
-                        class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
-                    </div>
-                    <div class="sm:col-span-2">
-                      <label class="block text-[10px] text-slate-300 mb-1"><code>SSID</code> (Maestra):</label>
-                      <input id="geminiSsidInput" type="password" placeholder="Cookie SSID" autocomplete="off"
-                        class="w-full rounded-lg bg-slate-950 border border-indigo-500/30 px-2.5 py-1.5 text-xs text-slate-100" />
-                    </div>
-                  </div>
-                  <div class="pt-2 flex justify-end">
-                    <button type="button" onclick="saveImageSettings()" class="py-1 px-3 rounded-lg bg-indigo-500/30 hover:bg-indigo-500/50 border border-indigo-500/40 text-indigo-100 text-xs font-semibold transition text-center">
-                      Guardar Cookies Individuales
-                    </button>
-                  </div>
-                </details>
-
-                <!-- Banner de Verificación de Cookies en Vivo -->
-                <div id="geminiVerifyAlert" class="hidden p-2.5 rounded-xl text-xs transition"></div>
-              </div>
-
               <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                 <div class="md:col-span-6">
                   <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">
@@ -2844,133 +1454,6 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         </div>
       </main>
 
-      <!-- ============================================================ -->
-      <!-- 🍓 PANEL FRUTINOVELAS: Diálogos multi-voz + animación         -->
-      <!-- ============================================================ -->
-      <main id="panelFruti" class="lg:col-span-8 space-y-5 hidden">
-        <div class="glass rounded-2xl p-5 space-y-4 border border-pink-500/25">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 class="text-base font-bold text-white">🍓 Frutinovelas — Diálogos multi-voz animados</h2>
-              <p class="text-[11px] text-slate-400">Escribe el guion por personaje. Cada uno tendrá su voz, su retrato y la boca se moverá al ritmo de su audio, con efectos de cámara de telenovela.</p>
-            </div>
-            <button onclick="frutiLoadSample()" class="px-3 py-1.5 rounded-lg bg-pink-500/20 hover:bg-pink-500/35 border border-pink-500/40 text-pink-200 text-xs font-semibold">📝 Cargar episodio de ejemplo</button>
-          </div>
-
-          <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
-            <strong class="text-slate-200">Formato:</strong>
-            <code class="text-pink-300">[Fresa] (llorando): ¡Me engañaste!</code> ·
-            <code class="text-pink-300">Cocardo: Déjame explicarte</code> ·
-            <code class="text-pink-300">Narrador: Y así empezó todo...</code><br />
-            <strong class="text-slate-200">Emociones (entre paréntesis):</strong> gritando, llorando, sorprendida, drama, riendo, susurrando. Si no pones ninguna se detecta sola por los signos (<code>¡¡!!</code>, <code>¿¡!?</code>, MAYÚSCULAS). Las líneas con <code>#</code> son notas y se ignoran.
-          </div>
-
-          <textarea id="frutiScript" rows="10" class="w-full rounded-xl bg-slate-950/90 border border-slate-800 p-3 text-sm text-slate-100 mono leading-relaxed focus:outline-none focus:border-pink-500" placeholder="[Fresa] (llorando): ¡Dime la verdad, Cocardo!"></textarea>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Escenario / Locación</label>
-              <input id="frutiSetting" value="sala de una mansión lujosa con candelabros y cortinas rojas" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Formato</label>
-              <select id="frutiAspect" class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white">
-                <option value="9:16" selected>📱 9:16 TikTok / Reels / Shorts</option>
-                <option value="16:9">📺 16:9 YouTube</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Pausa entre diálogos: <span id="frutiPauseVal">0.35</span>s</label>
-              <input id="frutiPause" type="range" min="0" max="1.2" step="0.05" value="0.35" oninput="document.getElementById('frutiPauseVal').textContent=this.value" class="w-full" />
-            </div>
-          </div>
-
-          <details class="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
-            <summary class="text-xs font-semibold text-slate-300 cursor-pointer">🎨 Estilo visual de los personajes (opcional, en inglés)</summary>
-            <textarea id="frutiStyle" rows="3" class="mt-2 w-full rounded-lg bg-slate-950 border border-slate-800 p-2 text-xs text-slate-300" placeholder="Vacío = estilo 3D Pixar/DreamWorks de frutinovela"></textarea>
-          </details>
-
-          <button id="frutiBtnParse" onclick="frutiParse()" class="w-full px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs">
-            1️⃣ Detectar personajes del guion
-          </button>
-          <div id="frutiError" class="hidden p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"></div>
-          <div id="frutiProgress" class="hidden p-3 rounded-xl bg-slate-900/90 border border-pink-500/30 text-xs text-pink-200"></div>
-        </div>
-
-        <!-- Elenco: voz y descripción de cada personaje -->
-        <div id="frutiCastBox" class="hidden glass rounded-2xl p-5 space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-pink-300">🎭 Elenco detectado — asigna voz y apariencia</h3>
-            <span id="frutiCastCount" class="text-xs text-slate-400 mono"></span>
-          </div>
-          <div id="frutiCastList" class="space-y-3"></div>
-          <button id="frutiBtnCreate" onclick="frutiCreate()" class="w-full px-5 py-3 rounded-xl bg-gradient-to-r from-pink-500 via-rose-500 to-orange-400 hover:from-pink-400 hover:to-orange-300 text-white font-semibold text-xs shadow-lg shadow-pink-500/25">
-            2️⃣ Generar voces de todos los personajes + timestamps
-          </button>
-        </div>
-
-        <!-- Proyecto: imágenes, boca, emociones y render -->
-        <div id="frutiProjectBox" class="hidden space-y-5">
-          <div class="glass rounded-2xl p-5 space-y-4 border border-emerald-500/25">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-sm font-bold text-white">✅ Voces listas <span id="frutiDurBadge" class="ml-2 px-2 py-0.5 rounded bg-pink-500/20 text-pink-300 text-xs mono"></span></h3>
-              <div class="flex gap-2">
-                <a id="frutiWavLink" href="#" download="frutinovela.wav" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">🎵 Audio (.WAV)</a>
-                <a id="frutiSrtLink" href="#" download="subtitulos.srt" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">💬 Subtítulos (.SRT)</a>
-              </div>
-            </div>
-            <audio id="frutiAudio" controls class="w-full h-10"></audio>
-          </div>
-
-          <div class="glass rounded-2xl p-5 space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="text-xs font-bold uppercase tracking-wider text-pink-300">🖼️ Retratos de los personajes</h3>
-                <p class="text-[11px] text-slate-400">Solo se necesita <strong>1 imagen por personaje</strong> + 1 toma grupal para el narrador. Después <strong>haz clic sobre la boca</strong> del personaje para que se anime.</p>
-              </div>
-              <button onclick="frutiGenerateAllImages()" class="px-3 py-2 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-xs font-semibold text-indigo-200">🎨 Generar imágenes faltantes</button>
-            </div>
-            <div id="frutiCharGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
-          </div>
-
-          <div class="glass rounded-2xl p-5 space-y-4">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-pink-300">🎬 Línea de tiempo de diálogos (puedes cambiar la emoción de cada uno)</h3>
-            <div id="frutiLines" class="space-y-2"></div>
-          </div>
-
-          <div class="glass rounded-2xl p-5 space-y-4 border border-emerald-500/25">
-            <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-300">🎞️ Animar y renderizar episodio</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <label class="flex items-center gap-2 text-slate-300"><input id="frutiSubs" type="checkbox" checked class="accent-pink-500" /> Subtítulos con nombre del personaje</label>
-              <div>
-                <span class="text-slate-400">Intensidad de efectos: <span id="frutiIntVal">1.0</span></span>
-                <input id="frutiIntensity" type="range" min="0" max="2" step="0.1" value="1" oninput="document.getElementById('frutiIntVal').textContent=this.value" class="w-full" />
-              </div>
-              <div>
-                <span class="text-slate-400">Volumen música: <span id="frutiMusVal">0.15</span></span>
-                <input id="frutiMusicVol" type="range" min="0" max="0.6" step="0.01" value="0.15" oninput="document.getElementById('frutiMusVal').textContent=this.value" class="w-full" />
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-3 text-xs">
-              <label class="cursor-pointer px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">
-                🎻 Música de fondo (mp3/wav)
-                <input id="frutiMusicInput" type="file" accept="audio/*" class="hidden" onchange="frutiOnMusic(this)" />
-              </label>
-              <span id="frutiMusicStatus" class="text-slate-400">Sin música (opcional: violines de suspenso, piano dramático...)</span>
-            </div>
-            <button id="frutiBtnRender" onclick="frutiRender()" class="w-full px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/20">
-              🎬 Animar y Renderizar Frutinovela (.MP4)
-            </button>
-            <div id="frutiVideoBox" class="hidden space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-emerald-300">🎬 Episodio renderizado</span>
-                <a id="frutiVideoLink" href="#" download="frutinovela.mp4" class="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">⬇ Descargar .MP4</a>
-              </div>
-              <video id="frutiVideo" controls class="w-full max-h-[620px] rounded-xl bg-black border border-slate-800"></video>
-            </div>
-          </div>
-        </div>
-      </main>
     </div>
   </div>
 
@@ -3005,39 +1488,22 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     const textInput = document.getElementById("textInput");
     const charCount = document.getElementById("charCount");
 
-    textInput.addEventListener("input", () => {
-      charCount.textContent = `${textInput.value.length} caracteres`;
-    });
+    if (textInput && charCount) {
+      textInput.addEventListener("input", () => {
+        charCount.textContent = `${textInput.value.length} caracteres`;
+      });
 
-    textInput.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        e.preventDefault();
-        synthesize();
-      }
-    });
-
-    function switchMode(mode) {
-      const panels = { omni: "panelOmni", blender: "panelBlender", opuscar: "panelOpuscar", shorts: "panelShorts", youtube: "panelYouTube", tts: "panelTTS", fruti: "panelFruti" };
-      const tabs = { omni: "tabBtnOmni", blender: "tabBtnBlender", opuscar: "tabBtnOpuscar", shorts: "tabBtnShorts", youtube: "tabBtnYT", tts: "tabBtnTTS", fruti: "tabBtnFruti" };
-      const active = "px-3.5 py-2 rounded-lg text-xs font-semibold transition bg-indigo-600 text-white shadow flex items-center gap-1.5";
-      const activeOmni = "px-3.5 py-2 rounded-lg text-xs font-bold transition bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 text-white shadow-lg flex items-center gap-1.5 ring-1 ring-amber-400/50";
-      const inactive = "px-3.5 py-2 rounded-lg text-xs font-semibold transition text-slate-300 hover:text-white flex items-center gap-1.5";
-      Object.keys(panels).forEach((k) => {
-        const pEl = document.getElementById(panels[k]);
-        const tEl = document.getElementById(tabs[k]);
-        if (pEl) pEl.classList.toggle("hidden", k !== mode);
-        if (tEl) {
-          if (k === mode) {
-            tEl.className = (k === "omni") ? activeOmni : active;
-          } else {
-            tEl.className = inactive;
-          }
+      textInput.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          synthesize();
         }
       });
-      if (mode === "blender") {
-        const v = document.getElementById("blenderLiveVideoPlayer");
-        if (v && v.paused) v.play().catch(() => {});
-      }
+    }
+
+    function switchMode(mode) {
+      const ytPanel = document.getElementById("panelYouTube");
+      if (ytPanel) ytPanel.classList.remove("hidden");
     }
 
     async function loadVoices() {
@@ -3912,9 +2378,176 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    function renderYTHooksList(hooks) {
+      const ytHooksSec = document.getElementById("ytHooksSection");
+      const ytHooksCont = document.getElementById("ytHooksContainer");
+      const scriptBox = document.getElementById("ytScriptInput");
+      if (!ytHooksSec || !ytHooksCont) return;
+      ytHooksCont.innerHTML = "";
+      if (Array.isArray(hooks) && hooks.length > 0) {
+        ytHooksSec.classList.remove("hidden");
+        hooks.forEach((hk) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "text-left p-2 rounded-lg bg-slate-900/90 hover:bg-amber-500/20 border border-slate-800 hover:border-amber-500/50 text-xs text-slate-200 transition group flex items-start gap-2";
+          b.innerHTML = `<span class="shrink-0 text-amber-400 font-bold text-[11px] group-hover:scale-105 transition-transform">${hk.type_name || "🎯 Gancho"}:</span> <span class="text-slate-300 group-hover:text-amber-100 flex-1">"${hk.text || ""}"</span> <span class="text-[10px] text-amber-400 font-mono shrink-0 ml-auto bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">Aplicar Gancho</span>`;
+          b.onclick = () => {
+            if (scriptBox && hk.text) {
+              const lines = scriptBox.value.split("\n\n");
+              if (lines.length > 0) {
+                lines[0] = hk.text;
+                scriptBox.value = lines.join("\n\n");
+              } else {
+                scriptBox.value = hk.text;
+              }
+              if (window.lastYTScriptMeta && !window.lastYTScriptMeta.seo_description) {
+                window.lastYTScriptMeta.seo_description = hk.text;
+              }
+              b.classList.add("bg-amber-500/30", "border-amber-400");
+              setTimeout(() => {
+                b.classList.remove("bg-amber-500/30", "border-amber-400");
+              }, 600);
+            }
+          };
+          ytHooksCont.appendChild(b);
+        });
+      } else {
+        ytHooksSec.classList.add("hidden");
+      }
+    }
+
+    function renderYTScriptQualityBar(data) {
+      const bar = document.getElementById("ytScriptQualityBar");
+      const engBadge = document.getElementById("ytScriptEngineBadge");
+      const warnBox = document.getElementById("ytScriptEngineWarning");
+      const overallEl = document.getElementById("ytAuditOverallPill");
+      const cohEl = document.getElementById("ytAuditCoherencePill");
+      const hkEl = document.getElementById("ytAuditHookPill");
+      const pacEl = document.getElementById("ytAuditPacingPill");
+      const verdEl = document.getElementById("ytAuditVerdict");
+      const detEl = document.getElementById("ytAuditDetailsList");
+      if (!bar) return;
+
+      if (engBadge) {
+        if (data.llm_engine_label) {
+          engBadge.textContent = data.llm_engine_label;
+          engBadge.classList.remove("hidden");
+        } else {
+          engBadge.classList.add("hidden");
+        }
+      }
+
+      if (warnBox) {
+        if (data.engine_warning) {
+          warnBox.textContent = `⚠️ ${data.engine_warning}`;
+          warnBox.classList.remove("hidden");
+        } else {
+          warnBox.classList.add("hidden");
+        }
+      }
+
+      const audit = data.retention_audit || {};
+      const ov = Number.isFinite(Number(audit.overall_score)) ? Number(audit.overall_score) : null;
+      if (ov === null) {
+        bar.classList.add("hidden");
+        return;
+      }
+
+      bar.classList.remove("hidden");
+      if (overallEl) {
+        overallEl.textContent = `Retención: ${ov}/100`;
+        overallEl.className = "px-2.5 py-0.5 rounded-full font-bold text-[11px] " + (
+          ov >= 85
+            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+            : (ov >= 70
+                ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                : "bg-rose-500/20 text-rose-200 border border-rose-500/40")
+        );
+      }
+      if (cohEl) cohEl.textContent = `Coherencia: ${audit.coherence_score ?? "--"}`;
+      if (hkEl) hkEl.textContent = `Gancho 0–3s: ${audit.hook_score ?? "--"}`;
+      if (pacEl) pacEl.textContent = `Ritmo: ${audit.pacing_score ?? "--"}`;
+      if (verdEl) verdEl.textContent = audit.verdict || "";
+
+      if (detEl) {
+        const lines = [];
+        (audit.fixes_applied || []).forEach((f) => lines.push(`✅ ${f}`));
+        (audit.warnings || []).forEach((w) => lines.push(`⚠️ ${w}`));
+        detEl.innerHTML = lines.map((l) => `<div>${l.replace(/</g, "&lt;")}</div>`).join("");
+      }
+    }
+
+    async function polishCurrentYTScript() {
+      const scriptBox = document.getElementById("ytScriptInput");
+      const btn = document.getElementById("btnPolishYTScript");
+      const catEl = document.getElementById("ytSearchCategory");
+      const durEl = document.getElementById("ytSearchDurationMode");
+      const hookEl = document.getElementById("ytSearchHookStyle");
+      const loopEl = document.getElementById("ytSeamlessLoopChk");
+      const titleInput = document.getElementById("ytBestTitleInput");
+      const queryEl = document.getElementById("ytSearchQueryInput");
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
+
+      const script = (scriptBox?.value || "").trim();
+      if (script.length < 20) {
+        alert("Escribe o genera primero un guion de al menos 20 caracteres para poder pulirlo.");
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = "<span>⏳ Auditando y puliendo retención...</span>";
+      }
+      try {
+        const res = await fetch("/api/youtube/polish-script", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            script,
+            topic: (titleInput?.value || queryEl?.value || "").trim(),
+            category: catEl ? catEl.value : "datos_mexico",
+            duration_mode: durEl ? durEl.value : "shorts",
+            hook_style: hookEl ? hookEl.value : "auto",
+            seamless_loop: loopEl ? loopEl.checked : true
+          })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(parseErrorDetail(errData, res.status));
+        }
+        const data = await res.json();
+        if (scriptBox && data.script) {
+          scriptBox.value = data.script;
+        }
+        if (Array.isArray(data.hooks) && data.hooks.length > 0) {
+          renderYTHooksList(data.hooks);
+          const titleBox = document.getElementById("ytGeneratedTitleBox");
+          if (titleBox) titleBox.classList.remove("hidden");
+        }
+        renderYTScriptQualityBar(data);
+        window.lastYTScriptMeta = {
+          ...(window.lastYTScriptMeta || {}),
+          llm_engine_used: data.llm_engine_used || "",
+          retention_audit: data.retention_audit || null
+        };
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = err.message;
+          errBox.classList.remove("hidden");
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = "<span>🔥 Pulir Gancho y Retención (IA)</span>";
+        }
+      }
+    }
+
     async function searchAndGenerateYTScript(useRandomTopic = false) {
       const catEl = document.getElementById("ytSearchCategory");
       const durEl = document.getElementById("ytSearchDurationMode");
+      const hookEl = document.getElementById("ytSearchHookStyle");
       const queryEl = document.getElementById("ytSearchQueryInput");
       const loopEl = document.getElementById("ytSeamlessLoopChk");
       const btnSearch = document.getElementById("btnYTSearchScript");
@@ -3924,6 +2557,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
       const category = catEl ? catEl.value : "datos_mexico";
       const durationMode = durEl ? durEl.value : "shorts";
+      const hookStyle = hookEl ? hookEl.value : "auto";
       const seamlessLoop = loopEl ? loopEl.checked : true;
       let query = queryEl ? queryEl.value.trim() : "";
 
@@ -3939,8 +2573,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         btnSearch.disabled = true;
         const isLongDur = durationMode === "youtube_4_6m" || durationMode === "youtube_8_10m";
         btnSearch.innerHTML = isLongDur
-          ? "<span>⏳ Redactando guion largo por capítulos...</span>"
-          : "<span>⏳ Investigando y redactando guion...</span>";
+          ? "<span>⏳ Redactando y puliendo guion largo...</span>"
+          : "<span>⏳ Investigando, redactando y puliendo gancho...</span>";
       }
       if (btnRandom) btnRandom.disabled = true;
 
@@ -3952,7 +2586,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             category,
             query,
             duration_mode: durationMode,
-            seamless_loop: seamlessLoop
+            seamless_loop: seamlessLoop,
+            hook_style: hookStyle
           })
         });
         if (!res.ok) {
@@ -3961,11 +2596,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         }
         const data = await res.json();
 
-        // 1. Insertar el guion generado en el área de texto principal
+        // 1. Insertar el guion generado en el área de texto principal y renderizar auditoría
         const scriptBox = document.getElementById("ytScriptInput");
         if (scriptBox && data.script) {
           scriptBox.value = data.script;
         }
+        renderYTScriptQualityBar(data);
 
         // 2. Mostrar el Mejor Título Recomendado + Títulos Alternativos + Miniatura + Fuentes
         const titleBox = document.getElementById("ytGeneratedTitleBox");
@@ -4028,38 +2664,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         }
 
         // Renderizar Ganchos Psicológicos Virales Clicables
-        const ytHooksSec = document.getElementById("ytHooksSection");
-        const ytHooksCont = document.getElementById("ytHooksContainer");
-        if (ytHooksSec && ytHooksCont) {
-          ytHooksCont.innerHTML = "";
-          if (data.hooks && data.hooks.length > 0) {
-            ytHooksSec.classList.remove("hidden");
-            data.hooks.forEach((hk) => {
-              const b = document.createElement("button");
-              b.type = "button";
-              b.className = "text-left p-2 rounded-lg bg-slate-900/90 hover:bg-amber-500/20 border border-slate-800 hover:border-amber-500/50 text-xs text-slate-200 transition group flex items-start gap-2";
-              b.innerHTML = `<span class="shrink-0 text-amber-400 font-bold text-[11px] group-hover:scale-105 transition-transform">${hk.type_name}:</span> <span class="text-slate-300 group-hover:text-amber-100 flex-1">"${hk.text}"</span> <span class="text-[10px] text-amber-400 font-mono shrink-0 ml-auto bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">Aplicar Gancho</span>`;
-              b.onclick = () => {
-                if (scriptBox) {
-                  let lines = scriptBox.value.split("\n\n");
-                  if (lines.length > 0) {
-                    lines[0] = hk.text;
-                    scriptBox.value = lines.join("\n\n");
-                  } else {
-                    scriptBox.value = hk.text + "\n\n" + scriptBox.value;
-                  }
-                  b.classList.add("bg-amber-500/30", "border-amber-400");
-                  setTimeout(() => {
-                    b.classList.remove("bg-amber-500/30", "border-amber-400");
-                  }, 600);
-                }
-              };
-              ytHooksCont.appendChild(b);
-            });
-          } else {
-            ytHooksSec.classList.add("hidden");
-          }
-        }
+        renderYTHooksList(data.hooks || []);
 
         const pinnedBox = document.getElementById("ytPinnedCommentBox");
         const pinnedTxt = document.getElementById("ytPinnedCommentText");
@@ -4070,7 +2675,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           seo_description: data.seo_description || "",
           hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
           pinned_comment: data.pinned_comment || "",
-          chapters: Array.isArray(data.chapters) ? data.chapters : []
+          chapters: Array.isArray(data.chapters) ? data.chapters : [],
+          llm_engine_used: data.llm_engine_used || "",
+          retention_audit: data.retention_audit || null
         };
         if (pinnedBox && pinnedTxt && window.lastYTPinnedComment) {
           pinnedTxt.textContent = `💬 Comentario fijado sugerido: ${window.lastYTPinnedComment}`;
@@ -5429,6 +4036,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (chkFallback) {
           chkFallback.checked = s.allow_fallback !== false;
         }
+        const topGeminiBox = document.getElementById("geminiProTopBox");
+        if (topGeminiBox && !s.has_gemini_pro) {
+          topGeminiBox.open = true;
+        }
       } catch (e) { /* ignorar */ }
     }
 
@@ -5584,6 +4195,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           } else {
             alertBox.className = "p-2.5 rounded-xl text-xs bg-amber-500/15 border border-amber-500/40 text-amber-200 flex flex-col gap-1 shadow-sm";
             alertBox.innerHTML = `<div class="font-bold flex items-center gap-1.5"><span>⚠️</span><span>Atención: Las cookies no están autenticadas en Google</span></div><div class="text-[11px] text-amber-300/90">${data.message}</div>`;
+            const topGeminiBox = document.getElementById("geminiProTopBox");
+            if (topGeminiBox) topGeminiBox.open = true;
           }
         }
       } catch (err) {
@@ -5692,95 +4305,5 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     loadVoices();
     loadLatestProjectIfExists();
   </script>
-  <!-- Modal de Demostración del Prototipo 3D Blender (Punto 11) -->
-  <div id="expBlender3DModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-cyan-500/40 rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div class="flex items-center gap-2">
-          <span class="text-xl">🎬</span>
-          <h3 class="text-sm font-bold text-cyan-200 uppercase tracking-wider">Prototipo 3D Blender: Motor de 4 Tiempos ($0 Local)</h3>
-        </div>
-        <button onclick="expCloseBlender3DModal()" class="text-slate-400 hover:text-white text-lg font-bold">✕</button>
-      </div>
-      <div class="space-y-2 text-xs text-slate-300">
-        <p>Demostración oficial del <strong>Motor 3D Educativo en Blender 5.3 + EEVEE Next</strong> ejecutado de forma 100% local, sin costos de API ni servidores en la nube.</p>
-        <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-          <div class="text-[11px] font-bold text-amber-300 uppercase">8 Escenas Cinemáticas Incluidas:</div>
-          <ol class="list-decimal list-inside space-y-0.5 text-slate-300 text-[11px]">
-            <li>Presentación 3D del motor de combustión con halo tecnológico.</li>
-            <li>Acercamiento macro al cilindro y cámara hermética sellada.</li>
-            <li>Despiece axial completo de piezas (Exploded View).</li>
-            <li>Carrera del pistón de Punto Muerto Superior a Inferior.</li>
-            <li>Apertura y cierre sincronizado de válvulas con muelles.</li>
-            <li>Biela forjada y cigüeñal transmitiendo torque rotativo.</li>
-            <li>Secuencia de 4 Tiempos: Admisión, Compresión, Chispa/Fuego y Escape.</li>
-            <li>Vista general final en funcionamiento continuo.</li>
-          </ol>
-        </div>
-      </div>
-      <div id="expBlenderVideoContainer" class="space-y-2">
-        <video id="expBlenderModalVideo" controls class="w-full max-h-[460px] rounded-xl bg-black border border-cyan-500/30 object-contain"></video>
-      </div>
-      <div class="flex items-center justify-between pt-2 border-t border-slate-800">
-        <span id="expBlenderStatusBadge" class="text-xs text-emerald-400 font-medium">✓ Blender 5.3 EEVEE Next Detectado</span>
-        <div class="flex items-center gap-2">
-          <button onclick="expRunBlenderBenchmark()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">🔄 Re-Renderizar Prototipo</button>
-          <button onclick="expCloseBlender3DModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs">Cerrar</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal de Inspección Multi-Ángulo 2x2 (mcp-for-blender) -->
-  <div id="blenderInspectionModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-teal-500/40 rounded-2xl max-w-3xl w-full p-5 space-y-4 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div class="flex items-center gap-2">
-          <span class="text-teal-400 text-lg">🔍</span>
-          <h3 id="blenderInspectionModalTitle" class="text-sm font-bold text-white uppercase tracking-wider">Auditoría Técnica Multi-Ángulo 2x2</h3>
-        </div>
-        <button onclick="closeBlenderInspectionModal()" class="text-slate-400 hover:text-white text-lg font-bold">✕</button>
-      </div>
-      <div class="flex-1 overflow-auto flex items-center justify-center bg-black/50 rounded-xl p-2 border border-slate-800">
-        <img id="blenderInspectionModalImg" src="" alt="Hoja de Contacto 2x2" class="max-w-full max-h-[60vh] object-contain rounded-lg shadow-lg" />
-      </div>
-      <div class="flex items-center justify-between pt-2 border-t border-slate-800 text-xs text-slate-400">
-        <span>Vistas: Hero 3/4 · Frontal · Superior · Lateral</span>
-        <div class="flex gap-2">
-          <a id="blenderInspectionDownloadLink" href="#" download class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold transition">Descargar PNG</a>
-          <button onclick="closeBlenderInspectionModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Cerrar</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Modal de Video Lemo-Opuscar -->
-  <div id="opuscarVideoModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-indigo-500/40 rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div class="flex items-center gap-2">
-          <span class="text-xl">✨</span>
-          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Video Cinemático Lemo-Opuscar (100% en Código)</h3>
-        </div>
-        <button onclick="closeOpuscarVideoModal()" class="text-slate-400 hover:text-white text-lg font-bold">✕</button>
-      </div>
-      <div>
-        <video id="opuscarModalVideo" controls src="/projects/opuscar_chapultepec/chapultepec_diorama_9_16.mp4" class="w-full max-h-[460px] rounded-xl bg-black border border-indigo-500/30 object-contain"></video>
-      </div>
-      <div class="flex items-center justify-between pt-2 border-t border-slate-800 text-xs text-slate-400">
-        <span>Renderizado determinista + Edge TTS + Subtítulos ASS</span>
-        <div class="flex gap-2">
-          <a id="opuscarDownloadLink" href="#" download class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold transition">Descargar MP4</a>
-          <button onclick="closeOpuscarVideoModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">Cerrar</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <script src="/static/opuscar.js?v=2.2.0"></script>
-  <script src="/static/fruti.js"></script>
-  <script src="/static/shorts_studio.js?v=1.0.1"></script>
-  <script src="/static/omni_studio.js?v=1.0.0"></script>
-  <script src="/static/explainer.js?v=2.6.0"></script>
 </body>
 </html>
