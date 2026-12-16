@@ -389,7 +389,7 @@
                   onchange="onYTSearchDurationChange()"
                   class="w-full rounded-xl bg-slate-950 border border-amber-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
-                  <option value="shorts" selected>📱 Shorts / TikTok / Reels (60-78 seg · 9:16 Vertical) ★</option>
+                  <option value="shorts" selected>📱 Shorts / TikTok / Reels (70-95 seg · &gt;1 min · 9:16 Vertical) ★</option>
                   <option value="youtube_2_3m">🎬 Video Corto YouTube 2 a 3 Min (16:9 Horizontal) ★</option>
                   <option value="youtube_4_6m">📺 Video Largo YouTube 4 a 6 Min (16:9 · Capítulos)</option>
                   <option value="youtube_8_10m">🎬 Video Largo Monetizable 8 a 10 Min (16:9 · Capítulos) ★</option>
@@ -433,7 +433,7 @@
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-2">
                 <div id="ytSuggestedTopicsHeader" class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  📱 Ideas rápidas de 1 giro impactante — Ideales para Shorts (60-78 seg):
+                  📱 Ideas rápidas explicativas (&gt;1 min · 70-95 seg) — Ideales para Shorts:
                 </div>
                 <button
                   type="button"
@@ -2297,7 +2297,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
       if (headerEl) {
         headerEl.textContent = isShorts
-          ? "📱 Ideas rápidas de 1 giro impactante — Ideales para Shorts (60-78 seg):"
+          ? "📱 Ideas rápidas explicativas (>1 min · 70-95 seg) — Ideales para Shorts:"
           : "🎬 Temas profundos con alto trasfondo — Ideales para Video Largo por capítulos:";
       }
       if (queryEl && !queryEl.value.trim()) {

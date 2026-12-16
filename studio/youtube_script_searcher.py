@@ -595,12 +595,13 @@ def _build_canal_system_prompt(
     hook_meta = HOOK_STYLE_PRESETS.get(hook_style or "auto", HOOK_STYLE_PRESETS["auto"])
     if duration_mode == "shorts":
         structure_rule = (
-            "6. ARQUITECTURA OBLIGATORIA DE 5 BEATS PARA SHORTS (RETENCIÓN >90%):\n"
+            "6. ARQUITECTURA EXPLICATIVA OBLIGATORIA DE 6 BEATS PARA SHORTS (>1 MINUTO · 70–95 SEG):\n"
             "   - Beat 1 (0-3s): Gancho directo de MÁXIMO 18 palabras que rompa el scroll (cero saludos, cero introducciones).\n"
-            "   - Beat 2 (4-14s): Promesa de tensión: explica por qué esto importa o qué misterio hay detrás.\n"
-            "   - Beat 3 (15-38s): Mecanismo paso a paso con analogías físicas dibujables en caricatura 2D.\n"
-            "   - Beat 4 (39-55s): Giro o dato inesperado (~65% del guion) que re-enganche al espectador antes del final.\n"
-            "   - Beat 5 (cierre): Remate contundente que conecte con el inicio sin perder sentido lógico.\n"
+            "   - Beat 2 (4-15s): Contexto real y concreto (qué es exactamente, dónde ocurre y por qué parece increíble).\n"
+            "   - Beat 3 (16-38s): Explicación profunda del POR QUÉ (causa física, biológica o histórica con una analogía cotidiana dibujable).\n"
+            "   - Beat 4 (39-58s): Explicación del CÓMO funciona por dentro paso a paso (mecanismo real, cifras o adaptación, sin dejar huecos ni dar nada por obvio).\n"
+            "   - Beat 5 (59-74s): Segundo giro o dato adicional que re-engancha pasado el minuto (escala comparativa o consecuencia oculta).\n"
+            "   - Beat 6 (75-88s): Cierre memorable o bucle natural que ate toda la explicación sin perder sentido lógico.\n"
         )
     else:
         structure_rule = (
@@ -621,7 +622,8 @@ def _build_canal_system_prompt(
         "   - 'Bajo una ciudad entera en México permaneció oculta durante siglos una obra de ingeniería que parecía imposible.'\n"
         "2. CERO RELLENO ENCICLOPÉDICO O FRASES ACARTONADAS: Prohibido escribir 'En los anales de la historia', 'Las crónicas conservan registros', "
         "'Los especialistas continúan investigando', 'Hola amigos' o mencionar otros canales.\n"
-        "3. EXPLICACIÓN SÚPER VISUAL PASO A PASO: Explica el 'cómo' y el 'por qué' usando imágenes concretas y analogías cotidianas fáciles de dibujar en caricatura 2D.\n"
+        "3. EXPLICACIÓN PROFUNDA Y VISUAL PASO A PASO: PROHIBIDO soltar datos sueltos o términos técnicos sin explicar claramente cómo y por qué ocurren. "
+        "Desglosa el mecanismo con ejemplos físicos y analogías cotidianas fáciles de dibujar en caricatura 2D.\n"
         "4. DATOS 100% REALES Y COHERENCIA LÓGICA ESTRICTA: Usa medidas, estados de México, órganos, nombres reales y cifras verificadas de las fuentes proporcionadas. "
         "Si un dato de contexto no encaja con la pregunta principal, descártalo. Nunca inventes cifras ni mezcles temas ajenos.\n"
         "5. RITMO DE ORACIONES ÁGILES: Oraciones claras y naturales de 12 a 24 palabras para que cada frase tenga su propia escena ilustrada.\n"
@@ -665,9 +667,9 @@ def _compact_short_script_preserving_ending(
     query_topic: str,
     seamless_loop: bool,
 ) -> tuple[str, str]:
-    """Compacta un Short excedido de palabras conservando el gancho inicial y el remate/bucle final."""
+    """Compacta un Short excedido (>305 palabras) conservando >1 min, el gancho inicial y el remate/bucle final."""
     paras = [p.strip() for p in re.split(r"\n\s*\n", script_text) if p.strip()]
-    if len(script_text.split()) <= 245 or len(paras) <= 3:
+    if len(script_text.split()) <= 305 or len(paras) <= 3:
         return script_text, "none"
 
     loop_note = (
@@ -684,8 +686,8 @@ def _compact_short_script_preserving_ending(
     user_p = (
         f"Tema: {query_topic}\n\n"
         f"GUION ACTUAL ({len(script_text.split())} palabras, demasiado largo para Short):\n{script_text}\n\n"
-        "INSTRUCCIÓN: Reescribe y compacta este mismo guion a ENTRE 165 y 205 palabras totales "
-        "(en 5 a 7 párrafos separados por \\n\\n). CONSERVA intactos el gancho del primer párrafo, los datos reales más asombrosos "
+        "INSTRUCCIÓN: Reescribe y compacta este mismo guion a ENTRE 215 y 265 palabras totales (>1 minuto real, "
+        "en 7 a 9 párrafos separados por \\n\\n). CONSERVA intactos el gancho del primer párrafo, la explicación del cómo/por qué "
         "y el cierre/giro del último párrafo. NO cortes el final ni agregues títulos."
     )
     compacted_raw, eng = video_pipeline.generate_free_llm_text_with_meta(
@@ -694,14 +696,14 @@ def _compact_short_script_preserving_ending(
         json_mode=False,
         temperature=0.35,
         timeout_sec=30,
-        max_output_tokens=1400,
+        max_output_tokens=1600,
     )
     compacted = _clean_script_text(compacted_raw or "")
     c_wc = len(compacted.split())
-    if 125 <= c_wc <= 245:
+    if 185 <= c_wc <= 305:
         return compacted, eng
 
-    # Respaldo seguro: recortar únicamente párrafos intermedios preservando SIEMPRE inicio y cierre
+    # Respaldo seguro: recortar únicamente párrafos intermedios preservando SIEMPRE inicio y cierre (>1 min)
     first_p = paras[0]
     last_p = paras[-1]
     middle = paras[1:-1]
@@ -709,7 +711,7 @@ def _compact_short_script_preserving_ending(
     running = len(first_p.split()) + len(last_p.split())
     for p in middle:
         pw = len(p.split())
-        if running + pw <= 220 or len(kept_mid) < 2:
+        if running + pw <= 270 or len(kept_mid) < 3:
             kept_mid.append(p)
             running += pw
     return "\n\n".join([first_p, *kept_mid, last_p]), "none"
@@ -1018,10 +1020,10 @@ def _generate_complete_script_package_with_ai(
 
     if duration_mode == "shorts":
         dur_spec = (
-            "FORMATO SHORTS / REELS (60 a 75 segundos de voz -> ENTRE 155 Y 205 PALABRAS en total, "
-            "distribuidas en 5 a 7 párrafos cortos siguiendo los 5 beats de retención)."
+            "FORMATO SHORTS / REELS EXPLICATIVO (>1 MINUTO: 70 a 95 segundos de voz -> ENTRE 215 Y 265 PALABRAS en total, "
+            "distribuidas en 7 a 9 párrafos claros y muy explicativos siguiendo los 6 beats)."
         )
-        min_words, max_words = 125, 245
+        min_words, max_words = 185, 305
     elif duration_mode == "youtube_2_3m":
         dur_spec = (
             "FORMATO VIDEO CORTO DE YOUTUBE DE 2 A 3 MINUTOS (16:9 -> ENTRE 340 Y 450 PALABRAS en total, "
@@ -1324,9 +1326,12 @@ def evaluate_script_heuristics(
     if avg_sw > 26 or long_sents >= 2:
         pacing_score -= min(24, long_sents * 7)
         warnings.append("Hay oraciones demasiado largas (>34 palabras) que cansan la narración.")
-    if len(paras) < 4 and duration_mode == "shorts":
-        pacing_score -= 15
-        warnings.append("Pocas transiciones visuales para Short; divide en 5–7 bloques cortos.")
+    if len(paras) < 6 and duration_mode == "shorts":
+        pacing_score -= 10
+        warnings.append("Pocas transiciones visuales para Short >1 min; divide en 7–9 bloques explicativos.")
+    if duration_mode == "shorts" and len((script_text or "").split()) < 180:
+        pacing_score -= 12
+        warnings.append("El Short tiene menos de 180 palabras y puede durar menos de 1 minuto; profundiza la explicación.")
 
     # Checar cierre en bucle en Shorts
     if duration_mode == "shorts" and seamless_loop and len(paras) >= 3:
@@ -1388,7 +1393,10 @@ def polish_youtube_script(
 
     in_wc = len(clean_input.split())
     if duration_mode == "shorts":
-        length_rule = "Conserva una extensión ideal de Short: ENTRE 155 y 210 palabras (5 a 7 párrafos ágiles)."
+        length_rule = (
+            "Conserva o enriquece una extensión explicativa superior a 1 minuto: ENTRE 215 y 265 palabras "
+            "(7 a 9 párrafos ágiles y bien explicados), profundizando el cómo y el por qué con analogías reales sin relleno."
+        )
     else:
         min_keep = max(240, int(in_wc * 0.85))
         max_keep = max(min_keep + 120, int(in_wc * 1.15))
@@ -1454,10 +1462,10 @@ def polish_youtube_script(
     if parsed and parsed.get("polished_script"):
         polished_clean = _clean_script_text(str(parsed.get("polished_script") or ""))
         p_wc = len(polished_clean.split())
-        # Evitar aceptar una respuesta truncada respecto al guion original
-        min_acceptable = 100 if duration_mode == "shorts" else max(180, int(in_wc * 0.65))
+        # Evitar aceptar una respuesta truncada respecto al guion original (>1 min en Shorts)
+        min_acceptable = 150 if duration_mode == "shorts" else max(180, int(in_wc * 0.65))
         if p_wc >= min_acceptable:
-            if duration_mode == "shorts" and p_wc > 245:
+            if duration_mode == "shorts" and p_wc > 305:
                 polished_clean, _ = _compact_short_script_preserving_ending(
                     polished_clean,
                     query_topic=topic or clean_input[:80],
@@ -1660,9 +1668,9 @@ def search_and_generate_youtube_script(
     mins = est_seconds // 60
     secs = est_seconds % 60
     duration_label = (
-        f"{est_seconds} seg aprox. ({word_count} palabras)"
-        if dur_mode == "shorts"
-        else f"{mins}:{secs:02d} min aprox. ({word_count} palabras)"
+        f"{mins}:{secs:02d} min aprox. ({word_count} palabras)"
+        if (dur_mode != "shorts" or est_seconds >= 60)
+        else f"{est_seconds} seg aprox. ({word_count} palabras)"
     )
 
     hashtags = list(cat_meta.get("default_hashtags", ["#Curiosidades", "#SabiasQue"]))
