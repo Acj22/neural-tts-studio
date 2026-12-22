@@ -295,6 +295,43 @@ def apply_ancient_dust_and_embers(
     return Image.alpha_composite(base_rgba, ov).convert("RGB")
 
 
+def prepare_25d_parallax_layers(
+    base_img: Image.Image,
+    focal_point: Tuple[float, float] = (0.50, 0.45),
+    is_2d_style: bool = True,
+) -> dict[str, Any]:
+    """Precalcula capa de fondo ligeramente desenfocada y máscara suave de primer plano
+    centrada en el protagonista para producir efecto Paralaje 2.5D sin halos."""
+    from PIL import ImageFilter
+
+    src_w, src_h = base_img.size
+    bg_img = base_img.filter(ImageFilter.GaussianBlur(radius=1.8 if is_2d_style else 2.6))
+
+    # Construir máscara suave de primer plano en baja resolución y escalar para máxima velocidad
+    mw, mh = 160, max(90, int(round(160 * (src_h / max(1.0, float(src_w))))))
+    fx, fy = focal_point
+    x = np.linspace(0.0, 1.0, mw, dtype=np.float32)
+    y = np.linspace(0.0, 1.0, mh, dtype=np.float32)
+    xx, yy = np.meshgrid(x, y)
+
+    # Ventana elíptica alrededor del punto focal
+    dist2 = ((xx - fx) / 0.34) ** 2 + ((yy - fy) / 0.40) ** 2
+    radial = np.clip(1.0 - np.maximum(0.0, dist2 - 0.35) / 1.15, 0.0, 1.0) ** 1.4
+
+    # Realce por densidad de bordes/contraste (trazos negros del Stickman y sujeto principal)
+    gray = np.asarray(base_img.convert("L").resize((mw, mh), Image.Resampling.BILINEAR), dtype=np.float32)
+    gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
+    gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
+    edge_map = np.clip((gx + gy) / 42.0, 0.0, 1.0)
+
+    combined = np.clip(radial * 0.78 + radial * edge_map * 0.48, 0.0, 1.0)
+    mask_small = Image.fromarray((combined * 255.0).astype(np.uint8), mode="L").filter(
+        ImageFilter.GaussianBlur(radius=5.0)
+    )
+    fg_mask = mask_small.resize((src_w, src_h), Image.Resampling.BILINEAR)
+    return {"bg_img": bg_img, "fg_mask": fg_mask}
+
+
 def render_living_scene_frame(
     base_img: Image.Image,
     t: float,
@@ -305,6 +342,8 @@ def render_living_scene_frame(
     motion_type: str = "zoom_in",
     vignette_overlay: Optional[Image.Image] = None,
     focal_point: Tuple[float, float] = (0.50, 0.44),
+    parallax_layers: Optional[dict[str, Any]] = None,
+    extra_zoom_boost: float = 0.0,
 ) -> Image.Image:
     """Renderiza un fotograma en alta precisión sub-píxel desde el lienzo maestro 2K con Smart Focus y Parallax 2.5D."""
     dur = max(0.5, scene_duration)
@@ -341,17 +380,38 @@ def render_living_scene_frame(
         zoom = max(1.0, zoom * breathe)
 
     src_w, src_h = base_img.size
-    zoom = max(1.0, zoom)
-    crop_w = min(float(src_w), src_w / zoom)
-    crop_h = min(float(src_h), src_h / zoom)
-    left = max(0.0, min(float(src_w - crop_w), (src_w * cx) - (crop_w / 2.0)))
-    top = max(0.0, min(float(src_h - crop_h), (src_h * cy) - (crop_h / 2.0)))
+    z_boost = max(0.0, float(extra_zoom_boost or 0.0))
+    zoom = max(1.0, zoom + z_boost)
 
-    framed = base_img.resize(
-        (width, height),
-        resample=Image.Resampling.BICUBIC,
-        box=(left, top, left + crop_w, top + crop_h),
-    )
+    def _crop_box(z_val: float, c_x: float, c_y: float) -> Tuple[float, float, float, float]:
+        zv = max(1.0, z_val)
+        cw = min(float(src_w), src_w / zv)
+        ch = min(float(src_h), src_h / zv)
+        lf = max(0.0, min(float(src_w - cw), (src_w * c_x) - (cw / 2.0)))
+        tp = max(0.0, min(float(src_h - ch), (src_h * c_y) - (ch / 2.0)))
+        return (lf, tp, lf + cw, tp + ch)
+
+    if parallax_layers and motion_type != "none":
+        bg_img = parallax_layers.get("bg_img")
+        fg_mask = parallax_layers.get("fg_mask")
+        if bg_img is not None and fg_mask is not None and bg_img.size == base_img.size:
+            bg_zoom = 1.0 + (zoom - 1.0 - z_boost) * 0.58 + z_boost * 0.35
+            bg_cx = 0.50 + (cx - 0.50) * 0.58
+            bg_cy = 0.48 + (cy - 0.48) * 0.58
+            fg_zoom = 1.0 + (zoom - 1.0 - z_boost) * 1.18 + z_boost * 1.10
+            fg_cx = 0.50 + (cx - 0.50) * 1.18
+            fg_cy = 0.48 + (cy - 0.48) * 1.18
+
+            fg_box = _crop_box(fg_zoom, fg_cx, fg_cy)
+            bg_box = _crop_box(bg_zoom, bg_cx, bg_cy)
+            bg_frame = bg_img.resize((width, height), resample=Image.Resampling.BILINEAR, box=bg_box)
+            fg_frame = base_img.resize((width, height), resample=Image.Resampling.BICUBIC, box=fg_box)
+            mask_frame = fg_mask.resize((width, height), resample=Image.Resampling.BILINEAR, box=fg_box)
+            framed = Image.composite(fg_frame, bg_frame, mask_frame)
+        else:
+            framed = base_img.resize((width, height), resample=Image.Resampling.BICUBIC, box=_crop_box(zoom, cx, cy))
+    else:
+        framed = base_img.resize((width, height), resample=Image.Resampling.BICUBIC, box=_crop_box(zoom, cx, cy))
 
     if motif == "water_marine":
         framed = apply_water_and_boat_bobbing(framed, t, width, height, focal_point=focal_point)

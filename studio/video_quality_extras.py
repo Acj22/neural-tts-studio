@@ -93,8 +93,9 @@ def synthesize_cinematic_sfx_layer(
     sr: int,
     transition: str = "crossfade",
     badge_map: Optional[dict[int, Any]] = None,
+    per_cut_transitions: Optional[list[tuple[str, float]]] = None,
 ) -> np.ndarray:
-    """Genera una pista SFX limpia sincronizada con gancho inicial, transiciones y tarjetas."""
+    """Genera una pista SFX limpia sincronizada con gancho inicial, transiciones (incluyendo smart_mix) y tarjetas."""
     out = np.zeros(max(0, int(n_samples)), dtype=np.float32)
     if n_samples <= 0 or not scenes:
         return out
@@ -111,8 +112,25 @@ def synthesize_cinematic_sfx_layer(
         twist_t = float(scenes[twist_idx].get("start_sec", 0.0))
         _add_audio_segment(out, int(round(twist_t * sr)), sub_sfx * 0.85)
 
-    # 2. Whoosh sutil en cambios de escena (si hay transición)
-    if transition and transition != "none":
+    # 2. Whoosh sutil en cambios de escena (respetando cortes limpios en smart_mix)
+    if per_cut_transitions:
+        whoosh_fast = _make_whoosh(sr, rng, duration_sec=0.25, amp=0.095)
+        whoosh_soft = _make_whoosh(sr, rng, duration_sec=0.24, amp=0.055)
+        for idx in range(min(len(scenes) - 1, len(per_cut_transitions))):
+            t_name, t_dur = per_cut_transitions[idx]
+            if not t_name or t_name == "none" or float(t_dur) < 0.08:
+                continue
+            end_t = float(scenes[idx].get("end_sec", 0.0))
+            if end_t <= 0.25:
+                continue
+            if t_name in ("zoom_through", "film_flash"):
+                _add_audio_segment(out, int(round((end_t - 0.12) * sr)), whoosh_fast)
+                _add_audio_segment(out, int(round(end_t * sr)), sub_sfx * 0.55)
+            elif t_name in ("whip_pan", "slide_left"):
+                _add_audio_segment(out, int(round((end_t - 0.12) * sr)), whoosh_fast)
+            else:
+                _add_audio_segment(out, int(round((end_t - 0.12) * sr)), whoosh_soft)
+    elif transition and transition != "none":
         amp = 0.09 if transition in ("whip_pan", "zoom_through", "slide_left") else 0.055
         whoosh = _make_whoosh(sr, rng, duration_sec=0.26, amp=amp)
         step = 1 if len(scenes) <= 20 else 2
@@ -548,3 +566,311 @@ def render_end_screen_frame(
         black = Image.new("RGB", (width, height), (6, 10, 20))
         return Image.blend(black, base, gain)
     return base
+
+
+# ==============================================================================
+# 5. GANCHO VISUAL ANIMADO (PRIMEROS 2.35 SEGUNDOS)
+# ==============================================================================
+
+def derive_intro_hook_text(
+    scenes: list[dict[str, Any]],
+    thumbnail_hook: str = "",
+    title: str = "",
+) -> str:
+    """Obtiene un titular corto y potente (2-4 palabras) para el gancho visual de apertura."""
+    cand = re.sub(r"[^\w\sáéíóúüñÁÉÍÓÚÜÑ¡!¿?+%.,-]", "", (thumbnail_hook or "").strip()).strip()
+    if cand and 2 <= len(cand) <= 32:
+        words = cand.split()
+        if 1 <= len(words) <= 5:
+            return " ".join(words[:4]).upper()
+
+    try:
+        from studio.thumbnail_generator import _derive_auto_hook_from_scenes
+        auto_h = _derive_auto_hook_from_scenes(scenes)
+        if auto_h:
+            return auto_h.upper()
+    except Exception:
+        pass
+
+    clean_title = re.sub(r"[^\w\sáéíóúüñÁÉÍÓÚÜÑ¡!¿?]", "", (title or "").strip()).strip()
+    if clean_title:
+        return " ".join(clean_title.split()[:4]).upper()
+    return "¿SABÍAS ESTO?"
+
+
+def build_intro_hook_banner_sprite(
+    hook_text: str,
+    width: int,
+    height: int,
+) -> Image.Image:
+    """Construye un titular pop-in extra-bold en supersampling 2x con placa oscura y acento dorado."""
+    scale = 2
+    is_vertical = height > width
+    clean_text = (hook_text or "¿SABÍAS ESTO?").strip().upper()
+    if len(clean_text) > 30:
+        clean_text = clean_text[:28].rsplit(" ", 1)[0]
+
+    base_px = int(round((width * (0.068 if is_vertical else 0.044)) * scale))
+    max_text_w = int(width * (0.80 if is_vertical else 0.64) * scale)
+    f_hook = _load_font(base_px, bold=True)
+    dummy = ImageDraw.Draw(Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
+
+    stroke_w = max(4 * scale, int(round(base_px * 0.095)))
+    while base_px > 26 * scale:
+        f_hook = _load_font(base_px, bold=True)
+        stroke_w = max(4 * scale, int(round(base_px * 0.095)))
+        bb = dummy.textbbox((0, 0), clean_text, font=f_hook, stroke_width=stroke_w)
+        if (bb[2] - bb[0]) <= max_text_w:
+            break
+        base_px -= 4 * scale
+
+    bb = dummy.textbbox((0, 0), clean_text, font=f_hook, stroke_width=stroke_w)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    pad_x = 26 * scale
+    pad_y = 14 * scale
+    accent_h = 6 * scale
+    box_w = tw + pad_x * 2
+    box_h = th + pad_y * 2 + accent_h
+
+    hi = Image.new("RGBA", (box_w + 16 * scale, box_h + 18 * scale), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(hi)
+
+    draw.rounded_rectangle(
+        [6 * scale, 9 * scale, box_w + 6 * scale, box_h + 9 * scale],
+        radius=18 * scale,
+        fill=(0, 0, 0, 170),
+    )
+    draw.rounded_rectangle(
+        [0, 0, box_w, box_h],
+        radius=18 * scale,
+        fill=(10, 15, 28, 226),
+        outline=(250, 204, 21, 240),
+        width=3 * scale,
+    )
+    # Franja superior de impacto (ámbar -> coral)
+    draw.rounded_rectangle(
+        [16 * scale, 0, box_w - 16 * scale, accent_h],
+        radius=3 * scale,
+        fill=(251, 146, 60, 255),
+    )
+
+    tx = pad_x - bb[0]
+    ty = pad_y + accent_h - bb[1]
+    draw.text((tx + 3 * scale, ty + 4 * scale), clean_text, font=f_hook, fill=(0, 0, 0, 200))
+    draw.text(
+        (tx, ty),
+        clean_text,
+        font=f_hook,
+        fill=(250, 204, 21, 255),
+        stroke_width=stroke_w,
+        stroke_fill=(8, 12, 22, 255),
+    )
+
+    return hi.resize((hi.width // scale, hi.height // scale), Image.Resampling.LANCZOS)
+
+
+def overlay_intro_hook_banner(
+    frame: Image.Image,
+    hook_sprite: Image.Image,
+    global_t_sec: float,
+    width: int,
+    height: int,
+    duration_sec: float = 2.35,
+) -> Image.Image:
+    """Superpone el gancho visual animado con pop-in elástico (0-0.22s), sostén y fade/slide-out."""
+    if hook_sprite is None or global_t_sec < 0.0 or global_t_sec >= duration_sec:
+        return frame
+
+    if global_t_sec < 0.22:
+        p = global_t_sec / 0.22
+        # Overshoot suave estilo elastic pop-in
+        scale_k = 0.72 + 0.34 * (1.0 - (1.0 - p) ** 3)
+        if p > 0.72:
+            q = (p - 0.72) / 0.28
+            scale_k = 1.06 - 0.06 * q
+        alpha_k = min(1.0, p * 1.45)
+        y_off = int(round((1.0 - p) * -28))
+    elif global_t_sec > duration_sec - 0.40:
+        p_out = (global_t_sec - (duration_sec - 0.40)) / 0.40
+        scale_k = 1.0 - 0.05 * p_out
+        alpha_k = max(0.0, 1.0 - p_out)
+        y_off = int(round(-24 * (p_out ** 1.5)))
+    else:
+        scale_k = 1.0
+        alpha_k = 1.0
+        y_off = 0
+
+    if alpha_k <= 0.02:
+        return frame
+
+    layer = hook_sprite
+    if abs(scale_k - 1.0) > 0.015:
+        nw = max(16, int(round(hook_sprite.width * scale_k)))
+        nh = max(12, int(round(hook_sprite.height * scale_k)))
+        layer = hook_sprite.resize((nw, nh), Image.Resampling.BILINEAR)
+
+    if alpha_k < 0.99:
+        r, g, b, a = layer.split()
+        a = a.point(lambda v: int(round(v * alpha_k)))
+        layer = Image.merge("RGBA", (r, g, b, a))
+
+    is_vertical = height > width
+    base_y = int(round(height * (0.105 if is_vertical else 0.078)))
+    px = max(8, (width - layer.width) // 2)
+    py = max(8, base_y + y_off)
+
+    out = frame.convert("RGBA")
+    out.alpha_composite(layer, dest=(px, py))
+    return out.convert("RGB")
+
+
+# ==============================================================================
+# 6. PUNCH-IN EN PALABRAS CLAVE + TRANSICIONES SMART_MIX + IGUALACIÓN DE COLOR
+# ==============================================================================
+
+_IMPACT_PUNCH_WORDS = {
+    "pero", "nunca", "jamás", "jamas", "secreto", "secretos", "imposible",
+    "realidad", "oculto", "oculta", "único", "única", "unico", "unica",
+    "mortal", "ácido", "acido", "ciego", "ciega", "millones", "falso",
+    "verdad", "inmortal", "destruye", "destruyen", "extremo", "extrema",
+    "sorprendente", "gigante", "colosal", "peligro",
+}
+
+
+def extract_scene_impact_timestamps(scene: dict[str, Any]) -> list[float]:
+    """Extrae hasta 3 marcas relativas (seg) de palabras clave/cifras para aplicar micro Punch-In."""
+    raw_wt = scene.get("word_timings") or []
+    if not isinstance(raw_wt, list) or not raw_wt:
+        return []
+    out: list[float] = []
+    last_t = -99.0
+    for item in raw_wt:
+        word = str(item.get("word") or "")
+        clean_w = re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ%]", "", word).lower()
+        t_start = float(item.get("start", 0.0))
+        if t_start < 0.28:
+            continue
+        is_hit = any(ch.isdigit() for ch in word) or "%" in word or clean_w in _IMPACT_PUNCH_WORDS
+        if is_hit and (t_start - last_t) >= 1.60:
+            out.append(round(t_start, 3))
+            last_t = t_start
+            if len(out) >= 3:
+                break
+    return out
+
+
+def compute_punch_zoom_boost(t_sec: float, impact_times: list[float]) -> float:
+    """Devuelve un micro-impulso de zoom (hasta +0.048) sincronizado con una palabra clave."""
+    if not impact_times:
+        return 0.0
+    boost = 0.0
+    for t_imp in impact_times:
+        dt = t_sec - t_imp
+        if 0.0 <= dt <= 0.42:
+            if dt <= 0.09:
+                cur = 0.048 * (dt / 0.09)
+            else:
+                decay = (dt - 0.09) / 0.33
+                cur = 0.048 * ((1.0 - decay) ** 1.8)
+            if cur > boost:
+                boost = cur
+    return boost
+
+
+def resolve_smart_transitions(
+    scenes: list[dict[str, Any]],
+    base_duration: float = 0.42,
+    chapter_scene_indices: Optional[set[int]] = None,
+) -> list[tuple[str, float]]:
+    """Asigna transiciones inteligentes mixtas (hard cut, whip_pan, crossfade, zoom_through, film_flash)
+    para cada corte i -> i+1 según el ritmo narrativo y los giros/capítulos."""
+    n = len(scenes)
+    if n <= 1:
+        return []
+    ch_set = chapter_scene_indices or set()
+    twist_re = re.compile(
+        r"^(sin embargo|pero\b|en realidad|el verdadero|el secreto|lo m[aá]s asombroso|lo sorprendente|nadie imaginaba)",
+        flags=re.IGNORECASE,
+    )
+    out: list[tuple[str, float]] = []
+    twist_toggle = 0
+    mid_toggle = 0
+    bd = max(0.18, min(0.65, float(base_duration)))
+
+    for i in range(n - 1):
+        curr_sc = scenes[i]
+        next_sc = scenes[i + 1]
+        curr_dur = float(curr_sc.get("duration_sec", 4.0))
+        next_role = str(next_sc.get("narrative_role") or "").lower()
+        next_txt = str(next_sc.get("text") or "").strip()
+
+        is_chapter_or_twist = (
+            (i + 1) in ch_set
+            or next_role == "twist"
+            or bool(twist_re.match(next_txt))
+        )
+        if is_chapter_or_twist:
+            if twist_toggle % 2 == 0:
+                out.append(("zoom_through", min(0.42, bd)))
+            else:
+                out.append(("film_flash", min(0.36, bd)))
+            twist_toggle += 1
+        elif curr_dur < 3.6:
+            out.append(("none", 0.0))
+        else:
+            if mid_toggle % 2 == 0:
+                out.append(("whip_pan", min(0.34, bd)))
+            else:
+                out.append(("crossfade", min(0.32, bd)))
+            mid_toggle += 1
+
+    return out
+
+
+def compute_scene_tone_stats(img: Image.Image) -> dict[str, Any]:
+    """Calcula estadísticas de tonos medios (excluyendo blancos de Stickman y negros de trazo)."""
+    small = img.convert("RGB").resize((160, 160), Image.Resampling.BILINEAR)
+    arr = np.asarray(small, dtype=np.float32)
+    lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    mid_mask = (lum >= 30.0) & (lum <= 232.0)
+    if int(mid_mask.sum()) < 200:
+        return {"mean_rgb": [128.0, 128.0, 128.0], "lum_std": 45.0, "valid": False}
+    mid_px = arr[mid_mask]
+    return {
+        "mean_rgb": [float(mid_px[:, 0].mean()), float(mid_px[:, 1].mean()), float(mid_px[:, 2].mean())],
+        "lum_std": float(lum[mid_mask].std()),
+        "valid": True,
+    }
+
+
+def normalize_scene_exposure_and_tone(
+    img: Image.Image,
+    ref_stats: dict[str, Any],
+    is_2d_style: bool = True,
+    strength: float = 0.40,
+) -> Image.Image:
+    """Iguala suavemente exposición y temperatura hacia ref_stats protegiendo blancos puros y líneas negras."""
+    if not ref_stats or not ref_stats.get("valid"):
+        return img
+    cur_stats = compute_scene_tone_stats(img)
+    if not cur_stats.get("valid"):
+        return img
+
+    ref_rgb = np.array(ref_stats["mean_rgb"], dtype=np.float32)
+    cur_rgb = np.array(cur_stats["mean_rgb"], dtype=np.float32)
+    raw_gains = ref_rgb / np.maximum(cur_rgb, 24.0)
+    eff_s = float(np.clip(strength if not is_2d_style else strength * 0.85, 0.0, 0.65))
+    gains = np.clip(1.0 + (raw_gains - 1.0) * eff_s, 0.87, 1.15)
+
+    if float(np.max(np.abs(gains - 1.0))) < 0.015:
+        return img
+
+    arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+    lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    # Peso 0 en negros (<22) y blancos (>238) para NO ensuciar al Stickman blanco ni los trazos negros
+    w_low = np.clip((lum - 22.0) / 28.0, 0.0, 1.0)
+    w_high = np.clip((238.0 - lum) / 28.0, 0.0, 1.0)
+    w_mask = (w_low * w_high)[:, :, None]
+
+    adjusted = arr * (1.0 + (gains[None, None, :] - 1.0) * w_mask)
+    return Image.fromarray(np.clip(adjusted, 0.0, 255.0).astype(np.uint8), mode="RGB")

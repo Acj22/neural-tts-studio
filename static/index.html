@@ -730,10 +730,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 ✨ Transición entre Imágenes
               </label>
               <select id="ytTransition" onchange="if(document.getElementById('ytRenderTransition')) document.getElementById('ytRenderTransition').value = this.value;" class="w-full rounded-xl bg-slate-900 border border-indigo-500/50 px-3 py-2 text-xs text-white">
-                <option value="zoom_through">🚀 Zoom-Through Óptico (Inmersión Cine ★ NUEVO)</option>
-                <option value="whip_pan">💨 Whip-Pan con Motion Blur (Dinámico ★ NUEVO)</option>
-                <option value="film_flash">🎞️ Light-Leak / Destello Cálido de Cine ★ NUEVO</option>
-                <option value="crossfade" selected>🔀 Disolución suave (Crossfade)</option>
+                <option value="smart_mix" selected>🎬 Mix Inteligente (Corte + Whip-Pan + Zoom Giro) ★</option>
+                <option value="zoom_through">🚀 Zoom-Through Óptico (Inmersión Cine ★)</option>
+                <option value="whip_pan">💨 Whip-Pan con Motion Blur (Dinámico ★)</option>
+                <option value="film_flash">🎞️ Light-Leak / Destello Cálido de Cine ★</option>
+                <option value="crossfade">🔀 Disolución suave (Crossfade)</option>
                 <option value="fade_black">🌑 Fundido a negro (Cine)</option>
                 <option value="fade_white">⚪ Flash blanco (Storyboard)</option>
                 <option value="slide_left">⬅️ Desplazamiento (Slide)</option>
@@ -819,6 +820,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <option value="lofi_chill">☕ Lo-Fi Chill / Estudio Suave</option>
                   <option value="dark_suspense">🌑 Suspenso Oscuro / Intriga</option>
                   <option value="inspiring_science">🚀 Ciencia, Futuro y Descubrimiento</option>
+                  <optgroup id="ytMusicLibGroup1" label="🎵 Mi Biblioteca Local Guardada"></optgroup>
                   <option value="custom">📁 Mi propio archivo MP3/WAV subido</option>
                   <option value="none">🔇 Sin Música de Fondo (Solo voz)</option>
                 </select>
@@ -851,6 +853,39 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
               <audio id="ytMusicPreviewPlayer" controls class="hidden h-8 w-64"></audio>
             </div>
+
+            <!-- Biblioteca Local Reutilizable de Pistas Reales por Emoción -->
+            <details id="ytMusicLibraryBox" class="rounded-xl bg-slate-950/75 border border-amber-500/30 p-3 text-xs">
+              <summary class="cursor-pointer font-bold text-amber-200 flex items-center justify-between gap-2">
+                <span>🎵 Mi Biblioteca Local de Pistas Reales (Guardar y reutilizar en 1 clic)</span>
+                <span id="ytMusicLibCountBadge" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">0 pistas</span>
+              </summary>
+              <div class="pt-3 space-y-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <div class="sm:col-span-4">
+                    <label class="block text-[10px] text-slate-400 mb-1">Nombre de la pista</label>
+                    <input id="ytMusicLibNameInput" type="text" placeholder="Ej: Misterio Maya Suave" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                  </div>
+                  <div class="sm:col-span-3">
+                    <label class="block text-[10px] text-slate-400 mb-1">Emoción / Estilo</label>
+                    <select id="ytMusicLibMoodSelect" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white">
+                      <option value="misterio_mexico">🇲🇽 Misterio México</option>
+                      <option value="ciencia_dinamica">🧬 Ciencia Dinámica</option>
+                      <option value="historia_epica">📜 Historia Épica</option>
+                      <option value="storytelling_calido">🌅 Storytelling Cálido</option>
+                      <option value="suspenso">🌑 Suspenso / Tensión</option>
+                    </select>
+                  </div>
+                  <div class="sm:col-span-5 flex items-center gap-2">
+                    <input id="ytMusicLibFileInput" type="file" accept="audio/*" class="flex-1 text-[11px] text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-amber-500/20 file:text-amber-200 file:text-[11px] file:font-semibold" />
+                    <button type="button" id="btnUploadMusicLib" onclick="uploadMusicLibraryTrack()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap transition">
+                      💾 Guardar
+                    </button>
+                  </div>
+                </div>
+                <div id="ytMusicLibList" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+              </div>
+            </details>
           </div>
 
           <!-- Panel de Consistencia Visual: Imagen de Referencia + Prompt Maestro de Estilo -->
@@ -1134,6 +1169,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     <option value="lofi_chill">☕ Lo-Fi Chill Suave</option>
                     <option value="dark_suspense">🌑 Suspenso Oscuro</option>
                     <option value="inspiring_science">🚀 Ciencia y Futuro</option>
+                    <optgroup id="ytMusicLibGroup2" label="🎵 Mi Biblioteca Local Guardada"></optgroup>
                     <option value="custom">📁 Mi propio MP3/WAV</option>
                     <option value="none">🔇 Sin Música</option>
                   </select>
@@ -1142,10 +1178,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <label class="block text-[10px] font-bold uppercase tracking-wider text-indigo-300 mb-1">✨ Transición &amp; Fluidez FPS</label>
                   <div class="flex items-center gap-1">
                     <select id="ytRenderTransition" onchange="if(document.getElementById('ytTransition')) document.getElementById('ytTransition').value = this.value;" class="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white">
+                      <option value="smart_mix" selected>🎬 Mix Inteligente ★</option>
                       <option value="zoom_through">🚀 Zoom-Through ★</option>
                       <option value="whip_pan">💨 Whip-Pan Blur ★</option>
                       <option value="film_flash">🎞️ Light-Leak Cine ★</option>
-                      <option value="crossfade" selected>🔀 Crossfade</option>
+                      <option value="crossfade">🔀 Crossfade</option>
                       <option value="fade_black">🌑 Fundido Negro</option>
                       <option value="fade_white">⚪ Flash Blanco</option>
                       <option value="slide_left">⬅️ Slide</option>
@@ -1207,6 +1244,22 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <label class="flex items-center gap-1.5 text-xs text-violet-200/90 cursor-pointer" title="Añade 6 segundos de pantalla final limpia con fade-out en videos 16:9 para tarjetas finales de YouTube">
                     <input id="ytIncludeEndScreen" type="checkbox" checked class="rounded accent-violet-400" />
                     🏁 Pantalla Final 6s (16:9)
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-amber-300 cursor-pointer" title="Muestra un titular pop-in animado en los primeros 2.3 segundos para retención visual inmediata">
+                    <input id="ytShowIntroHook" type="checkbox" checked class="rounded accent-amber-400" />
+                    ⚡ Gancho Visual 2.3s
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-sky-200 cursor-pointer" title="Separa suavemente primer plano y fondo para dar profundidad Paralaje 2.5D en escenas 2D Stickman">
+                    <input id="ytEnableParallax25d" type="checkbox" checked class="rounded accent-sky-400" />
+                    🧊 Paralaje 2.5D
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-pink-200 cursor-pointer" title="Aplica micro zoom-in sincronizado justo cuando el narrador dice cifras o palabras de impacto">
+                    <input id="ytEnableKeywordPunch" type="checkbox" checked class="rounded accent-pink-400" />
+                    💥 Punch-In Palabras Clave
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-lime-200 cursor-pointer" title="Iguala suavemente exposición y temperatura de color entre escenas protegiendo al Stickman blanco">
+                    <input id="ytNormalizeSceneColor" type="checkbox" checked class="rounded accent-lime-400" />
+                    🎨 Igualar Color/Brillo
                   </label>
                   <input id="ytRenderBgMusicVol" type="hidden" value="0.14" />
                 </div>
@@ -3623,6 +3676,16 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const showChapterBanners = chapEl ? chapEl.checked : true;
         const endScEl = document.getElementById("ytIncludeEndScreen");
         const includeEndScreen = endScEl ? endScEl.checked : true;
+        const introHookEl = document.getElementById("ytShowIntroHook");
+        const showIntroHook = introHookEl ? introHookEl.checked : true;
+        const parallaxEl = document.getElementById("ytEnableParallax25d");
+        const enableParallax25d = parallaxEl ? parallaxEl.checked : true;
+        const punchEl = document.getElementById("ytEnableKeywordPunch");
+        const enableKeywordPunch = punchEl ? punchEl.checked : true;
+        const normColEl = document.getElementById("ytNormalizeSceneColor");
+        const normalizeSceneColor = normColEl ? normColEl.checked : true;
+        const hookBadgeTxt = (document.getElementById("ytThumbHookBadge")?.textContent || "").trim();
+        const introHookText = (currentProject.thumbnail_hook || hookBadgeTxt || "").trim() || null;
         const fpsEl = document.getElementById("ytRenderFps");
         const fps = fpsEl ? parseInt(fpsEl.value, 10) : (currentProject.fps || 60);
         const transEl = document.getElementById("ytRenderTransition");
@@ -3650,6 +3713,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             enable_sfx: enableSfx,
             show_chapter_banners: showChapterBanners,
             include_end_screen: includeEndScreen,
+            show_intro_hook: showIntroHook,
+            intro_hook_text: introHookText,
+            normalize_scene_color: normalizeSceneColor,
+            enable_parallax_25d: enableParallax25d,
+            enable_keyword_punch: enableKeywordPunch,
             fps,
             transition,
             transition_duration,
@@ -4472,8 +4540,120 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       loadProjectsList();
     }
 
+    async function loadMusicLibrary() {
+      const g1 = document.getElementById("ytMusicLibGroup1");
+      const g2 = document.getElementById("ytMusicLibGroup2");
+      const listEl = document.getElementById("ytMusicLibList");
+      const badge = document.getElementById("ytMusicLibCountBadge");
+      try {
+        const res = await fetch("/api/music-library");
+        if (!res.ok) return;
+        const data = await res.json();
+        const tracks = data.tracks || [];
+        if (badge) badge.textContent = `${tracks.length} pista(s)`;
+        [g1, g2].forEach((grp) => {
+          if (!grp) return;
+          grp.innerHTML = "";
+          tracks.forEach((tr) => {
+            const opt = document.createElement("option");
+            opt.value = `lib:${tr.id}`;
+            opt.textContent = `${tr.mood_label} · ${tr.name}`;
+            grp.appendChild(opt);
+          });
+        });
+        if (listEl) {
+          if (!tracks.length) {
+            listEl.innerHTML = `<div class="text-[11px] text-slate-500">Aún no hay pistas guardadas. Sube un MP3/WAV libre de copyright para reutilizarlo en todos tus videos.</div>`;
+          } else {
+            const esc = (s) => String(s || "").replace(/</g, "&lt;");
+            listEl.innerHTML = tracks.map((tr) => `
+              <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-white truncate">${esc(tr.name)}</div>
+                  <div class="text-[10px] text-amber-300">${esc(tr.mood_label)} · ${tr.size_kb} KB</div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <audio src="${tr.url}" controls class="h-7 w-40"></audio>
+                  <button type="button" onclick="selectMusicLibraryTrack('${tr.id}')" class="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-[10px] font-bold">Usar</button>
+                  <button type="button" onclick="deleteMusicLibraryTrack('${tr.id}')" class="px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[10px] font-bold">🗑️</button>
+                </div>
+              </div>
+            `).join("");
+          }
+        }
+      } catch (e) { /* ignorar */ }
+    }
+
+    function selectMusicLibraryTrack(trackId) {
+      const val = `lib:${trackId}`;
+      const s1 = document.getElementById("ytBgMusic");
+      const s2 = document.getElementById("ytRenderBgMusic");
+      if (s1) s1.value = val;
+      if (s2) s2.value = val;
+    }
+
+    async function uploadMusicLibraryTrack() {
+      const fileInput = document.getElementById("ytMusicLibFileInput");
+      const nameInput = document.getElementById("ytMusicLibNameInput");
+      const moodSel = document.getElementById("ytMusicLibMoodSelect");
+      const btn = document.getElementById("btnUploadMusicLib");
+      const file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) {
+        alert("Selecciona primero un archivo de audio MP3/WAV.");
+        return;
+      }
+      const name = (nameInput?.value || "").trim() || file.name.replace(/\.[^.]+$/, "");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Guardando...";
+      }
+      try {
+        const b64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const res = await fetch("/api/music-library/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            mood: moodSel ? moodSel.value : "misterio_mexico",
+            filename: file.name,
+            audio_b64: b64
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        if (nameInput) nameInput.value = "";
+        if (fileInput) fileInput.value = "";
+        await loadMusicLibrary();
+        if (data.track && data.track.id) selectMusicLibraryTrack(data.track.id);
+      } catch (err) {
+        alert("Error al guardar pista: " + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "💾 Guardar";
+        }
+      }
+    }
+
+    async function deleteMusicLibraryTrack(trackId) {
+      if (!confirm("¿Eliminar esta pista de tu biblioteca local?")) return;
+      try {
+        const res = await fetch(`/api/music-library/${encodeURIComponent(trackId)}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("No se pudo eliminar la pista.");
+        await loadMusicLibrary();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
     loadImageSettings();
     loadVoices();
+    loadMusicLibrary();
     loadLatestProjectIfExists();
   </script>
 </body>

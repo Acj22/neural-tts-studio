@@ -2701,14 +2701,18 @@ _SEMANTIC_DANGER_WORDS = {
     "corroe", "corroer", "ácido", "acido", "veneno", "letal", "silencio", "silenciosa",
     "extremo", "extrema", "desapareció", "desaparecieron", "prohibido", "prohibida",
     "error", "trampa", "rompe", "colapso", "colapsado", "extinción", "critico", "crítico",
+    "inmortal", "falso", "verdad", "realidad", "mortal",
 }
 
 _SEMANTIC_SCIENCE_OR_MEXICO_WORDS = {
     "méxico", "mexico", "xochimilco", "oaxaca", "chihuahua", "yucatán", "yucatan", "chiapas",
-    "cdmx", "tenochtitlan", "tenochtitlán", "moctezuma", "ajolote", "cenote", "cenotes",
-    "cerebro", "corazón", "corazon", "hueso", "huesos", "esqueleto", "sangre", "nervioso",
-    "neuronas", "células", "celulas", "córnea", "cornea", "retina", "hígado", "higado",
-    "estómago", "estomago", "cerebelo", "oído", "oido", "oxígeno", "oxigeno",
+    "tabasco", "sonora", "veracruz", "puebla", "michoacán", "michoacan", "guerrero", "jalisco",
+    "cdmx", "tenochtitlan", "tenochtitlán", "moctezuma", "olmeca", "maya", "azteca", "mexica",
+    "ajolote", "cenote", "cenotes", "cueva", "caverna", "volcán", "volcan", "subterráneo", "subterránea",
+    "agua", "salada", "cerebro", "corazón", "corazon", "hueso", "huesos", "esqueleto", "sangre",
+    "nervioso", "nervios", "neuronas", "células", "celulas", "córnea", "cornea", "retina",
+    "hígado", "higado", "estómago", "estomago", "cerebelo", "oído", "oido", "oxígeno", "oxigeno",
+    "bacteria", "bacterias", "proteína", "proteina", "adn", "músculo", "musculo", "piel", "evolutivo",
 }
 
 _SEMANTIC_METRIC_UNITS = {
@@ -2720,25 +2724,25 @@ _SEMANTIC_METRIC_UNITS = {
 
 def _resolve_semantic_ass_highlight(token: str, default_color: str, full_semantic_mode: bool = False) -> tuple[str, int]:
     """Determina el color ASS (&HAABBGGRR) y escala Pop según la semántica de la palabra:
-    - Cifras y unidades -> Verde Esmeralda / Oro con Pop 118%
-    - Contraste / Peligro / Impacto -> Rojo Coral vibrante (#FB7185 -> &H008571FB&) con Pop 116%
-    - Órganos / Regiones de México -> Cyan Neón (&H00F8BD38&) en modo semántico completo."""
+    - Cifras y unidades -> Verde Esmeralda / Oro con Pop 120%
+    - Contraste / Peligro / Impacto -> Rojo Coral vibrante (#FB7185) con Pop 118%
+    - Órganos / Regiones de México / Ciencia -> Cyan Neón con Pop 116%
+    - Palabras normales -> Color base con Pop sutil 106% para jerarquía clara."""
     clean_w = re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ%]", "", token or "").lower()
     has_digit = any(ch.isdigit() for ch in token) or "%" in token
 
     if has_digit or clean_w in _SEMANTIC_METRIC_UNITS:
-        # Verde esmeralda vibrante en modo semántico/amarillo, o amarillo oro si la base ya es verde
         metric_col = "&H0080DE4A&" if default_color != "&H0080DE4A&" else "&H0015CCFA&"
-        return (metric_col, 118)
+        return (metric_col, 120)
 
     if clean_w in _SEMANTIC_DANGER_WORDS:
-        # Rojo coral vibrante (#FB7185 -> B=85, G=71, R=FB)
-        return ("&H008571FB&", 116)
+        return ("&H008571FB&", 118)
 
-    if full_semantic_mode and clean_w in _SEMANTIC_SCIENCE_OR_MEXICO_WORDS:
-        return ("&H00F8BD38&", 115)
+    if clean_w in _SEMANTIC_SCIENCE_OR_MEXICO_WORDS:
+        sci_col = "&H00F8BD38&" if default_color != "&H00F8BD38&" else "&H0015CCFA&"
+        return (sci_col, 116 if full_semantic_mode else 114)
 
-    return (default_color, 113)
+    return (default_color, 106)
 
 
 def generate_ass_subtitles(
@@ -2753,13 +2757,13 @@ def generate_ass_subtitles(
     font_family = _detect_best_ass_font_name()
     font_size = int(height * 0.050) if not is_vertical else int(width * 0.062)
 
-    # Zona Segura Oficial de YouTube Shorts / TikTok:
-    # - Evita el cajón inferior de título/canal/música (~22% inferior en vertical)
-    # - Evita la columna derecha de iconos de Like/Comentarios/Compartir (~13% derecho en vertical)
+    # Zona Segura Oficial Reforzada de YouTube Shorts / TikTok / Reels:
+    # - Evita el cajón inferior de título/canal/música (~23.5% inferior en vertical)
+    # - Evita la columna derecha de iconos de Like/Comentarios/Compartir (~14.5% derecho en vertical)
     if is_vertical:
-        margin_v = int(height * 0.218)
+        margin_v = int(height * 0.235)
         margin_l = int(width * 0.068)
-        margin_r = int(width * 0.132)
+        margin_r = int(width * 0.145)
     else:
         margin_v = int(height * 0.095)
         margin_l = int(width * 0.075)
@@ -3196,13 +3200,16 @@ def _build_three_act_music_envelope(scenes: Optional[list[dict[str, Any]]], n_sa
     if ramp_end > hook_end:
         env[hook_end:ramp_end] = np.linspace(0.70, 1.0, ramp_end - hook_end, dtype=np.float32)
 
-    # Detectar instante exacto del Giro / Revelación para el Music Drop
+    # Detectar instante exacto del Giro / Revelación para el Music Drop dramático (0.42s)
     twist_sec: Optional[float] = None
     if scenes and len(scenes) >= 4:
         for sc in scenes[2:]:
             role = sc.get("narrative_role") or ""
             low = (sc.get("text") or "").strip().lower()
-            if role == "twist" or re.match(r"^(sin embargo|pero\b|el verdadero|lo sorprendente|lo m[aá]s asombroso|nadie imaginaba)", low):
+            if role == "twist" or re.match(
+                r"^(sin embargo|pero\s+aqu[ií]|pero\s+en\s+realidad|pero\b|el\s+verdadero|el\s+secreto|lo\s+curioso|lo\s+sorprendente|lo\s+m[aá]s\s+asombroso|nadie\s+imaginaba)",
+                low,
+            ):
                 twist_sec = float(sc.get("start_sec", 0.0))
                 break
         if twist_sec is None:
@@ -3210,18 +3217,18 @@ def _build_three_act_music_envelope(scenes: Optional[list[dict[str, Any]]], n_sa
 
     if twist_sec is not None and 4.5 < twist_sec < (n_samples / float(sr)) - 3.0:
         drop_center = int(twist_sec * sr)
-        drop_pre = max(0, drop_center - int(sr * 0.18))
-        drop_hold_end = min(n_samples, drop_center + int(sr * 0.78))
-        drop_swell_end = min(n_samples, drop_hold_end + int(sr * 0.65))
+        drop_pre = max(0, drop_center - int(sr * 0.14))
+        drop_hold_end = min(n_samples, drop_center + int(sr * 0.42))
+        drop_swell_end = min(n_samples, drop_hold_end + int(sr * 0.62))
 
         if drop_center > drop_pre:
-            env[drop_pre:drop_center] = np.linspace(1.0, 0.14, drop_center - drop_pre, dtype=np.float32)
+            env[drop_pre:drop_center] = np.linspace(1.0, 0.06, drop_center - drop_pre, dtype=np.float32)
         if drop_hold_end > drop_center:
-            env[drop_center:drop_hold_end] = 0.14
+            env[drop_center:drop_hold_end] = 0.06
         if drop_swell_end > drop_hold_end:
-            env[drop_hold_end:drop_swell_end] = np.linspace(0.14, 1.14, drop_swell_end - drop_hold_end, dtype=np.float32)
+            env[drop_hold_end:drop_swell_end] = np.linspace(0.06, 1.16, drop_swell_end - drop_hold_end, dtype=np.float32)
         if drop_swell_end < n_samples:
-            env[drop_swell_end:] = 1.14
+            env[drop_swell_end:] = 1.16
 
     return env
 
@@ -3238,6 +3245,7 @@ def mix_narration_with_bg_music(
     badge_map: Optional[dict[int, Any]] = None,
     transition: str = "crossfade",
     extra_tail_sec: float = 0.0,
+    per_cut_transitions: Optional[list[tuple[str, float]]] = None,
 ) -> Path:
     """Mezcla la narración maestra con música de fondo aplicando Auto-Ducking inteligente,
     Arco Musical en 3 Actos, SFX sincronizados opcionales y fade-out para pantalla final."""
@@ -3300,6 +3308,7 @@ def mix_narration_with_bg_music(
                 sr=sr,
                 transition=transition,
                 badge_map=badge_map,
+                per_cut_transitions=per_cut_transitions,
             )
         except Exception as exc_sfx:
             logger.debug(f"Aviso en síntesis SFX: {exc_sfx}")
@@ -3501,13 +3510,14 @@ def _render_camera_motion_frame(
     height: int,
     vignette_overlay: Optional[Image.Image] = None,
     focal_point: tuple[float, float] = (0.50, 0.45),
+    extra_zoom_boost: float = 0.0,
 ) -> Image.Image:
     """Aplica movimiento continuo de cámara sub-píxel desde el lienzo maestro 2K apuntando al Smart Focal Point."""
     p = float(np.clip(progress, 0.0, 1.0))
     smooth_p = 0.30 * p + 0.70 * (p * p * (3.0 - 2.0 * p))
 
-    # Zoom-punch suave en el corte inicial
-    punch = 0.028 * math.exp(-p * 13.0)
+    # Zoom-punch suave en el corte inicial + micro-punch sincronizado con palabra clave
+    punch = 0.028 * math.exp(-p * 13.0) + max(0.0, float(extra_zoom_boost or 0.0))
     shake_x = 0.0022 * math.sin(p * 18.0)
     shake_y = 0.0022 * math.cos(p * 23.0)
 
@@ -3609,6 +3619,11 @@ def render_project_video(
     include_end_screen: bool = True,
     chapters: Optional[list[dict[str, Any]]] = None,
     project_title: str = "",
+    show_intro_hook: bool = True,
+    intro_hook_text: str = "",
+    normalize_scene_color: bool = True,
+    enable_parallax_25d: bool = True,
+    enable_keyword_punch: bool = True,
 ) -> Path:
     # Forzar salida en Full HD 1080p manteniendo la relación de aspecto (1920x1080 horizontal o 1080x1920 vertical)
     if width >= height and width < 1920:
@@ -3638,9 +3653,9 @@ def render_project_video(
     use_ass_subs = burn_subtitles and subtitle_style != "classic_box"
     burn_static_box = burn_subtitles and subtitle_style == "classic_box"
 
-    # 1. Cargar fotogramas en Lienzo Maestro 2K + Smart Focal Point + Planos Close-Up + Tarjetas Roll-Up HD
+    # 1. Cargar fotogramas en Lienzo Maestro 2K + Igualación de color + Paralaje 2.5D + Smart Focus + Punch-In
     raw_scene_images: list[
-        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, tuple[float, float]]
+        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, tuple[float, float], list[float], Any]
     ] = []
     motion_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
 
@@ -3652,13 +3667,34 @@ def render_project_video(
         except Exception as e_bdg:
             logger.debug(f"Aviso en extracción de tarjetas documentales: {e_bdg}")
 
-    from studio.living_scene_engine import detect_smart_focal_point
+    from studio.living_scene_engine import detect_smart_focal_point, prepare_25d_parallax_layers
+    from studio.video_quality_extras import (
+        build_intro_hook_banner_sprite,
+        compute_punch_zoom_boost,
+        compute_scene_tone_stats,
+        derive_intro_hook_text,
+        extract_scene_impact_timestamps,
+        normalize_scene_exposure_and_tone,
+        overlay_intro_hook_banner,
+        resolve_smart_transitions,
+    )
 
+    ref_tone_stats: Optional[dict[str, Any]] = None
     for idx, sc in enumerate(scenes, start=1):
         img_file = project_dir / "images" / f"scene_{idx:03d}.png"
         sc_text = sc.get("text", "")
         if img_file.exists():
             orig_img = Image.open(img_file).convert("RGB")
+            if normalize_scene_color:
+                if ref_tone_stats is None:
+                    ref_tone_stats = compute_scene_tone_stats(orig_img)
+                else:
+                    try:
+                        orig_img = normalize_scene_exposure_and_tone(
+                            orig_img, ref_tone_stats, is_2d_style=is_2d_style, strength=0.40
+                        )
+                    except Exception as exc_norm:
+                        logger.debug(f"Aviso en igualación de color escena {idx}: {exc_norm}")
             focal_pt = detect_smart_focal_point(orig_img)
             if burn_static_box:
                 base_img = orig_img.resize((width, height), Image.Resampling.LANCZOS)
@@ -3697,14 +3733,33 @@ def render_project_video(
             except Exception:
                 badge_sprites = None
 
-        raw_scene_images.append((base_img, closeup_img, duration, m_type, sc_text, badge_sprites, focal_pt))
+        impact_times = extract_scene_impact_timestamps(sc) if (enable_keyword_punch and camera_effect != "none") else []
+        parallax_layers = None
+        if enable_parallax_25d and camera_effect == "living_ai_motion" and m_type != "none" and not burn_static_box:
+            try:
+                parallax_layers = prepare_25d_parallax_layers(base_img, focal_point=focal_pt, is_2d_style=is_2d_style)
+            except Exception as exc_px:
+                logger.debug(f"Aviso en parallax 2.5D escena {idx}: {exc_px}")
+
+        raw_scene_images.append(
+            (base_img, closeup_img, duration, m_type, sc_text, badge_sprites, focal_pt, impact_times, parallax_layers)
+        )
 
     vignette_strength = 0.20 if is_2d_style else 0.30
     vignette_overlay = _build_vignette_overlay(width, height, strength=vignette_strength) if camera_effect != "none" else None
 
-    black_img = Image.new("RGB", (width, height), (0, 0, 0)) if transition == "fade_black" else None
-    white_img = Image.new("RGB", (width, height), (255, 255, 255)) if transition == "fade_white" else None
-    light_leak_img = _build_film_light_leak_frame(width, height) if transition == "film_flash" else None
+    intro_hook_sprite: Optional[Image.Image] = None
+    if show_intro_hook and len(scenes) >= 1:
+        try:
+            resolved_hook = derive_intro_hook_text(scenes, thumbnail_hook=intro_hook_text, title=project_title)
+            intro_hook_sprite = build_intro_hook_banner_sprite(resolved_hook, width, height)
+        except Exception as exc_hk:
+            logger.debug(f"Aviso en gancho visual inicial: {exc_hk}")
+
+    use_smart_mix = transition == "smart_mix"
+    black_img = Image.new("RGB", (width, height), (0, 0, 0)) if (transition == "fade_black" or use_smart_mix) else None
+    white_img = Image.new("RGB", (width, height), (255, 255, 255)) if (transition == "fade_white" or use_smart_mix) else None
+    light_leak_img = _build_film_light_leak_frame(width, height) if (transition == "film_flash" or use_smart_mix) else None
 
     chapter_sprites: dict[int, Image.Image] = {}
     if not is_vertical and show_chapter_banners:
@@ -3722,6 +3777,18 @@ def render_project_video(
         except Exception as exc_ch:
             logger.debug(f"Aviso en banners de capítulo: {exc_ch}")
 
+    if use_smart_mix:
+        per_cut_transitions = resolve_smart_transitions(
+            scenes,
+            base_duration=float(transition_duration),
+            chapter_scene_indices=set(chapter_sprites.keys()),
+        )
+    else:
+        per_cut_transitions = [
+            (transition, float(transition_duration) if (transition and transition != "none") else 0.0)
+            for _ in range(max(0, len(scenes) - 1))
+        ]
+
     # 2. Preparar pista de audio final (Narración + Música Sin Copyright + Arco 3 Actos + SFX + Cola End Screen)
     narration_path = project_dir / "narracion_completa.wav"
     mixed_audio_path = project_dir / "audio_mezclado_final.wav"
@@ -3737,6 +3804,7 @@ def render_project_video(
         badge_map=badge_map,
         transition=transition,
         extra_tail_sec=6.0 if use_end_screen else 0.0,
+        per_cut_transitions=per_cut_transitions if use_smart_mix else None,
     )
 
     # 3. Generar archivo de subtítulos dinámicos .ASS si está activado
@@ -3828,6 +3896,8 @@ def render_project_video(
         badge_spr: Any = None,
         focal_pt: tuple[float, float] = (0.50, 0.45),
         chapter_spr: Any = None,
+        impact_times: Optional[list[float]] = None,
+        parallax_layers: Any = None,
     ) -> Image.Image:
         active_base = base
         active_p = p_norm
@@ -3835,6 +3905,7 @@ def render_project_video(
         active_t = t_sec
         active_motion = m_dir
         active_focal = focal_pt
+        active_parallax = parallax_layers
 
         # Cambio de plano dinámico (Wide -> Close-Up Punch-In centrado en el sujeto) al 52% si la escena dura > 5.2s
         if closeup is not None and p_norm >= 0.52:
@@ -3844,6 +3915,9 @@ def render_project_video(
             active_dur = max(1.0, dur_s * 0.48)
             active_motion = "zoom_in" if m_dir != "zoom_in" else "pan_left"
             active_focal = (0.50, 0.46)
+            active_parallax = None
+
+        z_boost = compute_punch_zoom_boost(t_sec, impact_times or []) if enable_keyword_punch else 0.0
 
         if camera_effect == "living_ai_motion":
             try:
@@ -3858,15 +3932,31 @@ def render_project_video(
                     motion_type=active_motion,
                     vignette_overlay=vignette_overlay,
                     focal_point=active_focal,
+                    parallax_layers=active_parallax,
+                    extra_zoom_boost=z_boost,
                 )
             except Exception as e_liv:
                 logger.debug(f"Aviso en living motion: {e_liv}")
                 out_frame = _render_camera_motion_frame(
-                    active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay, focal_point=active_focal
+                    active_base,
+                    active_p,
+                    active_motion,
+                    width,
+                    height,
+                    vignette_overlay=vignette_overlay,
+                    focal_point=active_focal,
+                    extra_zoom_boost=z_boost,
                 )
         else:
             out_frame = _render_camera_motion_frame(
-                active_base, active_p, active_motion, width, height, vignette_overlay=vignette_overlay, focal_point=active_focal
+                active_base,
+                active_p,
+                active_motion,
+                width,
+                height,
+                vignette_overlay=vignette_overlay,
+                focal_point=active_focal,
+                extra_zoom_boost=z_boost,
             )
 
         if cinema_lut is not None:
@@ -3886,21 +3976,25 @@ def render_project_video(
                 pass
         return out_frame
 
-    # Calcular el total aproximado de fotogramas para la barra de progreso continua
+    # Calcular el total aproximado de fotogramas respetando transiciones mixtas (smart_mix)
     total_planned_frames = 0
-    scene_frame_plan: list[tuple[int, int, float]] = []
+    scene_frame_plan: list[tuple[int, int, float, str]] = []
     for i in range(num_scenes):
         dur_i = raw_scene_images[i][2]
         has_next_i = i < num_scenes - 1
+        if has_next_i and i < len(per_cut_transitions):
+            eff_trans_i, raw_dur_i = per_cut_transitions[i]
+        else:
+            eff_trans_i, raw_dur_i = ("none", 0.0)
         t_dur_i = (
-            min(float(transition_duration), dur_i * 0.40, 0.85)
-            if (has_next_i and transition and transition != "none")
+            min(float(raw_dur_i), dur_i * 0.40, 0.85)
+            if (has_next_i and eff_trans_i and eff_trans_i != "none" and raw_dur_i > 0.0)
             else 0.0
         )
         sc_f = max(1, int(round(dur_i * render_fps)))
         tr_f = max(2, int(round(t_dur_i * render_fps))) if t_dur_i >= 0.12 else 0
         hd_f = max(1, sc_f - tr_f)
-        scene_frame_plan.append((sc_f, tr_f, t_dur_i))
+        scene_frame_plan.append((sc_f, tr_f, t_dur_i, eff_trans_i))
         total_planned_frames += hd_f + (tr_f if has_next_i else 0)
     total_planned_frames = max(1, total_planned_frames)
     emitted_frames = 0
@@ -3917,19 +4011,23 @@ def render_project_video(
         try:
             last_emitted_frame: Optional[Image.Image] = None
             for i in range(num_scenes):
-                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_focal = raw_scene_images[i]
+                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_focal, curr_impacts, curr_parallax = raw_scene_images[i]
                 curr_chapter_spr = chapter_sprites.get(i)
                 has_next = i < num_scenes - 1
-                scene_frames, trans_frames, t_dur = scene_frame_plan[i]
+                scene_frames, trans_frames, t_dur, eff_trans = scene_frame_plan[i]
                 hold_frames = max(1, scene_frames - trans_frames)
 
                 # Fotogramas principales de la escena
                 for f in range(hold_frames):
                     t_sec = f / float(render_fps)
                     p_prog = f / float(max(1, scene_frames))
+                    global_t_sec = emitted_frames / float(render_fps)
                     frame = _get_rendered_scene_frame(
-                        curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text, curr_badge, curr_focal, curr_chapter_spr
+                        curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text,
+                        curr_badge, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
                     )
+                    if intro_hook_sprite is not None and global_t_sec < 2.35:
+                        frame = overlay_intro_hook_banner(frame, intro_hook_sprite, global_t_sec, width, height)
                     emitted_frames += 1
                     if show_progress_bar and is_vertical:
                         frame = _draw_minimal_progress_bar(frame, emitted_frames / float(total_planned_frames), width, height)
@@ -3938,27 +4036,30 @@ def render_project_video(
 
                 # Transición fluida con la siguiente escena
                 if trans_frames > 0 and has_next:
-                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_focal = raw_scene_images[i + 1]
+                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_focal, next_impacts, next_parallax = raw_scene_images[i + 1]
                     next_chapter_spr = chapter_sprites.get(i + 1)
                     for s in range(trans_frames):
                         f_cur = hold_frames + s
                         t_sec_cur = f_cur / float(render_fps)
                         p_cur = f_cur / float(max(1, scene_frames))
+                        global_t_sec = emitted_frames / float(render_fps)
                         end_curr = _get_rendered_scene_frame(
-                            curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text, curr_badge, curr_focal, curr_chapter_spr
+                            curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text,
+                            curr_badge, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
                         )
 
                         t_sec_next = s / float(render_fps)
                         p_next = (s / float(max(1, trans_frames))) * (t_dur / max(0.5, next_dur))
                         start_next = _get_rendered_scene_frame(
-                            next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text, next_badge, next_focal, next_chapter_spr
+                            next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text,
+                            next_badge, next_focal, next_chapter_spr, next_impacts, next_parallax,
                         )
 
                         raw_a = (s + 1) / float(trans_frames)
                         blended = _render_transition_frame(
                             end_curr=end_curr,
                             start_next=start_next,
-                            transition=transition,
+                            transition=eff_trans,
                             raw_a=raw_a,
                             width=width,
                             height=height,
@@ -3966,6 +4067,8 @@ def render_project_video(
                             white_img=white_img,
                             light_leak_img=light_leak_img,
                         )
+                        if intro_hook_sprite is not None and global_t_sec < 2.35:
+                            blended = overlay_intro_hook_banner(blended, intro_hook_sprite, global_t_sec, width, height)
                         emitted_frames += 1
                         if show_progress_bar and is_vertical:
                             blended = _draw_minimal_progress_bar(

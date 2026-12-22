@@ -43,9 +43,12 @@ BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "models"
 STATIC_DIR = BASE_DIR / "static"
 PROJECTS_DIR = BASE_DIR / "projects"
+MUSIC_LIBRARY_DIR = BASE_DIR / "music_library"
 MODELS_DIR.mkdir(exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
 PROJECTS_DIR.mkdir(exist_ok=True)
+MUSIC_LIBRARY_DIR.mkdir(exist_ok=True)
+MUSIC_LIBRARY_INDEX = MUSIC_LIBRARY_DIR / "library.json"
 
 SETTINGS_FILE = BASE_DIR / "settings.json"
 if SETTINGS_FILE.exists():
@@ -785,6 +788,11 @@ class RenderVideoRequest(BaseModel):
     enable_sfx: bool = Field(True, description="Efectos sonoros sutiles en transiciones, tarjetas e impactos")
     show_chapter_banners: bool = Field(True, description="Mostrar banners animados de capítulo en videos horizontales 16:9")
     include_end_screen: bool = Field(True, description="Agregar pantalla final limpia de 6s en videos 16:9")
+    show_intro_hook: bool = Field(True, description="Mostrar gancho visual animado en los primeros 2.3 segundos")
+    intro_hook_text: Optional[str] = Field(None, description="Texto corto opcional para el gancho visual inicial")
+    normalize_scene_color: bool = Field(True, description="Igualar automáticamente exposición y balance tonal entre escenas")
+    enable_parallax_25d: bool = Field(True, description="Efecto de profundidad Paralaje 2.5D en escenas 2D Stickman")
+    enable_keyword_punch: bool = Field(True, description="Micro zoom-in sincronizado con palabras clave y cifras")
 
 
 class YouTubeClientConfigRequest(BaseModel):
@@ -1240,6 +1248,141 @@ def preview_youtube_music_endpoint(style: str = "doc_mystery"):
         return Response(content=buf.getvalue(), media_type="audio/wav")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error generando vista previa de música: {exc}") from exc
+
+
+_MUSIC_MOOD_LABELS: dict[str, str] = {
+    "misterio_mexico": "🇲🇽 Misterio México",
+    "ciencia_dinamica": "🧬 Ciencia Dinámica",
+    "historia_epica": "📜 Historia Épica",
+    "storytelling_calido": "🌅 Storytelling Cálido",
+    "suspenso": "🌑 Suspenso / Tensión",
+}
+
+
+class MusicLibraryUploadRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    mood: str = Field("misterio_mexico")
+    filename: str = Field("pista.mp3", max_length=140)
+    audio_b64: str = Field(..., min_length=16)
+
+
+def _read_music_library_index() -> list[dict[str, Any]]:
+    try:
+        if MUSIC_LIBRARY_INDEX.exists():
+            data = json.loads(MUSIC_LIBRARY_INDEX.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [item for item in data if isinstance(item, dict) and item.get("id")]
+    except Exception:
+        pass
+    return []
+
+
+def _write_music_library_index(items: list[dict[str, Any]]) -> None:
+    MUSIC_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    MUSIC_LIBRARY_INDEX.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _resolve_music_selection(bg_music: str, fallback_custom_path: Optional[Path]) -> tuple[str, Optional[Path]]:
+    val = (bg_music or "doc_mystery").strip()
+    if val.startswith("lib:"):
+        track_id = val[4:].strip()
+        for item in _read_music_library_index():
+            if item.get("id") == track_id:
+                fpath = MUSIC_LIBRARY_DIR / str(item.get("filename") or "")
+                if fpath.exists() and fpath.stat().st_size > 1024:
+                    return "custom", fpath
+        return "doc_mystery", None
+    return val, fallback_custom_path
+
+
+@app.get("/api/music-library")
+def list_music_library_endpoint():
+    """Lista las pistas de música reales guardadas en la biblioteca local del usuario."""
+    tracks = []
+    for item in _read_music_library_index():
+        fname = str(item.get("filename") or "")
+        fpath = MUSIC_LIBRARY_DIR / fname
+        if not fname or not fpath.exists():
+            continue
+        mood_k = str(item.get("mood") or "misterio_mexico")
+        tracks.append({
+            "id": item["id"],
+            "name": str(item.get("name") or fname),
+            "mood": mood_k,
+            "mood_label": _MUSIC_MOOD_LABELS.get(mood_k, mood_k),
+            "size_kb": max(1, int(round(fpath.stat().st_size / 1024.0))),
+            "url": f"/api/music-library/{item['id']}/file",
+        })
+    return {"tracks": tracks, "moods": _MUSIC_MOOD_LABELS}
+
+
+@app.post("/api/music-library/upload")
+def upload_music_library_track_endpoint(req: MusicLibraryUploadRequest):
+    """Guarda una pista MP3/WAV/M4A/OGG en la biblioteca local reutilizable."""
+    raw_bytes = _decode_b64_image(req.audio_b64)
+    if len(raw_bytes) < 512:
+        raise HTTPException(status_code=400, detail="El archivo de audio está vacío o es inválido.")
+    if len(raw_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="La pista supera el límite de 25 MB.")
+
+    ext = Path(req.filename or "pista.mp3").suffix.lower()
+    if ext not in (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"):
+        ext = ".mp3"
+    track_id = f"trk_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    safe_filename = f"{track_id}{ext}"
+    MUSIC_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    (MUSIC_LIBRARY_DIR / safe_filename).write_bytes(raw_bytes)
+
+    mood_k = req.mood if req.mood in _MUSIC_MOOD_LABELS else "misterio_mexico"
+    items = _read_music_library_index()
+    entry = {
+        "id": track_id,
+        "name": req.name.strip()[:80],
+        "mood": mood_k,
+        "filename": safe_filename,
+        "created_at": int(time.time()),
+    }
+    items.append(entry)
+    _write_music_library_index(items)
+    return {
+        "track": {
+            **entry,
+            "mood_label": _MUSIC_MOOD_LABELS[mood_k],
+            "size_kb": max(1, int(round(len(raw_bytes) / 1024.0))),
+            "url": f"/api/music-library/{track_id}/file",
+        }
+    }
+
+
+@app.get("/api/music-library/{track_id}/file")
+def get_music_library_file_endpoint(track_id: str):
+    for item in _read_music_library_index():
+        if item.get("id") == track_id:
+            fpath = MUSIC_LIBRARY_DIR / str(item.get("filename") or "")
+            if fpath.exists():
+                return FileResponse(path=fpath)
+    raise HTTPException(status_code=404, detail="Pista no encontrada.")
+
+
+@app.delete("/api/music-library/{track_id}")
+def delete_music_library_track_endpoint(track_id: str):
+    items = _read_music_library_index()
+    kept = []
+    removed = False
+    for item in items:
+        if item.get("id") == track_id:
+            fpath = MUSIC_LIBRARY_DIR / str(item.get("filename") or "")
+            try:
+                fpath.unlink(missing_ok=True)
+            except Exception:
+                pass
+            removed = True
+        else:
+            kept.append(item)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Pista no encontrada.")
+    _write_music_library_index(kept)
+    return {"status": "deleted", "id": track_id}
 
 
 def _compute_scene_dynamic_prosody(
@@ -3016,6 +3159,11 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             except Exception as exc:
                 print(f"Aviso al guardar música personalizada en render: {exc}")
 
+        eff_bg_music, eff_custom_music = _resolve_music_selection(
+            req.bg_music,
+            custom_music_file if custom_music_file.exists() else None,
+        )
+
         render_project_video(
             project_dir=proj_dir,
             scenes=meta["scenes"],
@@ -3026,9 +3174,9 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             transition_duration=req.transition_duration,
             subtitle_style=req.subtitle_style,
             camera_effect=req.camera_effect,
-            bg_music=req.bg_music,
+            bg_music=eff_bg_music,
             bg_music_volume=req.bg_music_volume,
-            custom_music_path=custom_music_file if custom_music_file.exists() else None,
+            custom_music_path=eff_custom_music,
             show_context_badges=req.show_context_badges,
             fps=req.fps,
             cinema_mastering=req.cinema_mastering,
@@ -3039,6 +3187,11 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             include_end_screen=req.include_end_screen,
             chapters=meta.get("chapters"),
             project_title=meta.get("title") or "",
+            show_intro_hook=req.show_intro_hook,
+            intro_hook_text=(req.intro_hook_text or meta.get("thumbnail_hook") or "").strip(),
+            normalize_scene_color=req.normalize_scene_color,
+            enable_parallax_25d=req.enable_parallax_25d,
+            enable_keyword_punch=req.enable_keyword_punch,
         )
 
         # Re-leer project.json fresco bajo lock para NO borrar imágenes que se hayan generado mientras se renderizaba el video

@@ -17,6 +17,7 @@ outputs/
 settings.json
 youtube_client_secrets.json
 youtube_token.json
+music_library/
 test_*.png
 test_*.jpg
 test_*.webp
