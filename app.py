@@ -672,6 +672,7 @@ class YouTubeProjectRequest(BaseModel):
     noise_scale: float = Field(0.667, ge=0.1, le=1.5)
     pitch_hz: int = Field(1, ge=-15, le=15, description="Ajuste de tono en Hz para voz de locutor (ej. +1Hz o 0Hz)")
     studio_mastering: bool = Field(True, description="Aplicar ecualización cálida de estudio, de-esser y prosodia natural")
+    voice_realism_profile: str = Field("podcast_natural", description="Perfil de realismo vocal: 'podcast_natural', 'warm_documentary' o 'clean_studio'")
     scene_mode: str = Field("auto", description="'auto', 'paragraph', o 'sentence'")
     style: str = Field("cinematic", description="Estilo visual base para las imágenes")
     custom_style_prompt: Optional[str] = Field(None, description="Prompt maestro de estilo / personajes fijos")
@@ -706,6 +707,7 @@ class YouTubeVoicePreviewRequest(BaseModel):
     noise_scale: float = Field(0.667, ge=0.1, le=1.5)
     pitch_hz: int = Field(1, ge=-15, le=15)
     studio_mastering: bool = Field(True)
+    voice_realism_profile: str = Field("podcast_natural", description="Perfil de realismo vocal: 'podcast_natural', 'warm_documentary' o 'clean_studio'")
 
 
 class UpdateProjectVoiceRequest(BaseModel):
@@ -717,6 +719,7 @@ class UpdateProjectVoiceRequest(BaseModel):
     noise_scale: float = Field(0.667, ge=0.1, le=1.5)
     pitch_hz: int = Field(1, ge=-15, le=15)
     studio_mastering: bool = Field(True)
+    voice_realism_profile: str = Field("podcast_natural", description="Perfil de realismo vocal: 'podcast_natural', 'warm_documentary' o 'clean_studio'")
 
 
 class UpdateProjectStyleRequest(BaseModel):
@@ -828,6 +831,108 @@ def analyze_style_image_endpoint(req: AnalyzeImageRequest):
         raise HTTPException(status_code=400, detail=f"No se pudo analizar la imagen de referencia: {exc}") from exc
 
 
+_VOICE_NATURAL_CALIBRATION: dict[str, dict[str, Any]] = {
+    "es-VE-SebastianNeural": {
+        "max_clean_pitch_hz": 0,       # Evita timbre metálico/robótico al subir +2/+3 Hz en voz ya brillante
+        "min_clean_pitch_hz": -5,
+        "juvenil_speed_boost_pct": 3,  # Mantiene la energía juvenil mediante cadencia ágil en vez de pitch artificial
+        "base_rate_offset_pct": 1,
+    },
+    "es-CO-GonzaloNeural": {
+        "max_clean_pitch_hz": 0,
+        "min_clean_pitch_hz": -5,
+        "juvenil_speed_boost_pct": 3,
+        "base_rate_offset_pct": 1,
+    },
+    "es-AR-TomasNeural": {
+        "max_clean_pitch_hz": 0,
+        "min_clean_pitch_hz": -5,
+        "juvenil_speed_boost_pct": 2,
+        "base_rate_offset_pct": 1,
+    },
+    "es-ES-AlvaroNeural": {
+        "max_clean_pitch_hz": 0,
+        "min_clean_pitch_hz": -5,
+        "juvenil_speed_boost_pct": 2,
+        "base_rate_offset_pct": 1,
+    },
+    "es-MX-JorgeNeural": {
+        "max_clean_pitch_hz": 1,
+        "min_clean_pitch_hz": -6,
+        "juvenil_speed_boost_pct": 2,
+        "base_rate_offset_pct": 2,
+    },
+}
+
+
+def _resolve_natural_edge_params(
+    voice_id: str,
+    speed: float,
+    pitch_hz: int,
+    studio_mastering: bool = True,
+) -> tuple[int, int]:
+    """Calibra velocidad y pitch efectivos en Edge Neural para evitar artefactos metálicos del vocoder.
+
+    En voces brillantes como 'es-VE-SebastianNeural' (Sebastián), el modo 'Juvenil (+2 Hz)'
+    se traduce en pitch natural (0 Hz) + cadencia ágil (+4% total), sonando joven y real sin
+    timbre metálico ni formantes forzados.
+    """
+    raw_rate_pct = int(round((float(speed) - 1.0) * 100))
+    raw_pitch = int(round(float(pitch_hz)))
+    if not studio_mastering:
+        return max(-25, min(25, raw_rate_pct + 2)), raw_pitch
+
+    cal = _VOICE_NATURAL_CALIBRATION.get(
+        voice_id,
+        {
+            "max_clean_pitch_hz": 1,
+            "min_clean_pitch_hz": -6,
+            "juvenil_speed_boost_pct": 2,
+            "base_rate_offset_pct": 1,
+        },
+    )
+    rate_pct = raw_rate_pct + int(cal["base_rate_offset_pct"])
+    max_p = int(cal["max_clean_pitch_hz"])
+    min_p = int(cal["min_clean_pitch_hz"])
+
+    if raw_pitch > max_p:
+        eff_pitch = max_p
+        rate_pct += int(cal["juvenil_speed_boost_pct"])
+    else:
+        eff_pitch = max(min_p, raw_pitch)
+
+    rate_pct = max(-25, min(25, rate_pct))
+    return rate_pct, eff_pitch
+
+
+def _insert_natural_clause_commas(text: str) -> str:
+    """Inserta comas suaves de respiración antes de conectores conversacionales en frases largas
+    (>= 13 palabras) cuando no existe puntuación previa en al menos 6 palabras.
+    No agrega ni quita palabras para mantener 100% intacta la alineación de WordBoundary."""
+    words = text.split()
+    if len(words) < 13:
+        return text
+
+    connectors = {"pero", "aunque", "porque", "mientras"}
+    out: list[str] = []
+    words_since_punct = 0
+    for i, w in enumerate(words):
+        low = re.sub(r"[^\wáéíóúüñ]", "", w.lower())
+        next_low = re.sub(r"[^\wáéíóúüñ]", "", words[i + 1].lower()) if i + 1 < len(words) else ""
+        is_connector = (low in connectors) or (low == "así" and next_low == "que")
+        if is_connector and i > 0 and words_since_punct >= 6:
+            prev_w = out[-1]
+            if not prev_w.endswith((",", ".", ";", ":", "?", "!", "…", "¿", "¡")):
+                out[-1] = prev_w + ","
+                words_since_punct = 0
+        out.append(w)
+        if w.endswith((",", ".", ";", ":", "?", "!", "…")):
+            words_since_punct = 0
+        else:
+            words_since_punct += 1
+    return " ".join(out)
+
+
 def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False, expressive_mode: bool = True) -> str:
     """Pre-procesa el guion en español para que las pausas respiratorias,
     inflexiones, números, conectores y énfasis suenen con expresividad y cadencia humana."""
@@ -837,6 +942,8 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
     # Normalizar comillas y guiones largos para que el motor haga inflexión natural
     t = re.sub(r"\s*—\s*", ", ", t)
     t = re.sub(r"\s*–\s*", ", ", t)
+    # Reemplazar puntos suspensivos internos por coma suave (mantiene cadencia fluida sin cortes robóticos)
+    t = re.sub(r"\.\.\.(?=\s+\S)", ", ", t)
     t = re.sub(r"(\d+)\s*%", r"\1 por ciento", t)
     t = re.sub(r"\bSr\.\s*", "Señor ", t)
     t = re.sub(r"\bSra\.\s*", "Señora ", t)
@@ -851,16 +958,18 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
             t,
             flags=re.IGNORECASE,
         )
-        # Inflexión de atención en marcadores de énfasis documental
+        # Inflexión de atención suave (coma natural en vez de '...' robótico)
         t = re.sub(
             r"\b(Observa|Fíjate|Increíblemente|Sorprendentemente|Mira cómo|Presta atención a|Nota cómo)\s+(?!:|,|\.)",
-            r"\1... ",
+            r"\1, ",
             t,
             flags=re.IGNORECASE,
         )
         # Separación respiratoria en enumeraciones de tiempos y partes
-        t = re.sub(r"\b(Tiempo uno|Tiempo dos|Tiempo tres|Tiempo cuatro):?\s*", r"¡\1!... ", t, flags=re.IGNORECASE)
-        t = re.sub(r"\b(Primer tiempo|Segundo tiempo|Tercer tiempo|Cuarto tiempo):?\s*", r"¡\1!... ", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(Tiempo uno|Tiempo dos|Tiempo tres|Tiempo cuatro):?\s*", r"¡\1!, ", t, flags=re.IGNORECASE)
+        t = re.sub(r"\b(Primer tiempo|Segundo tiempo|Tercer tiempo|Cuarto tiempo):?\s*", r"¡\1!, ", t, flags=re.IGNORECASE)
+        # Pausas respiratorias orgánicas en cláusulas largas sin alterar el conteo de palabras
+        t = _insert_natural_clause_commas(t)
 
     if for_local_onnx:
         # En Kokoro y Piper (espeak-ng), micro-pausa adicional en conectores
@@ -869,6 +978,7 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
             r"\1, ",
             t,
         )
+    t = re.sub(r",\s*,+", ", ", t)
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
@@ -876,24 +986,27 @@ def apply_studio_voice_mastering(
     samples: np.ndarray,
     sr: int = 24000,
     return_trim_offset: bool = False,
+    voice_id: str = "",
+    realism_profile: str = "podcast_natural",
 ) -> Any:
-    """Cadena DSP de estudio ('Shure SM7B Broadcast Warmth & De-Esser'):
-    1. Recorta silencios muertos al inicio/final con micro-fade suave (evita cortes robóticos).
-    2. Ecualización FFT: filtro paso-alto <65Hz, cuerpo cálido en 115-230Hz (+1.8dB),
-       limpieza nasal en 420Hz (-1.2dB), presencia clara en 3.2kHz (+1.0dB) y De-Esser en 6.5-10.5kHz (-3.0dB).
-    3. Saturación suave de tubo/cinta (soft-knee tanh) y normalización uniforme de volumen."""
+    """Cadena única y calibrada de masterización vocal tipo cabina de podcast ('Shure SM7B'):
+    1. Recorta silencios muertos al inicio/final (conservando 38ms de aire natural).
+    2. Nivelación suave RMS/pico para que el compresor actúe de forma musical y uniforme.
+    3. Única pasada Spotify Pedalboard (sin doble EQ FFT ni saturación tanh artificial).
+    4. Micro-fades suaves de 14ms / 24ms para empalmes sin chasquidos."""
     if samples is None or len(samples) < 400:
         return (samples, 0.0) if return_trim_offset else samples
     arr = np.asarray(samples, dtype=np.float32)
     if arr.ndim > 1:
         arr = arr.mean(axis=1)
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
-    # 1. Recorte de silencio muerto en extremos (conservando 30ms de aire natural)
+    # 1. Recorte de silencio muerto en extremos (conservando 38ms de aire natural)
     trim_start_sec = 0.0
     abs_arr = np.abs(arr)
-    active_idx = np.where(abs_arr > 0.0035)[0]
+    active_idx = np.where(abs_arr > 0.0032)[0]
     if len(active_idx) > 100:
-        pad = int(sr * 0.03)
+        pad = int(sr * 0.038)
         start_i = max(0, int(active_idx[0]) - pad)
         end_i = min(len(arr), int(active_idx[-1]) + pad)
         trim_start_sec = float(start_i) / float(max(1, sr))
@@ -903,50 +1016,40 @@ def apply_studio_voice_mastering(
     if n < 400:
         return (arr, trim_start_sec) if return_trim_offset else arr
 
-    # 2. Ecualización de estudio + De-Esser en dominio de frecuencia
-    freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
-    spec = np.fft.rfft(arr)
+    # 2. Pre-nivelación RMS suave (sin distorsión armónica tanh)
+    processed = arr.copy()
+    rms = float(np.sqrt(np.mean(processed ** 2)))
+    if rms > 1e-5:
+        gain_rms = float(np.clip(0.14 / rms, 0.55, 2.2))
+        processed = processed * gain_rms
+    peak_pre = float(np.max(np.abs(processed)))
+    if peak_pre > 0.85:
+        processed = processed * (0.85 / peak_pre)
 
-    gain = np.ones_like(freqs, dtype=np.float32)
-    # Filtro sub-grave (<65 Hz)
-    gain *= np.clip((freqs - 45.0) / 30.0, 0.0, 1.0)
-    # Cuerpo cálido de locutor (110 Hz - 240 Hz, +1.8 dB = x1.23)
-    warmth = np.exp(-0.5 * ((freqs - 165.0) / 55.0) ** 2)
-    gain *= 1.0 + 0.22 * warmth
-    # Corte de resonancia encajonada (430 Hz, -1.2 dB)
-    boxy = np.exp(-0.5 * ((freqs - 430.0) / 80.0) ** 2)
-    gain *= 1.0 - 0.13 * boxy
-    # Claridad de dicción (3200 Hz, +1.0 dB)
-    clarity = np.exp(-0.5 * ((freqs - 3200.0) / 700.0) ** 2)
-    gain *= 1.0 + 0.11 * clarity
-    # De-Esser anti-metálico (6400 Hz - 10500 Hz, -3.0 dB = x0.71)
-    sibilance = np.exp(-0.5 * ((freqs - 7800.0) / 1800.0) ** 2)
-    gain *= 1.0 - 0.28 * sibilance
+    # 3. Única cadena de estudio calibrada con Spotify Pedalboard (C++ / JUCE)
+    try:
+        from studio.audio_mastering import master_audio_samples
+        processed = master_audio_samples(
+            processed,
+            sample_rate=sr,
+            profile=realism_profile,
+            voice_id=voice_id,
+        )
+    except Exception:
+        peak_fb = float(np.max(np.abs(processed)))
+        if peak_fb > 1e-5:
+            processed = (processed / peak_fb) * 0.88
 
-    processed = np.fft.irfft(spec * gain, n=n).astype(np.float32)
-
-    # 3. Compresión / saturación cálida soft-knee y normalización consistente
-    peak = float(np.max(np.abs(processed)))
-    if peak > 1e-5:
-        processed = processed / peak * 0.92
-        processed = (np.tanh(processed * 1.18) / np.tanh(1.18)).astype(np.float32) * 0.88
-
-    # 4. Micro-fades de 18ms en entrada y 28ms en salida para eliminar chasquidos digitales
-    fade_in = min(int(sr * 0.018), n // 4)
-    fade_out = min(int(sr * 0.028), n // 4)
+    # 4. Micro-fades suaves (14ms entrada, 24ms salida) tras el procesamiento
+    n_out = len(processed)
+    fade_in = min(int(sr * 0.014), n_out // 4)
+    fade_out = min(int(sr * 0.024), n_out // 4)
     if fade_in > 8:
         processed[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
     if fade_out > 8:
         processed[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
 
-    # 5. Masterización de estudio profesional con Spotify Pedalboard (C++ / JUCE)
-    try:
-        from studio.audio_mastering import master_audio_samples
-        processed = master_audio_samples(processed, sr)
-    except Exception:
-        pass
-
-    return (processed, trim_start_sec) if return_trim_offset else processed
+    return (processed.astype(np.float32), trim_start_sec) if return_trim_offset else processed.astype(np.float32)
 
 
 def _align_original_tokens_with_word_boundaries(
@@ -1006,8 +1109,9 @@ def _synthesize_with_edge_neural(
     voice_id: str,
     speed: float = 1.0,
     pitch_hz: int = 1,
-    volume: str = "+15%",
+    volume: str = "+10%",
     return_word_timings: bool = False,
+    studio_mastering: bool = True,
 ) -> Any:
     """Sintetiza voz ultra-natural y expresiva con Microsoft Edge Neural HD y captura WordBoundary exactos."""
     import asyncio
@@ -1015,10 +1119,13 @@ def _synthesize_with_edge_neural(
     import edge_tts
 
     target_voice = voice_id if voice_id in EDGE_NEURAL_VOICE_CATALOG else "es-MX-JorgeNeural"
-    # Añadir un sutil impulso de cadencia (+3%) para que suene ágil, dinámico y no monótono
-    rate_pct = int(round((float(speed) - 1.0) * 100)) + 3
+    rate_pct, pitch_val = _resolve_natural_edge_params(
+        voice_id=target_voice,
+        speed=speed,
+        pitch_hz=pitch_hz,
+        studio_mastering=studio_mastering,
+    )
     rate_str = f"{rate_pct:+d}%"
-    pitch_val = int(round(float(pitch_hz)))
     pitch_str = f"{pitch_val:+d}Hz"
 
     clean_text = enhance_spanish_prosody_for_youtube(text, for_local_onnx=False, expressive_mode=True)
@@ -1103,6 +1210,7 @@ def _synthesize_segment_with_word_timings(
     noise_scale: float = 0.667,
     pitch_hz: int = 1,
     studio_mastering: bool = True,
+    realism_profile: str = "podcast_natural",
 ) -> tuple[np.ndarray, int, list[dict[str, Any]]]:
     """Sintetiza un segmento de escena devolviendo (samples, sample_rate, word_timings_relativos_al_audio)."""
     if engine == "edge":
@@ -1113,10 +1221,17 @@ def _synthesize_segment_with_word_timings(
                 speed=speed,
                 pitch_hz=pitch_hz,
                 return_word_timings=True,
+                studio_mastering=studio_mastering,
             )
             trim_sec = 0.0
             if studio_mastering:
-                samples, trim_sec = apply_studio_voice_mastering(samples, sr, return_trim_offset=True)
+                samples, trim_sec = apply_studio_voice_mastering(
+                    samples,
+                    sr,
+                    return_trim_offset=True,
+                    voice_id=voice_id,
+                    realism_profile=realism_profile,
+                )
             dur_after = len(samples) / float(max(1, sr))
             adjusted: list[dict[str, Any]] = []
             for wt in word_timings:
@@ -1140,6 +1255,7 @@ def _synthesize_segment_with_word_timings(
         noise_scale=noise_scale,
         pitch_hz=pitch_hz,
         studio_mastering=studio_mastering,
+        realism_profile=realism_profile,
     )
     return samples, sr, []
 
@@ -1154,6 +1270,7 @@ def _synthesize_segment_samples(
     noise_scale: float = 0.667,
     pitch_hz: int = 1,
     studio_mastering: bool = True,
+    realism_profile: str = "podcast_natural",
 ) -> tuple[np.ndarray, int]:
     if engine == "edge":
         try:
@@ -1162,9 +1279,15 @@ def _synthesize_segment_samples(
                 voice_id=voice_id,
                 speed=speed,
                 pitch_hz=pitch_hz,
+                studio_mastering=studio_mastering,
             )
             if studio_mastering:
-                samples = apply_studio_voice_mastering(samples, sr)
+                samples = apply_studio_voice_mastering(
+                    samples,
+                    sr,
+                    voice_id=voice_id,
+                    realism_profile=realism_profile,
+                )
             return samples, sr
         except Exception as exc:
             print(f"Aviso: fallo temporal en Edge Neural HD ({exc}), usando Kokoro local como respaldo...")
@@ -1192,7 +1315,12 @@ def _synthesize_segment_samples(
             )
             if len(samples) > 0:
                 if studio_mastering:
-                    samples = apply_studio_voice_mastering(samples, sr)
+                    samples = apply_studio_voice_mastering(
+                        samples,
+                        sr,
+                        voice_id=voice_id,
+                        realism_profile=realism_profile,
+                    )
                 parts.append(samples)
                 if idx < len(chunks) - 1 and sentence_pause > 0:
                     parts.append(np.zeros(int(sr * sentence_pause), dtype=np.float32))
@@ -1209,7 +1337,12 @@ def _synthesize_segment_samples(
         buf.seek(0)
         samples, sr = sf.read(buf, dtype="float32")
         if studio_mastering:
-            samples = apply_studio_voice_mastering(samples, int(sr))
+            samples = apply_studio_voice_mastering(
+                samples,
+                int(sr),
+                voice_id=voice_id,
+                realism_profile=realism_profile,
+            )
         return samples, int(sr)
     else:
         raise HTTPException(status_code=400, detail="Motor inválido.")
@@ -1229,6 +1362,7 @@ def preview_youtube_voice_endpoint(req: YouTubeVoicePreviewRequest):
             noise_scale=req.noise_scale,
             pitch_hz=req.pitch_hz,
             studio_mastering=req.studio_mastering,
+            realism_profile=req.voice_realism_profile,
         )
         buf = io.BytesIO()
         sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
@@ -1385,6 +1519,72 @@ def delete_music_library_track_endpoint(track_id: str):
     return {"status": "deleted", "id": track_id}
 
 
+def _build_scene_audio_with_natural_gaps(
+    samples: np.ndarray,
+    sample_rate: int,
+    pre_pause_s: float,
+    post_pause_s: float,
+    sc_role: str,
+    sc_index: int,
+    total_scenes: int,
+    studio_mastering: bool = True,
+    realism_profile: str = "podcast_natural",
+) -> np.ndarray:
+    """Empalma una escena preservando EXACTAMENTE los largos de pre_pause y post_pause
+    (para que los word_timings queden clavados al milisegundo), reemplazando los ceros digitales
+    muertos por piso de sala de cabina y respiraciones sutiles orgánicas."""
+    prof = (realism_profile or "podcast_natural").strip().lower()
+    use_organic_room = bool(studio_mastering and prof != "clean_studio")
+    parts_sc: list[np.ndarray] = []
+
+    if use_organic_room:
+        from studio.audio_mastering import generate_studio_room_tone, generate_subtle_human_breath
+
+    if pre_pause_s > 0.01:
+        n_pre = int(sample_rate * pre_pause_s)
+        if use_organic_room and n_pre > 0:
+            gap_pre = generate_studio_room_tone(n_pre, sample_rate=sample_rate, seed=sc_index * 31 + 3)
+            if sc_role == "twist" and pre_pause_s >= 0.19:
+                breath = generate_subtle_human_breath(
+                    sample_rate=sample_rate,
+                    duration_sec=0.15,
+                    amp=0.0095,
+                    seed=sc_index * 97 + 13,
+                )
+                b_len = min(len(breath), max(0, n_pre - int(sample_rate * 0.025)))
+                if b_len > 64:
+                    end_pos = n_pre - int(sample_rate * 0.018)
+                    start_pos = max(0, end_pos - b_len)
+                    gap_pre[start_pos : start_pos + b_len] += breath[:b_len]
+            parts_sc.append(gap_pre)
+        else:
+            parts_sc.append(np.zeros(n_pre, dtype=np.float32))
+
+    parts_sc.append(np.asarray(samples, dtype=np.float32))
+
+    n_post = int(sample_rate * post_pause_s)
+    if n_post > 0:
+        if use_organic_room:
+            gap_post = generate_studio_room_tone(n_post, sample_rate=sample_rate, seed=sc_index * 53 + 7)
+            if post_pause_s >= 0.18 and sc_index < total_scenes and (sc_index % 3 == 1):
+                breath = generate_subtle_human_breath(
+                    sample_rate=sample_rate,
+                    duration_sec=0.145,
+                    amp=0.0085,
+                    seed=sc_index * 97 + 29,
+                )
+                b_len = min(len(breath), max(0, n_post - int(sample_rate * 0.03)))
+                if b_len > 64:
+                    end_pos = n_post - int(sample_rate * 0.015)
+                    start_pos = max(0, end_pos - b_len)
+                    gap_post[start_pos : start_pos + b_len] += breath[:b_len]
+            parts_sc.append(gap_post)
+        else:
+            parts_sc.append(np.zeros(n_post, dtype=np.float32))
+
+    return np.concatenate(parts_sc)
+
+
 def _compute_scene_dynamic_prosody(
     idx: int,
     total_scenes: int,
@@ -1394,14 +1594,17 @@ def _compute_scene_dynamic_prosody(
     base_pause: float,
     dynamic_enabled: bool = True,
 ) -> tuple[float, int, float, float, str]:
-    """Calcula ajustes dinámicos de velocidad, tono y silencios narrativos según el rol dramático de cada escena:
-    - Escena 1 (Hook 0-3s): ataque ágil (+6% velocidad, +1 Hz) y cero retraso inicial para atrapar al espectador.
-    - Escena de Giro / Revelación: pausa dramática previa (0.28s) y voz con más peso/autoridad (-4% velocidad, -1 Hz).
-    - Escena Final (Cierre / Loop): cadencia fluida (+3% velocidad) y cierre corto (0.12s) para empalmar en bucle."""
+    """Calcula ajustes dinámicos de velocidad, tono y silencios narrativos según el rol dramático
+    y la estructura de cada frase (evita monotonía robótica en las escenas intermedias):
+    - Escena 1 (Hook 0-3s): ataque ágil (+5% velocidad) y cero retraso inicial.
+    - Escena de Giro / Revelación: pausa dramática previa (0.26s) y voz con más peso (-4% velocidad, -1 Hz).
+    - Escenas de Desarrollo (body): micro-variación orgánica según pregunta, dato/exclamación y longitud.
+    - Escena Final (Cierre / Loop): cadencia fluida (+3% velocidad) y cierre corto (0.12s)."""
     if not dynamic_enabled or total_scenes < 2:
         return base_speed, base_pitch_hz, 0.0, max(0.18, base_pause), "body"
 
-    low = (sc_text or "").strip().lower()
+    raw = (sc_text or "").strip()
+    low = raw.lower()
     is_twist_cue = bool(
         idx >= 3
         and re.match(
@@ -1413,8 +1616,8 @@ def _compute_scene_dynamic_prosody(
 
     if idx == 1:
         return (
-            min(1.45, round(base_speed * 1.06, 3)),
-            min(15, int(base_pitch_hz) + 1),
+            min(1.45, round(base_speed * 1.05, 3)),
+            min(15, int(base_pitch_hz) + (1 if int(base_pitch_hz) < 0 else 0)),
             0.0,
             max(0.12, min(base_pause, 0.16)),
             "hook",
@@ -1435,7 +1638,49 @@ def _compute_scene_dynamic_prosody(
             0.12,
             "outro_loop",
         )
-    return base_speed, base_pitch_hz, 0.0, max(0.18, base_pause), "body"
+
+    # Micro-variación humana natural en escenas intermedias ('body')
+    words_n = len(raw.split())
+    if "?" in raw:
+        return (
+            min(1.40, round(base_speed * 1.015, 3)),
+            int(base_pitch_hz),
+            0.0,
+            max(base_pause, 0.22),
+            "body",
+        )
+    if "!" in raw or re.search(r"\b\d{2,}\b", raw):
+        return (
+            min(1.40, round(base_speed * 1.02, 3)),
+            int(base_pitch_hz),
+            0.0,
+            max(base_pause, 0.20),
+            "body",
+        )
+    if words_n >= 18:
+        return (
+            max(0.78, round(base_speed * 0.975, 3)),
+            int(base_pitch_hz),
+            0.0,
+            max(0.18, base_pause),
+            "body",
+        )
+    if words_n <= 8:
+        return (
+            min(1.42, round(base_speed * 1.03, 3)),
+            int(base_pitch_hz),
+            0.0,
+            max(0.15, min(max(0.18, base_pause), 0.19)),
+            "body",
+        )
+    alt_factor = 1.012 if idx % 2 == 0 else 0.988
+    return (
+        min(1.40, max(0.78, round(base_speed * alt_factor, 3))),
+        int(base_pitch_hz),
+        0.0,
+        max(0.18, base_pause),
+        "body",
+    )
 
 
 @app.post("/api/project/{project_id}/update-voice")
@@ -1480,6 +1725,7 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
             noise_scale=req.noise_scale,
             pitch_hz=sc_pitch,
             studio_mastering=req.studio_mastering,
+            realism_profile=req.voice_realism_profile,
         )
         lead_trim_sec = 0.0
         if idx == 1 and len(samples) > 400:
@@ -1490,12 +1736,17 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
                 lead_trim_sec = float(lead_keep) / float(max(1, sample_rate))
                 samples = samples[lead_keep:]
 
-        parts_sc = []
-        if pre_pause_s > 0.01:
-            parts_sc.append(np.zeros(int(sample_rate * pre_pause_s), dtype=np.float32))
-        parts_sc.append(samples)
-        parts_sc.append(np.zeros(int(sample_rate * post_pause_s), dtype=np.float32))
-        scene_full_samples = np.concatenate(parts_sc)
+        scene_full_samples = _build_scene_audio_with_natural_gaps(
+            samples=samples,
+            sample_rate=sample_rate,
+            pre_pause_s=pre_pause_s,
+            post_pause_s=post_pause_s,
+            sc_role=sc_role,
+            sc_index=idx,
+            total_scenes=total_sc_count,
+            studio_mastering=req.studio_mastering,
+            realism_profile=req.voice_realism_profile,
+        )
 
         scene_wav_path = audio_dir / f"scene_{idx:03d}.wav"
         sf.write(scene_wav_path, scene_full_samples, sample_rate, format="WAV", subtype="PCM_16")
@@ -1530,6 +1781,11 @@ def update_project_voice_endpoint(project_id: str, req: UpdateProjectVoiceReques
 
     meta["engine"] = req.engine
     meta["voice"] = req.voice
+    meta["pitch_hz"] = req.pitch_hz
+    meta["speed"] = req.speed
+    meta["sentence_pause"] = req.sentence_pause
+    meta["studio_mastering"] = req.studio_mastering
+    meta["voice_realism_profile"] = req.voice_realism_profile
     meta["total_duration_sec"] = round(current_time_sec, 2)
     meta["master_audio_url"] = f"/projects/{project_id}/narracion_completa.wav?t={cache_bust}"
     meta["srt_url"] = f"/projects/{project_id}/subtitulos_timestamps.srt?t={cache_bust}"
@@ -1596,6 +1852,7 @@ def create_youtube_project(req: YouTubeProjectRequest):
             noise_scale=req.noise_scale,
             pitch_hz=sc_pitch,
             studio_mastering=req.studio_mastering,
+            realism_profile=req.voice_realism_profile,
         )
         lead_trim_sec = 0.0
         if idx == 1 and len(samples) > 400:
@@ -1605,12 +1862,17 @@ def create_youtube_project(req: YouTubeProjectRequest):
                 lead_trim_sec = float(lead_keep) / float(max(1, sample_rate))
                 samples = samples[lead_keep:]
 
-        parts_sc = []
-        if pre_pause_s > 0.01:
-            parts_sc.append(np.zeros(int(sample_rate * pre_pause_s), dtype=np.float32))
-        parts_sc.append(samples)
-        parts_sc.append(np.zeros(int(sample_rate * post_pause_s), dtype=np.float32))
-        scene_full_samples = np.concatenate(parts_sc)
+        scene_full_samples = _build_scene_audio_with_natural_gaps(
+            samples=samples,
+            sample_rate=sample_rate,
+            pre_pause_s=pre_pause_s,
+            post_pause_s=post_pause_s,
+            sc_role=sc_role,
+            sc_index=idx,
+            total_scenes=total_raw_scenes,
+            studio_mastering=req.studio_mastering,
+            realism_profile=req.voice_realism_profile,
+        )
 
         scene_wav_path = audio_dir / f"scene_{idx:03d}.wav"
         sf.write(scene_wav_path, scene_full_samples, sample_rate, format="WAV", subtype="PCM_16")
@@ -1680,6 +1942,11 @@ def create_youtube_project(req: YouTubeProjectRequest):
         "project_id": project_id,
         "engine": req.engine,
         "voice": req.voice,
+        "pitch_hz": req.pitch_hz,
+        "speed": req.speed,
+        "sentence_pause": req.sentence_pause,
+        "studio_mastering": req.studio_mastering,
+        "voice_realism_profile": req.voice_realism_profile,
         "width": width,
         "height": height,
         "aspect_ratio": req.aspect_ratio,
@@ -2050,6 +2317,11 @@ def update_single_scene_text_endpoint(project_id: str, scene_index: int, req: Up
             raise HTTPException(status_code=404, detail="Escena no encontrada.")
         engine_used = meta.get("engine") or "edge"
         voice_used = meta.get("voice") or "es-MX-JorgeNeural"
+        saved_pitch_hz = int(meta.get("pitch_hz", -2))
+        saved_speed = float(meta.get("speed", 1.0))
+        saved_pause = float(meta.get("sentence_pause", 0.20))
+        saved_mastering = bool(meta.get("studio_mastering", True))
+        saved_realism_profile = str(meta.get("voice_realism_profile") or "podcast_natural")
         total_sc = len(scenes)
         style_key = meta.get("style") or "none"
         custom_style = meta.get("custom_style_prompt") or ""
@@ -2060,18 +2332,20 @@ def update_single_scene_text_endpoint(project_id: str, scene_index: int, req: Up
         idx=scene_index,
         total_scenes=total_sc,
         sc_text=new_text,
-        base_speed=1.0,
-        base_pitch_hz=1,
-        base_pause=0.18,
-        dynamic_enabled=True,
+        base_speed=saved_speed,
+        base_pitch_hz=saved_pitch_hz,
+        base_pause=saved_pause,
+        dynamic_enabled=saved_mastering,
     )
     samples, sample_rate, sc_word_timings = _synthesize_segment_with_word_timings(
         text=new_text,
         engine=engine_used,
         voice_id=voice_used,
         speed=sc_speed,
+        sentence_pause=saved_pause,
         pitch_hz=sc_pitch,
-        studio_mastering=True,
+        studio_mastering=saved_mastering,
+        realism_profile=saved_realism_profile,
     )
     lead_trim_sec = 0.0
     if scene_index == 1 and len(samples) > 400:
@@ -2081,12 +2355,17 @@ def update_single_scene_text_endpoint(project_id: str, scene_index: int, req: Up
             lead_trim_sec = float(lead_keep) / float(max(1, sample_rate))
             samples = samples[lead_keep:]
 
-    parts_sc = []
-    if pre_pause_s > 0.01:
-        parts_sc.append(np.zeros(int(sample_rate * pre_pause_s), dtype=np.float32))
-    parts_sc.append(samples)
-    parts_sc.append(np.zeros(int(sample_rate * post_pause_s), dtype=np.float32))
-    scene_full_samples = np.concatenate(parts_sc)
+    scene_full_samples = _build_scene_audio_with_natural_gaps(
+        samples=samples,
+        sample_rate=sample_rate,
+        pre_pause_s=pre_pause_s,
+        post_pause_s=post_pause_s,
+        sc_role=sc_role,
+        sc_index=scene_index,
+        total_scenes=total_sc,
+        studio_mastering=saved_mastering,
+        realism_profile=saved_realism_profile,
+    )
 
     audio_dir = proj_dir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)

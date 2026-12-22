@@ -3315,8 +3315,8 @@ def mix_narration_with_bg_music(
 
     mixed = voice_samples + ambient_bed + music_layer + sfx_layer
     try:
-        from studio.audio_mastering import apply_studio_mastering
-        mixed = apply_studio_mastering(mixed, sample_rate=sr)
+        from studio.audio_mastering import master_final_mix_samples
+        mixed = master_final_mix_samples(mixed, sample_rate=sr)
     except Exception as exc:
         logger.debug(f"Mastering fallback: {exc}")
         peak = float(np.max(np.abs(mixed)))

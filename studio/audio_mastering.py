@@ -1,7 +1,8 @@
 """Módulo de Masterización de Audio de Alta Fidelidad para AI Video Studio.
 
-Utiliza Spotify Pedalboard (C++ / JUCE) para compresión transparente, ecualización vocal,
-filtro pasaltas contra ruidos sordos y limitador con techo a -0.8 dB para evitar saturación digital.
+Utiliza Spotify Pedalboard (C++ / JUCE) para una única cadena vocal calibrada
+de cabina podcast/documental (sin doble EQ ni saturación agresiva), un bus de mezcla
+final transparente y utilidades de piso de sala + respiración sutil humana.
 """
 
 from __future__ import annotations
@@ -21,54 +22,291 @@ except ImportError:
     _PEDALBOARD_AVAILABLE = False
 
 
-def build_voice_mastering_board() -> Optional[pedalboard.Pedalboard]:
-    """Construye una cadena de masterización vocal optimizada para locución."""
+_BRIGHT_VOICE_IDS = {
+    "es-VE-SebastianNeural",
+    "es-CO-GonzaloNeural",
+    "es-AR-TomasNeural",
+    "es-ES-AlvaroNeural",
+    "es-CL-LorenzoNeural",
+    "es-PE-AlexNeural",
+}
+
+_VALID_REALISM_PROFILES = {"podcast_natural", "warm_documentary", "clean_studio"}
+
+
+def _normalize_profile(profile: str) -> str:
+    p = (profile or "podcast_natural").strip().lower()
+    return p if p in _VALID_REALISM_PROFILES else "podcast_natural"
+
+
+def _to_mono_float32(data: np.ndarray, expected_len: Optional[int] = None) -> np.ndarray:
+    """Convierte audio 1D o 2D (canales-primero o canales-último) a mono 1D float32 limpio."""
+    arr = np.asarray(data, dtype=np.float32)
+    if arr.ndim == 2:
+        # Pedalboard suele devolver (channels, samples)
+        if arr.shape[0] <= 8 and arr.shape[1] > arr.shape[0]:
+            arr = arr.mean(axis=0)
+        else:
+            arr = arr.mean(axis=1)
+    elif arr.ndim > 2:
+        arr = arr.reshape(-1)
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    if expected_len is not None and len(arr) != expected_len:
+        if len(arr) > expected_len:
+            arr = arr[:expected_len]
+        else:
+            arr = np.pad(arr, (0, expected_len - len(arr)), mode="constant")
+    return arr
+
+
+def build_voice_mastering_board(
+    profile: str = "podcast_natural",
+    voice_id: str = "",
+) -> Optional["pedalboard.Pedalboard"]:
+    """Construye una cadena única y musical de masterización vocal tipo cabina SM7B.
+
+    Perfiles:
+      - 'podcast_natural': calidez de cabina, de-esser suave y micro-ambiente de booth cercano.
+      - 'warm_documentary': más cuerpo en graves medios y ambiente documental ligeramente más cálido.
+      - 'clean_studio': cadena seca y limpia sin reverberación de cabina.
+    """
+    if not _PEDALBOARD_AVAILABLE:
+        return None
+
+    prof = _normalize_profile(profile)
+    is_bright = (voice_id or "").strip() in _BRIGHT_VOICE_IDS
+
+    if prof == "warm_documentary":
+        low_shelf_db = 3.2 if is_bright else 2.8
+        presence_db = 0.3 if is_bright else 0.6
+    elif prof == "clean_studio":
+        low_shelf_db = 1.6 if is_bright else 1.2
+        presence_db = 0.5 if is_bright else 0.9
+    else:  # podcast_natural
+        low_shelf_db = 2.4 if is_bright else 1.8
+        presence_db = 0.5 if is_bright else 0.9
+
+    deess_db = -3.2 if is_bright else -2.6
+    air_shelf_db = -2.0 if is_bright else -1.5
+
+    chain: list = [
+        # 1. Filtro paso alto limpio contra retumbes (<72 Hz) sin adelgazar el pecho
+        pedalboard.HighpassFilter(cutoff_frequency_hz=72.0),
+        # 2. Calidez natural de micrófono dinámico broadcast (tipo Shure SM7B)
+        pedalboard.LowShelfFilter(cutoff_frequency_hz=140.0, gain_db=low_shelf_db, q=0.7),
+        # 3. Limpieza de resonancia encajonada / nasal típica de TTS
+        pedalboard.PeakFilter(cutoff_frequency_hz=420.0, gain_db=-1.6, q=1.4),
+        # 4. Presencia vocal orgánica sin aspereza ni timbre metálico
+        pedalboard.PeakFilter(cutoff_frequency_hz=2750.0, gain_db=presence_db, q=1.1),
+        # 5. De-esser suave para eliminar sibilancias metálicas
+        pedalboard.PeakFilter(cutoff_frequency_hz=6600.0, gain_db=deess_db, q=1.3),
+        # 6. Domar fizz sintético del vocoder neuronal en agudos altos
+        pedalboard.HighShelfFilter(cutoff_frequency_hz=10200.0, gain_db=air_shelf_db, q=0.7),
+        # 7. Compresor transparente (ataque de 18 ms preserva consonantes naturales)
+        pedalboard.Compressor(threshold_db=-19.0, ratio=2.1, attack_ms=18.0, release_ms=125.0),
+    ]
+
+    # 8. Micro-ambiente de cabina vocal cercana (rompe el audio 100% anecoico/robótico)
+    if prof == "podcast_natural":
+        chain.append(
+            pedalboard.Reverb(
+                room_size=0.09,
+                damping=0.90,
+                wet_level=0.032,
+                dry_level=0.97,
+                width=0.35,
+            )
+        )
+    elif prof == "warm_documentary":
+        chain.append(
+            pedalboard.Reverb(
+                room_size=0.11,
+                damping=0.88,
+                wet_level=0.038,
+                dry_level=0.965,
+                width=0.40,
+            )
+        )
+
+    chain.extend([
+        pedalboard.Gain(gain_db=1.6),
+        pedalboard.Limiter(threshold_db=-1.0),
+    ])
+
+    try:
+        return pedalboard.Pedalboard(chain)
+    except Exception as exc:
+        logger.warning(f"No se pudo crear cadena Pedalboard vocal: {exc}")
+        return None
+
+
+def build_final_mix_mastering_board() -> Optional["pedalboard.Pedalboard"]:
+    """Bus final transparente para la mezcla narración + música + SFX.
+
+    NO vuelve a ecualizar ni añadir presencia en 3.2 kHz ni reverb sobre la voz
+    ya masterizada, evitando el sonido metálico por doble/triple procesamiento.
+    """
     if not _PEDALBOARD_AVAILABLE:
         return None
     try:
         return pedalboard.Pedalboard([
-            # 1. Filtro paso alto para eliminar frecuencias subgraves inaudibles (<38 Hz)
-            pedalboard.HighpassFilter(cutoff_frequency_hz=38.0),
-            # 2. Resaltar presencia vocal clara en 3.2 kHz
-            pedalboard.PeakFilter(cutoff_frequency_hz=3200.0, gain_db=1.5, q=1.0),
-            # 3. Compresor para pegar la voz y asegurar volumen parejo
-            pedalboard.Compressor(threshold_db=-17.0, ratio=2.6, attack_ms=12.0, release_ms=90.0),
-            # 4. Ganancia de compensación
-            pedalboard.Gain(gain_db=1.5),
-            # 5. Limitador estricto para evitar clipping digital en móviles/altavoces
+            pedalboard.HighpassFilter(cutoff_frequency_hz=35.0),
+            pedalboard.Compressor(threshold_db=-14.0, ratio=1.55, attack_ms=25.0, release_ms=150.0),
+            pedalboard.Gain(gain_db=0.4),
             pedalboard.Limiter(threshold_db=-0.8),
         ])
     except Exception as exc:
-        logger.warning(f"No se pudo crear cadena Pedalboard: {exc}")
+        logger.warning(f"No se pudo crear cadena Pedalboard de bus final: {exc}")
         return None
 
 
-def master_audio_samples(samples: np.ndarray, sample_rate: int = 24000) -> np.ndarray:
-    """Masteriza un arreglo de muestras de audio en memoria (NumPy float32)."""
-    board = build_voice_mastering_board()
-    if board is None or len(samples) == 0:
-        return samples
+def master_audio_samples(
+    samples: np.ndarray,
+    sample_rate: int = 24000,
+    profile: str = "podcast_natural",
+    voice_id: str = "",
+) -> np.ndarray:
+    """Masteriza una pista vocal en memoria (NumPy 1D float32) con una sola cadena calibrada."""
+    if samples is None or len(samples) == 0:
+        return np.asarray([] if samples is None else samples, dtype=np.float32)
+
+    orig = _to_mono_float32(samples)
+    target_len = len(orig)
+    board = build_voice_mastering_board(profile=profile, voice_id=voice_id)
+    if board is None:
+        return orig
 
     try:
-        # Asegurar tipo float32
-        data = samples.astype(np.float32)
-        # Normalizar si supera 1.0
-        max_val = np.max(np.abs(data))
+        data = orig.copy()
+        max_val = float(np.max(np.abs(data)))
         if max_val > 1.0:
             data = data / max_val
-        # Procesar con Pedalboard liberando el GIL
         mastered = board(data, sample_rate)
-        return mastered.astype(np.float32)
+        out = _to_mono_float32(mastered, expected_len=target_len)
+        peak = float(np.max(np.abs(out)))
+        if peak > 0.99:
+            out = (out / peak) * 0.96
+        return out.astype(np.float32)
     except Exception as exc:
         logger.warning(f"Fallo en master_audio_samples: {exc}, devolviendo original")
-        return samples
+        return orig
+
 
 # Alias para compatibilidad con pipelines
 apply_studio_mastering = master_audio_samples
 
 
-def master_audio_file(input_path: Path, output_path: Optional[Path] = None) -> Path:
-    """Lee un archivo de audio (WAV/MP3), aplica la cadena Pedalboard y lo guarda."""
+def master_final_mix_samples(samples: np.ndarray, sample_rate: int = 24000) -> np.ndarray:
+    """Aplica glue/limitación transparente al bus final sin re-ecualizar la voz."""
+    if samples is None or len(samples) == 0:
+        return np.asarray([] if samples is None else samples, dtype=np.float32)
+
+    orig = _to_mono_float32(samples)
+    target_len = len(orig)
+    board = build_final_mix_mastering_board()
+    if board is None:
+        peak = float(np.max(np.abs(orig)))
+        if peak > 0.96:
+            orig = (orig / peak) * 0.95
+        return orig
+
+    try:
+        data = orig.copy()
+        max_val = float(np.max(np.abs(data)))
+        if max_val > 1.0:
+            data = data / max_val
+        mastered = board(data, sample_rate)
+        out = _to_mono_float32(mastered, expected_len=target_len)
+        peak = float(np.max(np.abs(out)))
+        if peak > 0.96:
+            out = (out / peak) * 0.95
+        return out.astype(np.float32)
+    except Exception as exc:
+        logger.warning(f"Fallo en master_final_mix_samples: {exc}, devolviendo original")
+        peak = float(np.max(np.abs(orig)))
+        if peak > 0.96:
+            orig = (orig / peak) * 0.95
+        return orig
+
+
+def generate_studio_room_tone(
+    n_samples: int,
+    sample_rate: int = 24000,
+    level: float = 0.00042,
+    seed: Optional[int] = None,
+) -> np.ndarray:
+    """Genera un piso cálido y ultra-sutil de cabina de estudio para reemplazar silencios digitales muertos."""
+    n = int(n_samples)
+    if n <= 0:
+        return np.zeros(0, dtype=np.float32)
+    if n < 32:
+        return np.zeros(n, dtype=np.float32)
+
+    rng = np.random.default_rng(seed)
+    white = rng.standard_normal(n).astype(np.float32)
+
+    # Inclinación rosa suave + rolloff encima de 1400 Hz para un cuarto cálido e inaudible como "hiss"
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(max(1, sample_rate)))
+    spec = np.fft.rfft(white)
+    pink = 1.0 / np.sqrt(np.maximum(freqs, 45.0) / 45.0)
+    lp = 1.0 / (1.0 + (freqs / 1100.0) ** 2)
+    hp = np.clip((freqs - 30.0) / 45.0, 0.0, 1.0)
+    shaped = np.fft.irfft(spec * pink * lp * hp, n=n).astype(np.float32)
+
+    rms = float(np.sqrt(np.mean(shaped ** 2)))
+    if rms > 1e-8:
+        shaped = shaped * (float(level) / rms)
+    shaped = np.clip(shaped, -0.008, 0.008).astype(np.float32)
+
+    if n > 480:
+        fade = min(int(round(sample_rate * 0.010)), n // 6)
+        if fade > 4:
+            shaped[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            shaped[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+
+    return shaped
+
+
+def generate_subtle_human_breath(
+    sample_rate: int = 24000,
+    duration_sec: float = 0.16,
+    amp: float = 0.010,
+    seed: Optional[int] = None,
+) -> np.ndarray:
+    """Genera una inhalación humana sutil y natural de micrófono cercano para transiciones orgánicas."""
+    n = max(1, int(round(max(1, sample_rate) * max(0.04, float(duration_sec)))))
+    if n < 64:
+        return np.zeros(n, dtype=np.float32)
+
+    rng = np.random.default_rng(seed)
+    white = rng.standard_normal(n).astype(np.float32)
+
+    # Contorno bandpass aireado (650–2700 Hz centrado ~1350 Hz, sin rumble ni siseo áspero)
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(max(1, sample_rate)))
+    spec = np.fft.rfft(white)
+    band = np.exp(-0.5 * ((freqs - 1350.0) / 520.0) ** 2)
+    hp = np.clip((freqs - 520.0) / 220.0, 0.0, 1.0)
+    lp = np.clip((3400.0 - freqs) / 800.0, 0.0, 1.0)
+    filtered = np.fft.irfft(spec * band * hp * lp, n=n).astype(np.float32)
+
+    # Envolvente asimétrica suave de inhalación (np.maximum evita NaN por -1e-8 en sin(pi))
+    t = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    env = (np.maximum(0.0, np.sin(np.pi * (t ** 0.75))) ** 1.6).astype(np.float32)
+    breath = np.nan_to_num(filtered * env, nan=0.0, posinf=0.0, neginf=0.0)
+
+    peak = float(np.max(np.abs(breath)))
+    if peak > 1e-8:
+        breath = (breath / peak) * float(amp)
+    return np.nan_to_num(breath, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+
+def master_audio_file(
+    input_path: Path,
+    output_path: Optional[Path] = None,
+    profile: str = "podcast_natural",
+    voice_id: str = "",
+) -> Path:
+    """Lee un archivo de audio (WAV/MP3), aplica la cadena Pedalboard vocal y lo guarda."""
     if output_path is None:
         output_path = input_path
 
@@ -81,12 +319,12 @@ def master_audio_file(input_path: Path, output_path: Optional[Path] = None) -> P
             audio = f.read(f.frames)
             sr = f.samplerate
 
-        board = build_voice_mastering_board()
+        board = build_voice_mastering_board(profile=profile, voice_id=voice_id)
         if board:
             mastered = board(audio, sr)
             with AudioFile(str(output_path.resolve()), "w", sr, mastered.shape[0]) as out:
                 out.write(mastered)
-            logger.info(f"Audio masterizado con Spotify Pedalboard: {output_path.name}")
+            logger.info(f"Audio masterizado con Spotify Pedalboard ({profile}): {output_path.name}")
             return output_path
     except Exception as exc:
         logger.warning(f"Aviso al masterizar archivo con Pedalboard ({exc}), conservando original.")

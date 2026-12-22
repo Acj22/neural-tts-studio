@@ -670,16 +670,26 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <option value="-4">🎬 Documental Profundo (-4 Hz)</option>
                   <option value="-6">🔊 Voz Grave Cine (-6 Hz)</option>
                   <option value="0">🗣️ Tono Natural Estándar (0 Hz)</option>
-                  <option value="2">⚡ Juvenil / Dinámico (+2 Hz)</option>
+                  <option value="2">⚡ Juvenil / Dinámico (Cadencia Ágil · Sin efecto metálico)</option>
                 </select>
               </div>
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                <input id="ytStudioMasteringChk" type="checkbox" checked class="rounded accent-emerald-500" />
-                <span>✨ Activar <strong>Masterización de Estudio (Shure SM7B Warmth + De-Esser anti-siseo + Prosodia natural)</strong></span>
-              </label>
+              <div class="flex flex-wrap items-center gap-3">
+                <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                  <input id="ytStudioMasteringChk" type="checkbox" checked class="rounded accent-emerald-500" />
+                  <span>✨ <strong>Masterización de Estudio Realista</strong></span>
+                </label>
+                <div class="flex items-center gap-2">
+                  <label for="ytVoiceRealismSelect" class="text-[11px] font-semibold text-emerald-300 whitespace-nowrap">Perfil de Realismo:</label>
+                  <select id="ytVoiceRealismSelect" class="rounded-lg bg-slate-950 border border-emerald-500/40 px-2.5 py-1 text-xs text-white focus:outline-none focus:border-emerald-400">
+                    <option value="podcast_natural" selected>🎙️ Cabina Podcast Realista (SM7B + Aire + Respiración) ★</option>
+                    <option value="warm_documentary">🎬 Documental Cálido Profundo</option>
+                    <option value="clean_studio">⚡ Estudio Limpio Seco (Sin ambiente)</option>
+                  </select>
+                </div>
+              </div>
               <audio id="ytVoicePreviewPlayer" controls class="hidden h-8 w-64"></audio>
             </div>
           </div>
@@ -1634,7 +1644,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             sentence_pause: parseFloat(document.getElementById("pauseSlider").value),
             noise_scale: parseFloat(document.getElementById("noiseSlider").value),
             pitch_hz: parseInt(document.getElementById("ytPitchSelect").value, 10) || 0,
-            studio_mastering: document.getElementById("ytStudioMasteringChk").checked
+            studio_mastering: document.getElementById("ytStudioMasteringChk").checked,
+            voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural"
           })
         });
         if (!res.ok) {
@@ -1674,7 +1685,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             sentence_pause: parseFloat(document.getElementById("pauseSlider").value),
             noise_scale: parseFloat(document.getElementById("noiseSlider").value),
             pitch_hz: parseInt(document.getElementById("ytPitchSelect").value, 10) || 0,
-            studio_mastering: document.getElementById("ytStudioMasteringChk").checked
+            studio_mastering: document.getElementById("ytStudioMasteringChk").checked,
+            voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural"
           })
         });
         if (!res.ok) {
@@ -2870,6 +2882,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           noise_scale: parseFloat(document.getElementById("noiseSlider").value),
           pitch_hz: document.getElementById("ytPitchSelect") ? (parseInt(document.getElementById("ytPitchSelect").value, 10) || 0) : -2,
           studio_mastering: document.getElementById("ytStudioMasteringChk") ? document.getElementById("ytStudioMasteringChk").checked : true,
+          voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural",
           scene_mode: document.getElementById("ytSceneMode").value,
           style: document.getElementById("ytVisualStyle").value,
           custom_style_prompt: document.getElementById("ytCustomStylePrompt").value.trim(),
@@ -4515,6 +4528,15 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           if (proj.custom_style_prompt !== undefined) {
             document.getElementById("ytCustomStylePrompt").value = proj.custom_style_prompt || "";
             syncStyleLock();
+          }
+          if (proj.pitch_hz !== undefined && document.getElementById("ytPitchSelect")) {
+            const pEl = document.getElementById("ytPitchSelect");
+            const pStr = String(proj.pitch_hz);
+            if ([...pEl.options].some((o) => o.value === pStr)) pEl.value = pStr;
+          }
+          if (proj.voice_realism_profile && document.getElementById("ytVoiceRealismSelect")) {
+            const rEl = document.getElementById("ytVoiceRealismSelect");
+            if ([...rEl.options].some((o) => o.value === proj.voice_realism_profile)) rEl.value = proj.voice_realism_profile;
           }
           renderProjectUI();
           loadProjectsList();
