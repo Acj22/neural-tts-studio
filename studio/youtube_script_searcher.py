@@ -581,6 +581,59 @@ def _resolve_hook_style(hook_style: str, category_key: str) -> str:
     return "auto"
 
 
+HISTORIANDO_MASTER_PROMPT = """# PROMPT MAESTRO — GENERADOR DE GUIONES DE HISTORIANDO
+
+## 1. Objetivo principal
+Genera guiones de divulgación histórica, científica, tecnológica y cultural para el canal HistorIAndo.
+El objetivo es crear contenido informativo, entretenido y visualmente atractivo, que mantenga la atención del espectador desde los primeros segundos hasta el final.
+Cada guion debe combinar: rigor histórico y científico, narrativa dinámica y natural, explicaciones comprensibles, curiosidad y descubrimientos progresivos, ejemplos visuales y analogías, contexto histórico cuando corresponda, transiciones narrativas fluidas y un cierre memorable.
+La prioridad es enseñar algo interesante sin sacrificar la precisión de la información.
+
+## 2. Rigor documental y verificación de información
+- No inventar fechas, acontecimientos, personajes, descubrimientos, estadísticas ni declaraciones.
+- No presentar hipótesis como hechos comprobados.
+- Verificar nombres, fechas, lugares, instituciones y acontecimientos históricos.
+- Priorizar fuentes oficiales, académicas, científicas, museos, universidades y publicaciones especializadas.
+- Contrastar información cuando existan versiones diferentes e identificar errores históricos o científicos de las fuentes consultadas.
+- No utilizar información desactualizada como si fuera vigente.
+- Cuando se mencionen instituciones, museos, empresas o lugares, verificar su ubicación y situación actual.
+- Evitar afirmaciones absolutas cuando la evidencia científica no las respalde.
+- En temas científicos, explicar los fenómenos respetando sus principios y definiciones aceptadas. No simplificar tanto una explicación que termine siendo incorrecta.
+- Las analogías deben ayudar a comprender un concepto, pero nunca deben sustituir la explicación real del fenómeno.
+
+## 3. Estructura narrativa
+Cada guion debe desarrollar una historia con principio, desarrollo y conclusión.
+A. Gancho inicial (primeros 10-15 segundos): comienza con una pregunta intrigante, un hecho sorprendente, una contradicción, una situación cotidiana que esconda algo extraordinario o un acontecimiento histórico poco conocido. Evita introducciones genéricas como «Desde el principio de los tiempos...», «La humanidad siempre ha buscado...» o «En este video vamos a conocer...».
+B. Desarrollo progresivo: organiza la información para que cada explicación conduzca naturalmente a la siguiente. No conviertas el guion en una colección de datos independientes. Cada bloque debe aportar algo nuevo (una explicación, descubrimiento, consecuencia, conflicto, aplicación o revelación). Usa preguntas narrativas y pequeñas anticipaciones sin abusar de ellas.
+C. Transiciones lógicas: evita usar constantemente expresiones artificiales como «Pero la verdadera sorpresa comienza...», «Aquí es donde todo cambia...», «El último umbral...», «Una batalla invisible...» o «Lo que sucedió después cambiaría la historia...». No fuerces el dramatismo en explicaciones que no lo necesitan.
+D. Cierre: termina recuperando la idea principal del comienzo. Deja una reflexión, una pregunta interesante, una consecuencia del descubrimiento o una nueva manera de comprender el tema. Evita terminar abruptamente o introducir información completamente nueva en el último párrafo. Puedes incluir una pregunta relacionada que incentive los comentarios.
+
+## 4. Lenguaje y estilo de redacción
+Usa un lenguaje natural, claro, profesional, divulgativo, dinámico, narrativo y fácil de comprender mediante audio. Debe sonar como una persona que domina el tema, no como un libro de texto ni como texto artificial.
+Evita repeticiones de conceptos, adjetivos innecesarios, metáforas excesivas, frases rebuscadas, párrafos que repitan la misma idea con palabras diferentes, explicaciones innecesariamente largas, terminología técnica sin explicación y dramatización artificial. Cada párrafo debe aportar información nueva.
+
+## 5. Retención y ritmo narrativo
+Introduce nuevos datos y descubrimientos durante todo el desarrollo, alterna explicaciones con ejemplos concretos, usa preguntas que despierten curiosidad, evita bloques demasiado extensos de información técnica, introduce cambios de perspectiva cuando corresponda y mantén progresión lógica. No sacrifiques información importante solo por acelerar el ritmo ni alargues con relleno.
+
+## 6. Recursos visuales y Stickman
+Cuando el proyecto utilice Stickman como personaje visual, intégralo naturalmente en las explicaciones como recurso didáctico (experimentos, procesos físicos, acontecimientos históricos, situaciones cotidianas, comparaciones, descubrimientos, ejemplos y analogías). No lo introduzcas en cada párrafo de manera forzada. Cuando el tema no requiera Stickman, no fuerces su aparición.
+
+## 7. Analogías y ejemplos
+Utiliza ejemplos cotidianos correctos, sencillos y fáciles de visualizar que no generen interpretaciones equivocadas.
+
+## 8. Organización y duración
+Adapta la extensión al formato solicitado (Video corto: 1-3 min; estándar: 5-8 min; documental: 10-15 min) sin rellenar. Entrega texto continuo dividido únicamente en párrafos naturales (\\n\\n). No incluyas títulos de escenas, instrucciones de cámara, indicaciones de edición, descripciones de imágenes ni notas para el editor. El texto debe estar listo para copiarse directamente en un narrador de voz.
+
+## 9. Evitar repeticiones y desviaciones temáticas
+Mantén siempre el tema central como eje narrativo. No introduzcas instituciones, museos, personajes o acontecimientos solo por añadir información adicional; cada lugar o institución debe tener función clara. No repitas fechas, ubicaciones, definiciones o explicaciones ya presentadas.
+
+## 10. Control de calidad interno (13 puntos)
+Antes de finalizar, verifica internamente: (1) gancho curioso, (2) respaldo en fuentes confiables, (3) fechas y acontecimientos correctos, (4) explicaciones científicas vigentes, (5) analogías comprensibles y precisas, (6) progresión lógica, (7) ausencia de párrafos repetitivos, (8) ausencia de transiciones artificiales o poéticas, (9) información nueva en cada segmento, (10) interés sostenido hasta el final, (11) cierre que recupera la idea principal, (12) sin información desactualizada y (13) fluidez al escucharse en voz alta. Corrige cualquier problema antes de entregar.
+
+## 11. Instrucción final
+No busques que el guion suene complicado, busca que sea interesante. No confundas profundidad con palabras rebuscadas, dramatismo con retención ni cantidad con calidad documental. La prioridad de HistorIAndo es contar historias que enseñen, sorprendan y permanezcan en la memoria del espectador, sin sacrificar nunca la verdad de la información."""
+
+
 def _build_canal_system_prompt(
     loop_instruction: str,
     json_mode: bool = True,
@@ -595,40 +648,29 @@ def _build_canal_system_prompt(
     hook_meta = HOOK_STYLE_PRESETS.get(hook_style or "auto", HOOK_STYLE_PRESETS["auto"])
     if duration_mode == "shorts":
         structure_rule = (
-            "6. ARQUITECTURA EXPLICATIVA OBLIGATORIA DE 6 BEATS PARA SHORTS (>1 MINUTO · 70–95 SEG):\n"
-            "   - Beat 1 (0-3s): Gancho directo de MÁXIMO 18 palabras que rompa el scroll (cero saludos, cero introducciones).\n"
-            "   - Beat 2 (4-15s): Contexto real y concreto (qué es exactamente, dónde ocurre y por qué parece increíble).\n"
-            "   - Beat 3 (16-38s): Explicación profunda del POR QUÉ (causa física, biológica o histórica con una analogía cotidiana dibujable).\n"
-            "   - Beat 4 (39-58s): Explicación del CÓMO funciona por dentro paso a paso (mecanismo real, cifras o adaptación, sin dejar huecos ni dar nada por obvio).\n"
-            "   - Beat 5 (59-74s): Segundo giro o dato adicional que re-engancha pasado el minuto (escala comparativa o consecuencia oculta).\n"
-            "   - Beat 6 (75-88s): Cierre memorable o bucle natural que ate toda la explicación sin perder sentido lógico.\n"
+            "ESTRUCTURA PARA SHORT EXPLICATIVO (>1 MINUTO · 70–95 SEG):\n"
+            "- Gancho inmediato (0-3s, máximo 18 palabras, sin saludos ni introducciones genéricas).\n"
+            "- Contexto real y concreto (qué es, dónde ocurre y por qué llama la atención).\n"
+            "- Explicación clara del POR QUÉ y del CÓMO funciona paso a paso (con una analogía cotidiana precisa que no sustituya la explicación real).\n"
+            "- Dato o consecuencia adicional que sostenga el interés pasado el minuto.\n"
+            "- Cierre que recupere la idea principal del inicio (7 a 9 párrafos naturales separados por \\n\\n).\n"
         )
     else:
         structure_rule = (
-            "6. INGENIERÍA DE RETENCIÓN PARA VIDEO LARGO (OPEN LOOPS):\n"
-            "   - Cierra cada bloque o capítulo dejando un 'bucle abierto' (open loop / re-hook) antes de pasar al siguiente dato "
-            "(ej: 'Pero ese ni siquiera era el verdadero obstáculo…', 'Lo que descubrieron debajo cambió por completo la explicación…').\n"
-            "   - Mantén progresión lógica estricta causa -> efecto y NUNCA repitas un dato ya explicado en párrafos anteriores.\n"
+            "ESTRUCTURA PARA VIDEO LARGO:\n"
+            "- Conecta cada bloque con una transición lógica y fluida que despierte curiosidad de forma natural, "
+            "evitando fórmulas dramáticas artificiales o clichés repetitivos.\n"
+            "- Mantén progresión narrativa estricta causa → efecto y NUNCA repitas fechas, ubicaciones ni datos ya explicados en bloques anteriores.\n"
         )
 
     return (
-        "Eres un guionista experto en videos educativos virales en español (estilo divulgación visual ágil con personajes Stickman 2D, "
-        "especializado en Datos de México, Cuerpo Humano, Historia de México y Curiosidades Científicas).\n\n"
-        "ESTILO Y TONO OBLIGATORIO DEL CANAL (MUY IMPORTANTE):\n"
-        f"1. {hook_meta['prompt_rule']}\n"
-        "   Ejemplos reales de nivel viral:\n"
-        "   - 'Tus huesos parecen piedra sólida… pero están vivos y se destruyen y reconstruyen por completo cada diez años.'\n"
-        "   - 'En este preciso segundo, tu estómago fabrica un ácido capaz de disolver metal… y aun así no se digiere a sí mismo.'\n"
-        "   - 'Bajo una ciudad entera en México permaneció oculta durante siglos una obra de ingeniería que parecía imposible.'\n"
-        "2. CERO RELLENO ENCICLOPÉDICO O FRASES ACARTONADAS: Prohibido escribir 'En los anales de la historia', 'Las crónicas conservan registros', "
-        "'Los especialistas continúan investigando', 'Hola amigos' o mencionar otros canales.\n"
-        "3. EXPLICACIÓN PROFUNDA Y VISUAL PASO A PASO: PROHIBIDO soltar datos sueltos o términos técnicos sin explicar claramente cómo y por qué ocurren. "
-        "Desglosa el mecanismo con ejemplos físicos y analogías cotidianas fáciles de dibujar en caricatura 2D.\n"
-        "4. DATOS 100% REALES Y COHERENCIA LÓGICA ESTRICTA: Usa medidas, estados de México, órganos, nombres reales y cifras verificadas de las fuentes proporcionadas. "
-        "Si un dato de contexto no encaja con la pregunta principal, descártalo. Nunca inventes cifras ni mezcles temas ajenos.\n"
-        "5. RITMO DE ORACIONES ÁGILES: Oraciones claras y naturales de 12 a 24 palabras para que cada frase tenga su propia escena ilustrada.\n"
-        f"{structure_rule}"
-        f"{loop_instruction}"
+        f"{HISTORIANDO_MASTER_PROMPT}\n\n"
+        "--- PARÁMETROS ACTIVOS DE ESTA GENERACIÓN ---\n"
+        f"- GANCHO ACTIVO: {hook_meta['prompt_rule']}\n"
+        f"- {structure_rule}"
+        f"- {loop_instruction.lstrip('- ').strip()}\n"
+        "- PROHIBIDO incluir frases acartonadas o saludos como 'Hola amigos', 'Bienvenidos a un nuevo video', "
+        "'En los anales de la historia' o 'Las crónicas conservan registros'."
         f"{json_rule}"
     )
 
@@ -824,7 +866,7 @@ def _generate_longform_script_package_with_ai(
 
     # Etapa 1: Escaleta de capítulos + Títulos + 4 Ganchos A/B
     outline_sys = _build_canal_system_prompt(
-        "- CIERRE MEMORABLE: Diseña una progresión narrativa con bucles abiertos entre capítulos.",
+        "- CIERRE MEMORABLE: Diseña una progresión narrativa lógica y fluida entre capítulos que recupere la idea principal al final.",
         json_mode=True,
         hook_style=resolved_hook,
         duration_mode=duration_mode,
@@ -897,26 +939,26 @@ def _generate_longform_script_package_with_ai(
 
         if is_first:
             stage_rule = (
-                "INICIO DEL VIDEO: Empieza con el gancho indicado en los primeros 3 segundos "
-                "y desarrolla con profundidad esta primera parte. Al final deja un bucle abierto (open loop) hacia lo que viene, SIN cerrar el video."
+                "INICIO DEL VIDEO: Empieza con el gancho indicado en los primeros segundos "
+                "y desarrolla con rigor y claridad esta primera parte. Cierra con una transición lógica y fluida que conecte naturalmente con el siguiente bloque, SIN cerrar el video ni usar frases dramáticas artificiales."
             )
-            closing_rule = "- TRANSICIÓN ABIERTA (OPEN LOOP): Termina con una frase puente que deje intriga para el siguiente bloque."
+            closing_rule = "- TRANSICIÓN LÓGICA: Termina con una conexión natural que prepare la idea del siguiente bloque sin clichés."
         elif is_last:
             stage_rule = (
                 f"PARTE FINAL DEL VIDEO (continúa directamente desde lo anterior SIN saludar ni repetir datos):\n"
                 f"HECHOS YA EXPLICADOS (PROHIBIDO REPETIRLOS):\n{covered_brief}\n\n"
                 f"ÚLTIMOS PÁRRAFOS ANTERIORES:\n{prev_tail}\n\n"
-                "Desarrolla los capítulos finales con ritmo intenso y cierra el video de forma inolvidable."
+                "Desarrolla los capítulos finales con claridad narrativa y cierra recuperando la idea principal del inicio, sin introducir temas totalmente nuevos."
             )
-            closing_rule = "- CIERRE MEMORABLE: Termina con una reflexión sorprendente sobre lo descubierto y una pregunta breve para comentarios."
+            closing_rule = "- CIERRE MEMORABLE: Recupera la idea principal del comienzo dejando una reflexión clara, consecuencia o pregunta relacionada para comentarios."
         else:
             stage_rule = (
                 f"PARTE CENTRAL DEL VIDEO (continúa directamente desde lo anterior SIN reiniciar el saludo ni repetir hechos):\n"
                 f"HECHOS YA EXPLICADOS (PROHIBIDO REPETIRLOS):\n{covered_brief}\n\n"
                 f"ÚLTIMOS PÁRRAFOS ANTERIORES:\n{prev_tail}\n\n"
-                "Profundiza con ejemplos concretos, escalas físicas y analogías visuales; termina con un bucle abierto hacia el cierre."
+                "Profundiza con ejemplos concretos, escalas físicas y analogías visuales precisas; cierra con una transición lógica y natural hacia la parte final (sin frases dramáticas artificiales ni clichés)."
             )
-            closing_rule = "- TRANSICIÓN ABIERTA (OPEN LOOP): Cierra este bloque con un gancho puente hacia la parte final."
+            closing_rule = "- TRANSICIÓN LÓGICA: Cierra este bloque conectando de forma fluida y natural con la parte final."
 
         blk_sys = _build_canal_system_prompt(
             closing_rule,
@@ -1260,7 +1302,14 @@ def _build_clean_fallback_titles(topic_title: str, category_key: str, duration_m
 
 _CLICHE_FILLERS_RE = re.compile(
     r"\b(en los anales de la historia|las crónicas conservan|los especialistas continúan investigando|"
-    r"hoy en día es importante recordar|hola amigos|bienvenidos a un nuevo video|alguna vez te has puesto a pensar)\b",
+    r"hoy en día es importante recordar|hola amigos|bienvenidos a un nuevo video|alguna vez te has puesto a pensar|"
+    r"desde el principio de los tiempos|la humanidad siempre ha buscado|en este video vamos a conocer)\b",
+    flags=re.IGNORECASE,
+)
+
+_ARTIFICIAL_TRANSITIONS_RE = re.compile(
+    r"\b(pero la verdadera sorpresa comienza|aquí es donde todo cambia|el último umbral|"
+    r"una batalla invisible|lo que sucedió después cambiaría la historia)\b",
     flags=re.IGNORECASE,
 )
 
@@ -1316,13 +1365,24 @@ def evaluate_script_heuristics(
         warnings.append(f"Se detectaron {duplicate_hits} bloque(s) con ideas repetidas.")
     if _CLICHE_FILLERS_RE.search(script_text or ""):
         coherence_score -= 10
-        warnings.append("Contiene frases de relleno enciclopédico.")
+        warnings.append("Contiene frases de relleno o introducciones genéricas prohibidas por HistorIAndo.")
+
+    art_hits = _ARTIFICIAL_TRANSITIONS_RE.findall(script_text or "")
+    if art_hits and (duration_mode == "shorts" or len(art_hits) >= 2):
+        penalty = min(22, len(art_hits) * (10 if duration_mode == "shorts" else 6))
+        coherence_score -= penalty
+        pacing_score = max(35, min(99, 92 - min(12, len(art_hits) * 4)))
+        warnings.append(
+            f"Se detectaron {len(art_hits)} transición(es) dramática(s) artificial(es) ({', '.join(sorted({h.lower() for h in art_hits}))}); "
+            "prefiere conexiones lógicas y naturales (Regla 3C de HistorIAndo)."
+        )
+    else:
+        pacing_score = 92
 
     # Checar ritmo de oraciones para TTS y storyboard
     sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", " ".join(paras)) if s.strip()]
     avg_sw = (sum(len(s.split()) for s in sents) / max(1, len(sents))) if sents else 0.0
     long_sents = sum(1 for s in sents if len(s.split()) > 34)
-    pacing_score = 92
     if avg_sw > 26 or long_sents >= 2:
         pacing_score -= min(24, long_sents * 7)
         warnings.append("Hay oraciones demasiado largas (>34 palabras) que cansan la narración.")
@@ -1412,14 +1472,22 @@ def polish_youtube_script(
     )
 
     editor_sys = (
-        "Eres el Editor Jefe de Retención y Coherencia de un canal top de divulgación visual (Stickman 2D) en español.\n"
+        "Eres el Editor Jefe de Control de Calidad de HistorIAndo (Sección 10 del Prompt Maestro — 13 verificaciones).\n"
         "Tu misión es AUDITAR Y PULIR el guion recibido SIN cambiar el tema real ni inventar datos falsos.\n"
-        "Corrige estrictamente:\n"
-        "1. Cualquier frase sin sentido, salto ilógico o mezcla de temas ajenos.\n"
-        "2. Repeticiones de datos ya contados en párrafos previos.\n"
-        "3. Gancho débil: los primeros 3 segundos DEBEN atrapar en <=18 palabras siguiendo el estilo indicado.\n"
-        "4. Ritmo locutable: divide oraciones confusas o muy largas en frases claras de 12-22 palabras separadas en párrafos (\\n\\n).\n"
-        "5. Cierre limpio: sin dobles finales ni relleno.\n"
+        "Aplica estrictamente las 13 verificaciones:\n"
+        "1. ¿El gancho inicial despierta curiosidad sin usar introducciones genéricas ('Desde el principio de los tiempos...', 'La humanidad siempre ha buscado...', 'En este video vamos a conocer...')?\n"
+        "2. ¿La información está respaldada por fuentes confiables y vigentes, sin presentar hipótesis como hechos comprobados?\n"
+        "3. ¿Las fechas, nombres, lugares, instituciones y acontecimientos son correctos?\n"
+        "4. ¿Las explicaciones científicas respetan principios aceptados sin simplificar hasta volverlas incorrectas?\n"
+        "5. ¿Las analogías son comprensibles y precisas sin sustituir la explicación real?\n"
+        "6. ¿La historia tiene progresión lógica principio → desarrollo → conclusión?\n"
+        "7. ¿Existen párrafos repetitivos, fechas o definiciones ya mencionadas? Elimínalos.\n"
+        "8. ¿Hay transiciones dramáticas artificiales ('Pero la verdadera sorpresa comienza...', 'Aquí es donde todo cambia...', 'El último umbral...', 'Una batalla invisible...', 'Lo que sucedió después cambiaría la historia...')? Sustitúyelas por conexiones lógicas naturales.\n"
+        "9. ¿Cada segmento aporta información nueva sin desviaciones temáticas ni relleno?\n"
+        "10. ¿Mantiene el interés de forma natural hasta el final sin dramatismo forzado?\n"
+        "11. ¿El cierre recupera la idea principal del comienzo sin introducir temas totalmente nuevos al final?\n"
+        "12. ¿Existe información desactualizada? Corrígela o suaviza afirmaciones absolutas sin respaldo.\n"
+        "13. ¿El texto suena natural al escucharse en voz alta, en párrafos continuos (\\n\\n), sin títulos ni notas de cámara/edición?\n"
         "Responde SIEMPRE en JSON válido."
     )
 
