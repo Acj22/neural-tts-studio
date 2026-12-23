@@ -432,22 +432,35 @@
 
             <!-- Píldoras de Temas Sugeridos por Categoría -->
             <div class="space-y-1.5">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div id="ytSuggestedTopicsHeader" class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   📱 Ideas rápidas explicativas (&gt;1 min · 70-95 seg) — Ideales para Shorts:
                 </div>
-                <button
-                  type="button"
-                  id="btnRefreshYTIdeas"
-                  onclick="refreshYTIdeas(true)"
-                  class="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 border border-indigo-500/30 text-indigo-300 hover:text-white text-[10px] font-semibold transition flex items-center gap-1 shrink-0 shadow-sm"
-                  title="Consultar nuevos temas documentados y en vivo de Wikipedia"
-                >
-                  <span id="refreshYTIdeasIcon">🔄</span>
-                  <span>Más Ideas / Refrescar</span>
-                </button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    id="btnRefreshYTIdeas"
+                    onclick="loadMoreYTIdeas()"
+                    class="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 border border-indigo-400/40 text-indigo-200 hover:text-white text-[10px] font-semibold transition flex items-center gap-1 shrink-0 shadow-sm"
+                    title="Agregar más ideas nuevas sin borrar ni repetir las que ya ves"
+                  >
+                    <span id="refreshYTIdeasIcon">➕</span>
+                    <span id="refreshYTIdeasLabel">Más Ideas</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="btnResetYTIdeas"
+                    onclick="onYTSearchCategoryChange(false)"
+                    class="px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-[10px] font-semibold transition flex items-center gap-1 shrink-0"
+                    title="Volver a mostrar un lote inicial limpio"
+                  >
+                    <span>🔄</span>
+                    <span>Reiniciar</span>
+                  </button>
+                </div>
               </div>
               <div id="ytSuggestedTopicsPills" class="flex flex-wrap gap-1.5 min-h-[32px]"></div>
+              <div id="ytMoreIdeasNotice" class="hidden text-[10px] text-amber-300/90 pt-0.5"></div>
             </div>
 
             <!-- Botones de Búsqueda y Generación -->
@@ -2311,20 +2324,33 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    function updateYTSuggestedTopicsHeader(totalCount) {
+      const headerEl = document.getElementById("ytSuggestedTopicsHeader");
+      const durEl = document.getElementById("ytSearchDurationMode");
+      if (!headerEl) return;
+      const isShorts = (durEl ? (durEl.value || "shorts") : "shorts") === "shorts";
+      const baseText = isShorts
+        ? "📱 Ideas rápidas explicativas (>1 min · 70-95 seg) — Ideales para Shorts"
+        : "🎬 Temas profundos con alto trasfondo — Ideales para Video Largo por capítulos";
+      headerEl.textContent = totalCount > 0 ? `${baseText} (${totalCount} ideas):` : `${baseText}:`;
+    }
+
     function renderYTPills(topics) {
       const pillsBox = document.getElementById("ytSuggestedTopicsPills");
       if (!pillsBox) return;
       pillsBox.innerHTML = "";
-      window.currentYTTopicsObjects = topics.map(it => typeof it === "object" ? it : { title: it, already_created: false });
+      window.currentYTTopicsObjects = topics.map(it => typeof it === "object" ? { ...it } : { title: it, already_created: false, is_new: false });
+      updateYTSuggestedTopicsHeader(window.currentYTTopicsObjects.length);
       const currentQuery = (document.getElementById("ytSearchQueryInput")?.value || "").trim().toLowerCase();
 
-      topics.forEach((item) => {
-        const topic = typeof item === "object" ? (item.title || "") : item;
-        const icon = typeof item === "object" && item.icon ? item.icon : "•";
-        const alreadyCreated = Boolean(typeof item === "object" && item.already_created);
-        const recFmt = typeof item === "object" ? (item.recommended_format || "") : "";
-        const fmtBadge = typeof item === "object" ? (item.format_badge || "") : "";
-        const depthReason = typeof item === "object" ? (item.depth_reason || "") : "";
+      window.currentYTTopicsObjects.forEach((item) => {
+        const topic = item.title || "";
+        const icon = item.icon ? item.icon : "•";
+        const alreadyCreated = Boolean(item.already_created);
+        const isNew = Boolean(item.is_new);
+        const recFmt = item.recommended_format || "";
+        const fmtBadge = item.format_badge || "";
+        const depthReason = item.depth_reason || "";
         if (!topic) return;
 
         const isSelected = currentQuery && currentQuery === topic.toLowerCase();
@@ -2335,14 +2361,19 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           ? "px-2.5 py-1 rounded-lg bg-amber-500/25 border border-amber-400 text-amber-200 text-[11px] font-semibold transition shadow-sm shadow-amber-500/20 flex items-center gap-1 text-left"
           : (alreadyCreated
               ? "px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-emerald-500/30 text-[11px] text-slate-400 hover:text-slate-200 transition flex items-center gap-1 text-left"
-              : "px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left");
+              : (isNew
+                  ? "px-2.5 py-1 rounded-lg bg-indigo-950/60 hover:bg-indigo-600/35 border border-indigo-400/50 text-[11px] text-indigo-100 hover:text-white transition flex items-center gap-1 text-left shadow-sm shadow-indigo-500/10"
+                  : "px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left"));
         const formatTag = fmtBadge
           ? `<span class="px-1.5 py-0.2 rounded ${recFmt === "long" ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-sky-500/20 text-sky-300 border border-sky-500/30"} text-[9px] font-semibold shrink-0">${fmtBadge}</span>`
+          : "";
+        const newTag = isNew
+          ? `<span class="px-1.5 py-0.2 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 text-[9px] font-bold shrink-0">✨ Nueva</span>`
           : "";
         const createdTag = alreadyCreated
           ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold shrink-0">✅ Ya creado</span>`
           : "";
-        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${formatTag} ${createdTag}`;
+        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${newTag} ${formatTag} ${createdTag}`;
         btn.title = `${topic}${depthReason ? ` (${depthReason})` : ""}${alreadyCreated ? " — Ya tienes un proyecto sobre este tema" : ""}`;
         btn.onclick = () => {
           selectYTTopic(topic);
@@ -2355,18 +2386,15 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const catEl = document.getElementById("ytSearchCategory");
       const durEl = document.getElementById("ytSearchDurationMode");
       const pillsBox = document.getElementById("ytSuggestedTopicsPills");
-      const headerEl = document.getElementById("ytSuggestedTopicsHeader");
       const queryEl = document.getElementById("ytSearchQueryInput");
+      const noticeEl = document.getElementById("ytMoreIdeasNotice");
       if (!catEl || !pillsBox) return;
+      if (noticeEl) { noticeEl.classList.add("hidden"); noticeEl.textContent = ""; }
       const cat = catEl.value || "datos_mexico";
       const durMode = durEl ? (durEl.value || "shorts") : "shorts";
       const isShorts = durMode === "shorts";
 
-      if (headerEl) {
-        headerEl.textContent = isShorts
-          ? "📱 Ideas rápidas explicativas (>1 min · 70-95 seg) — Ideales para Shorts:"
-          : "🎬 Temas profundos con alto trasfondo — Ideales para Video Largo por capítulos:";
-      }
+      updateYTSuggestedTopicsHeader(0);
       if (queryEl && !queryEl.value.trim()) {
         queryEl.placeholder = isShorts
           ? "Ej: Por qué se arrugan tus dedos en el agua, el ajolote de Xochimilco..."
@@ -2376,12 +2404,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       pillsBox.innerHTML = '<span class="text-[11px] text-amber-400/80 animate-pulse flex items-center gap-1.5 py-1"><span>🔍</span><span>Buscando ideas verificadas para tu canal...</span></span>';
 
       try {
-        const res = await fetch(`/api/topics/diverse?category=${encodeURIComponent(cat)}&duration_mode=${encodeURIComponent(durMode)}&count=10&refresh=${forceRefresh}`);
+        const res = await fetch(`/api/topics/diverse?category=${encodeURIComponent(cat)}&duration_mode=${encodeURIComponent(durMode)}&count=8&refresh=${forceRefresh}`);
         if (res.ok) {
           const data = await res.json();
           if (data.status === "success" && Array.isArray(data.topics) && data.topics.length > 0) {
             window.currentYTTopicsList = data.topics.map(t => typeof t === "object" ? t.title : t);
-            renderYTPills(data.topics);
+            renderYTPills(data.topics.map(t => typeof t === "object" ? { ...t, is_new: false } : { title: t, is_new: false }));
             return;
           }
         }
@@ -2399,13 +2427,79 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       onYTSearchCategoryChange(false);
     }
 
-    async function refreshYTIdeas(forceRefresh = true) {
+    async function loadMoreYTIdeas() {
+      const catEl = document.getElementById("ytSearchCategory");
+      const durEl = document.getElementById("ytSearchDurationMode");
+      const btn = document.getElementById("btnRefreshYTIdeas");
       const icon = document.getElementById("refreshYTIdeasIcon");
-      if (icon) icon.classList.add("animate-spin");
-      await onYTSearchCategoryChange(forceRefresh);
-      if (icon) {
-        setTimeout(() => icon.classList.remove("animate-spin"), 600);
+      const label = document.getElementById("refreshYTIdeasLabel");
+      const noticeEl = document.getElementById("ytMoreIdeasNotice");
+      if (!catEl) return;
+
+      const cat = catEl.value || "datos_mexico";
+      const durMode = durEl ? (durEl.value || "shorts") : "shorts";
+      const existing = Array.isArray(window.currentYTTopicsObjects) ? window.currentYTTopicsObjects : [];
+      const excludeTitles = existing.map(o => (typeof o === "object" ? o.title : o)).filter(Boolean);
+      const existingLower = new Set(excludeTitles.map(t => t.trim().toLowerCase()));
+
+      if (noticeEl) { noticeEl.classList.add("hidden"); noticeEl.textContent = ""; }
+      if (btn) btn.disabled = true;
+      if (icon) icon.textContent = "⏳";
+      if (label) label.textContent = "Buscando nuevas ideas...";
+
+      try {
+        const res = await fetch("/api/topics/more", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            category: cat,
+            duration_mode: durMode,
+            count: 6,
+            exclude_titles: excludeTitles,
+            allow_ai: true
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const incoming = Array.isArray(data.topics) ? data.topics : [];
+        const uniqueNew = incoming.filter(it => {
+          const title = (typeof it === "object" ? it.title : it) || "";
+          const key = title.trim().toLowerCase();
+          if (!key || existingLower.has(key)) return false;
+          existingLower.add(key);
+          return true;
+        });
+
+        if (uniqueNew.length > 0) {
+          const clearedOld = existing.map(o => ({ ...(typeof o === "object" ? o : { title: o }), is_new: false }));
+          const taggedNew = uniqueNew.map(it => ({ ...(typeof it === "object" ? it : { title: it }), is_new: true }));
+          const merged = [...clearedOld, ...taggedNew];
+          window.currentYTTopicsList = merged.map(t => t.title);
+          renderYTPills(merged);
+          if (noticeEl) {
+            noticeEl.textContent = `✨ Se agregaron ${taggedNew.length} ideas nuevas (total: ${merged.length} mostradas).`;
+            noticeEl.className = "text-[10px] text-emerald-300/90 pt-0.5";
+            setTimeout(() => { if (noticeEl) noticeEl.classList.add("hidden"); }, 3500);
+          }
+        } else if (noticeEl) {
+          noticeEl.textContent = "No se encontraron más ideas distintas en este momento; intenta de nuevo en unos segundos o cambia de categoría.";
+          noticeEl.className = "text-[10px] text-amber-300/90 pt-0.5";
+        }
+      } catch (err) {
+        console.warn("Error cargando más ideas:", err);
+        if (noticeEl) {
+          noticeEl.textContent = "No se pudieron cargar nuevas ideas ahora (se conservaron las que ya tienes visibles).";
+          noticeEl.className = "text-[10px] text-amber-300/90 pt-0.5";
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+        if (icon) icon.textContent = "➕";
+        if (label) label.textContent = "Más Ideas";
       }
+    }
+
+    async function refreshYTIdeas() {
+      await loadMoreYTIdeas();
     }
 
     window.lastYTPinnedComment = "";

@@ -2231,6 +2231,47 @@ def get_diverse_topics_endpoint(
     return {"status": "success", "duration_mode": duration_mode or "all", "topics": ordered}
 
 
+class MoreTopicsRequest(BaseModel):
+    category: Optional[str] = None
+    duration_mode: Optional[str] = "shorts"
+    count: int = Field(6, ge=1, le=20)
+    exclude_titles: list[str] = Field(default_factory=list)
+    allow_ai: bool = True
+
+
+@app.post("/api/topics/more")
+def get_more_topics_endpoint(req: MoreTopicsRequest):
+    """Devuelve ideas NUEVAS que no estén ya mostradas en pantalla (curadas + IA + Wikipedia en vivo)."""
+    from studio.dynamic_topic_service import get_more_fresh_topics
+    raw_topics = get_more_fresh_topics(
+        category=req.category,
+        count=req.count + 4,
+        duration_mode=req.duration_mode,
+        exclude_titles=req.exclude_titles,
+        allow_ai=req.allow_ai,
+    )
+    fingerprints = _collect_created_project_keywords()
+    fresh_list = []
+    used_list = []
+    for item in raw_topics:
+        title_str = item.get("title", "") if isinstance(item, dict) else str(item)
+        already = _is_topic_already_created(title_str, fingerprints)
+        obj = dict(item) if isinstance(item, dict) else {"title": title_str}
+        obj["already_created"] = already
+        obj["is_new"] = True
+        if already:
+            used_list.append(obj)
+        else:
+            fresh_list.append(obj)
+    ordered = (fresh_list + used_list)[:req.count]
+    return {
+        "status": "success",
+        "duration_mode": req.duration_mode or "all",
+        "topics": ordered,
+        "added_count": len(ordered),
+    }
+
+
 @app.get("/api/topics/categories")
 def get_topic_categories_endpoint():
     """Devuelve las 8 grandes categorías temáticas disponibles con sus iconos y descripciones."""

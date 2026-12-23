@@ -16,9 +16,10 @@ import json
 import logging
 import random
 import re
+import unicodedata
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger("studio.dynamic_topics")
 
@@ -28,18 +29,43 @@ CATEGORY_LIVE_WIKI_SEEDS: Dict[str, List[str]] = {
     "datos_mexico": [
         "geografía de México", "áreas naturales protegidas de México", "fauna endémica de México",
         "cenotes de Yucatán", "volcanes de México", "reservas de la biosfera de México", "lagos de México",
+        "grutas de México", "flora endémica de México", "islas de México", "desiertos de México",
     ],
     "cuerpo_humano": [
         "fisiología humana", "sistema nervioso humano", "sistema inmunitario", "anatomía del ojo humano",
         "remodelación ósea", "órganos del cuerpo humano", "neurociencia del sueño",
+        "sistema endocrino", "sentido del olfato", "sistema circulatorio", "microbiota humana",
     ],
     "historia_mexico": [
         "México prehispánico", "ingeniería mexica", "historia de Tenochtitlan", "virreinato de Nueva España",
         "hallazgos arqueológicos en México", "historia de la Ciudad de México",
+        "civilización maya", "cultura zapoteca", "cultura olmeca", "historia de México",
     ],
     "curiosidades": [
         "extremófilos", "fenómenos ópticos atmosféricos", "física cotidiana", "adaptaciones biológicas",
         "química de los alimentos", "récords de la naturaleza",
+        "bioluminiscencia", "fenómenos meteorológicos", "acústica", "física de los fluidos",
+    ],
+    "arqueologia_enigma": [
+        "arqueología", "civilizaciones antiguas", "sitios arqueológicos", "arquitectura antigua",
+    ],
+    "anomalias_tierra": [
+        "geología extrema", "fenómenos geológicos", "fosas oceánicas", "cuevas más profundas",
+    ],
+    "ingenieria_extrema": [
+        "megaestructuras", "ingeniería civil", "túneles submarinos", "represas del mundo",
+    ],
+    "espacio_profundo": [
+        "astrofísica", "telescopios espaciales", "exoplanetas", "agujeros negros",
+    ],
+    "misterios_maritimos": [
+        "oceanografía", "naufragios históricos", "corrientes marinas", "exploración submarina",
+    ],
+    "ciencia_tecnologia": [
+        "nanotecnología", "física cuántica", "materiales avanzados", "superconductividad",
+    ],
+    "expedientes_secretos": [
+        "enigmas históricos", "manuscritos antiguos", "operaciones de inteligencia", "arqueología forense",
     ],
 }
 
@@ -63,6 +89,14 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "El Pinacate en Sonora: Los cráteres volcánicos mexicanos tan parecidos a la Luna donde entrenaron los astronautas del Apolo",
             "El veneno del alacrán y la fauna única del desierto mexicano que hoy se investiga para desarrollar medicamentos contra tumores",
             "Por qué el pez cavernícola ciego de San Luis Potosí perdió los ojos para ahorrar energía en cuevas sin luz",
+            "La cascada petrificada de Hierve el Agua en Oaxaca: Por qué parece congelada pero en realidad es roca formada por calcio",
+            "El volcán Paricutín en Michoacán: El único volcán moderno que los científicos vieron nacer desde una grieta en un campo de maíz en 1943",
+            "Las Dunas de Yeso de Cuatro Ciénegas en Coahuila: Un paisaje blanco de cristales tan raro que solo existen unos pocos en el planeta",
+            "El lagarto escorpión o monstruo de Gila mexicano: Cómo un reptil venenoso permitió crear medicamentos modernos contra la diabetes",
+            "La fosa de Sian Ka'an en Quintana Roo: Cómo humedales, selva y arrecife trabajan juntos como filtro natural de agua dulce",
+            "El puente natural de Dios en la Huasteca Potosina: Cómo el agua turquesa esculpió una bóveda de roca bajo la selva",
+            "La laguna de Bacalar en Quintana Roo: Por qué refleja siete tonos distintos de azul gracias a su fondo de arena blanca y profundidad",
+            "El colibrí de México: Cómo late su corazón más de mil veces por minuto y entra en letargo nocturno para no morir de hambre",
         ],
         "long_topics": [
             "La historia completa de Cuatro Ciénegas en Coahuila: El oasis jurásico con estromatolitos vivos que explica el oxígeno en la Tierra",
@@ -75,6 +109,8 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "El Arrecife Mesoamericano frente a Quintana Roo: Cómo funciona la segunda barrera de coral más grande de la Tierra",
             "El Eje Neovolcánico Transversal de México: Por qué concentra volcanes tan distintos como el Popocatépetl y el joven Paricutín",
             "La Reserva El Cielo en Tamaulipas y la Selva Lacandona: Por qué México reúne cuatro ecosistemas en pocos kilómetros",
+            "El impacto del asteroide de Chicxulub en Yucatán: Minuto a minuto de la roca que extinguió a los dinosaurios y cambió el planeta",
+            "La historia y ciencia de los sismos en México: Cómo chocan la placa de Cocos y la de Norteamérica bajo nuestras ciudades",
         ],
     },
     "cuerpo_humano": {
@@ -96,6 +132,14 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "Por qué nos ruborizamos cuando sentimos vergüenza: La descarga de adrenalina que dilata las venas del rostro y ningún otro mamífero tiene",
             "Los diminutos cristales de carbonato de calcio dentro de tu oído interno (otolitos) que le indican a tu cerebro dónde está arriba y abajo",
             "Cómo tus papilas gustativas se reemplazan por completo cada dos semanas y cómo el 80% de lo que llamas sabor proviene de tu olfato",
+            "Por qué el sonido de tu propia voz te suena distinto en una grabación: La conducción ósea dentro de tu cráneo que solo tú escuchas",
+            "Por qué te da hipo y cuál es el extraño reflejo del diafragma que compartimos con los anfibios",
+            "Por qué el dedo meñique del pie parece inútil pero sostiene parte clave de tu equilibrio al caminar y correr",
+            "Cómo tus ojos se mueven con sacadas ultrarrápidas y tu cerebro apaga la imagen durante milisegundos para que no veas todo borroso",
+            "Por qué sientes escalofríos con una canción emocionante: La descarga de dopamina en el mismo circuito de recompensa del cerebro",
+            "La razón real por la que tu estómago ruge incluso cuando no tienes hambre: Los movimientos de limpieza del complejo motor migratorio",
+            "Por qué no recordamos casi nada de nuestros primeros tres años de vida (amnesia infantil) mientras nuestro cerebro crea millones de sinapsis",
+            "Por qué te marean los autos al leer: El conflicto entre tus ojos quietos y el líquido en tu oído interno que siente el movimiento",
         ],
         "long_topics": [
             "La guerra oculta de tu sistema inmunológico: Cómo tus glóbulos blancos persiguen bacterias, coordinan ataques y crean memoria de por vida",
@@ -108,6 +152,8 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "Tu segundo cerebro en el intestino: Cómo millones de bacterias dialogan con el nervio vago e influyen en tu salud y ánimo",
             "Del fotón invertido en la retina al mundo en 3D: El viaje completo de la visión humana a través de la corteza cerebral",
             "Los límites extremos del cuerpo humano: Qué ocurre por dentro ante el frío extremo, la altitud, el calor y la falta de oxígeno",
+            "Cómo cicatriza realmente una herida: De la coagulación en segundos a las fibras de colágeno que reconstruyen tu piel",
+            "El reloj biológico interno (ritmo circadiano): Cómo unas pocas neuronas sincronizan tu sueño, hormonas y temperatura cada 24 horas",
         ],
     },
     "historia_mexico": {
@@ -127,6 +173,14 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "La Gran Pirámide de Cholula en Puebla: El monumento piramidal con mayor volumen jamás construido en el mundo oculto bajo un cerro",
             "La historia real de la Piedra del Sol: Por qué pesaba 24 toneladas y cómo sobrevivió enterrada siglos bajo el Zócalo",
             "El Escuadrón 201 en 1945: El episodio real en que pilotos mexicanos de las Águilas Aztecas volaron misiones en el Pacífico",
+            "Por qué la calle Madero y el Centro Histórico guardan nivelaciones distintas: La ciudad colonial construida sobre los templos mexicas",
+            "El telégrafo de 1851 entre la Ciudad de México y Puebla: El mensaje que inició la era de las telecomunicaciones en México",
+            "Cómo se usaba el cacao como moneda real en Mesoamérica y hasta cuántas almendras costaba un guajolote",
+            "El fenómeno acústico de El Castillo en Chichén Itzá: Por qué aplaudir frente a la pirámide produce el canto de un quetzal",
+            "La mujer de las Palmas y los esqueletos de hace 13,000 años hallados en cuevas inundadas de Quintana Roo",
+            "El Acueducto del Padre Tembleque: Cómo un fraile y comunidades locales levantaron arcos de casi 40 metros en el siglo XVI",
+            "Las cabezas colosales olmecas de hasta 25 toneladas: Cómo las movieron decenas de kilómetros sin ruedas ni animales de tiro",
+            "La biblioteca de papel amate en Mesoamérica: Cómo fabricaban códices resistentes con corteza de árbol y cal",
         ],
         "long_topics": [
             "La ingeniería hidráulica imposible de Tenochtitlán: Chinampas de siete cosechas al año, acueductos y el Albarradón de Nezahualcóyotl de 16 km",
@@ -139,6 +193,8 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "El comercio imposible de Mesoamérica: Cómo viajaban el cacao, jade, turquesa y obsidiana miles de kilómetros sin bestias de carga",
             "Del paraíso de cinco lagos al valle seco: La historia completa de cómo se transformó la cuenca de México durante cinco siglos",
             "Astronomía y matemáticas mayas: Cómo predijeron eclipses, ciclos de Venus y construyeron observatorios con precisión milimétrica",
+            "La historia real de Monte Albán en Oaxaca: Cómo los zapotecas aplanaron la cima de una montaña entera para crear su capital",
+            "El nacimiento de la moneda de plata mexicana (real de a ocho) y por qué fue la primera divisa verdaderamente global",
         ],
     },
     "curiosidades": {
@@ -158,6 +214,14 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "El lugar más silencioso de la Tierra (cámara anecoica de -20 decibelios) donde puedes escuchar latir tus propios oídos y fluir tu sangre",
             "Por qué el oro que llevas en un anillo no se formó en la Tierra sino en la colisión violenta de estrellas de neutrones en el espacio",
             "Por qué los pulpos tienen tres corazones, sangre azul basada en cobre y dos tercios de sus neuronas distribuidas en sus brazos",
+            "Por qué el agua caliente a veces puede congelarse más rápido que el agua fría (el desconcertante efecto Mpemba)",
+            "Por qué la cuchara metálica se siente más fría que una de madera aunque ambas estén a la misma temperatura exacta de tu cocina",
+            "Cómo el GPS de tu teléfono debe corregir el tiempo según la relatividad de Einstein para no desviarse kilómetros cada día",
+            "Por qué un arcoíris completo es en realidad un círculo entero aunque desde el suelo solo alcancemos a ver la mitad",
+            "Por qué el cielo de las grandes ciudades brilla naranja o blanco de noche y cómo afecta a las aves migratorias y a tu sueño",
+            "Cómo los árboles gigantes de más de 100 metros suben el agua hasta sus copas sin tener ningún corazón ni bomba mecánica",
+            "Por qué un microondas calienta la comida pero deja el plato casi frío gracias a la polaridad de las moléculas de agua",
+            "Por qué las burbujas de jabón siempre buscan ser esferas perfectas y muestran colores de arcoíris sin tener pigmento alguno",
         ],
         "long_topics": [
             "Los tardígrados y los extremófilos: Cómo organismos casi indestructibles apagan su metabolismo para sobrevivir al espacio y radiación extrema",
@@ -170,6 +234,8 @@ DEEP_TOPICS_POOL: Dict[str, Dict[str, Any]] = {
             "Animales que vencen el envejecimiento: De la medusa inmortal Turritopsis al tiburón de Groenlandia de más de 400 años",
             "La física oculta en tu cocina: Por qué la miel es eterna, por qué estalla el maíz y la química detrás del sabor caramelizado",
             "La ilusión física de la luz y el color: Por qué el cielo es azul, por qué existen colores que no están en el arcoíris y cómo los interpreta tu ojo",
+            "Cómo el sonido y la acústica engañan a tu cerebro: De las cámaras anecoicas a los ecos de las antiguas pirámides",
+            "La historia científica de la electricidad: Cómo pasamos de frotar ámbar en la antigüedad a iluminar ciudades enteras",
         ],
     },
     "arqueologia_enigma": {
@@ -337,51 +403,205 @@ def classify_topic_format_fit(topic_text: str, category: Optional[str] = None) -
     return "both"
 
 
-def fetch_live_wikipedia_topics(query_keyword: str = "", category: Optional[str] = None, count: int = 6) -> List[str]:
-    """Consulta la API pública y gratuita de Wikipedia usando semillas acordes a la categoría elegida."""
-    topics: List[str] = []
-    try:
-        cat_seeds = CATEGORY_LIVE_WIKI_SEEDS.get(category or "", [
-            "geografía de México", "fisiología humana", "México prehispánico", "curiosidades científicas"
-        ])
-        search_term = query_keyword or random.choice(cat_seeds)
-        encoded = urllib.parse.quote(search_term)
-        url = f"https://es.wikipedia.org/w/api.php?action=opensearch&search={encoded}&limit={count * 2}&namespace=0&format=json"
+_TOPIC_STOP_WORDS = {
+    "para", "como", "cómo", "este", "esta", "estos", "estas", "sobre", "entre", "desde",
+    "hasta", "donde", "dónde", "cuando", "cuándo", "porque", "porqué", "tiene", "tienen",
+    "puede", "pueden", "todo", "todos", "toda", "todas", "solo", "sólo", "pero", "unos",
+    "unas", "algo", "casi", "más", "mas", "mexico", "méxico", "cuerpo", "humano", "historia",
+    "real", "reales", "mundo", "vida", "años", "siglo", "gran", "datos",
+}
 
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            if len(data) >= 2 and isinstance(data[1], list):
-                for title in data[1]:
-                    if not title or ":" in title or "desambiguación" in title.lower() or re.match(r"^\d+$", title):
-                        continue
-                    clean_t = title.strip()
-                    if len(clean_t) > 6 and clean_t not in topics:
-                        topics.append(clean_t)
-                    if len(topics) >= count:
-                        break
-    except Exception as e:
-        logger.warning(f"No se pudo consultar Wikipedia en vivo ({e}), usando catálogo curado.")
+
+def _normalize_topic_text(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", (text or "").strip().lower())
+    ascii_str = "".join(c for c in nfkd if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", ascii_str)).strip()
+
+
+def _topic_content_tokens(text: str) -> Set[str]:
+    norm = _normalize_topic_text(text)
+    return {t for t in norm.split() if len(t) >= 4 and t not in _TOPIC_STOP_WORDS}
+
+
+def _build_seen_index(exclude_titles: Optional[List[str]]) -> tuple[Set[str], List[Set[str]]]:
+    seen_norms: Set[str] = set()
+    seen_toks: List[Set[str]] = []
+    for raw in (exclude_titles or []):
+        n = _normalize_topic_text(raw)
+        if not n:
+            continue
+        seen_norms.add(n)
+        toks = _topic_content_tokens(raw)
+        if toks:
+            seen_toks.append(toks)
+    return seen_norms, seen_toks
+
+
+def _is_duplicate_topic(candidate: str, seen_norms: Set[str], seen_toks: List[Set[str]]) -> bool:
+    norm = _normalize_topic_text(candidate)
+    if not norm:
+        return True
+    if norm in seen_norms:
+        return True
+    toks = _topic_content_tokens(candidate)
+    if len(toks) >= 3:
+        for prev in seen_toks:
+            overlap = len(toks & prev)
+            if overlap >= 3 and (overlap / float(min(len(toks), len(prev)))) >= 0.70:
+                return True
+    return False
+
+
+def _register_seen_topic(candidate: str, seen_norms: Set[str], seen_toks: List[Set[str]]) -> None:
+    norm = _normalize_topic_text(candidate)
+    if norm:
+        seen_norms.add(norm)
+    toks = _topic_content_tokens(candidate)
+    if toks:
+        seen_toks.append(toks)
+
+
+def fetch_live_wikipedia_topics(
+    query_keyword: str = "",
+    category: Optional[str] = None,
+    count: int = 6,
+    exclude_titles: Optional[List[str]] = None,
+) -> List[str]:
+    """Consulta la API pública y gratuita de Wikipedia con múltiples semillas evitando temas ya mostrados."""
+    topics: List[str] = []
+    seen_norms, seen_toks = _build_seen_index(exclude_titles)
+    cat_seeds = list(CATEGORY_LIVE_WIKI_SEEDS.get(category or "", [
+        "geografía de México", "fisiología humana", "México prehispánico", "curiosidades científicas"
+    ]))
+    if query_keyword:
+        seeds_to_try = [query_keyword]
+    else:
+        random.shuffle(cat_seeds)
+        seeds_to_try = cat_seeds[:3]
+
+    for search_term in seeds_to_try:
+        if len(topics) >= count:
+            break
+        try:
+            encoded = urllib.parse.quote(search_term)
+            url = f"https://es.wikipedia.org/w/api.php?action=opensearch&search={encoded}&limit={max(count * 3, 12)}&namespace=0&format=json"
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if len(data) >= 2 and isinstance(data[1], list):
+                    for title in data[1]:
+                        if not title or ":" in title or "desambiguación" in title.lower() or re.match(r"^\d+$", title):
+                            continue
+                        clean_t = title.strip()
+                        if len(clean_t) > 6 and not _is_duplicate_topic(clean_t, seen_norms, seen_toks):
+                            topics.append(clean_t)
+                            _register_seen_topic(clean_t, seen_norms, seen_toks)
+                        if len(topics) >= count:
+                            break
+        except Exception as e:
+            logger.warning(f"No se pudo consultar Wikipedia en vivo ({e}), usando catálogo curado.")
 
     return topics
 
 
-def get_diverse_topics(
-    category: Optional[str] = None,
-    count: int = 8,
-    refresh: bool = False,
-    duration_mode: Optional[str] = None,
+def _generate_ai_fresh_topics(
+    category_id: str,
+    cdata: Dict[str, Any],
+    target_fmt: str,
+    count: int,
+    exclude_titles: List[str],
 ) -> List[Dict[str, Any]]:
-    """Devuelve una selección variada de temas diferenciando entre formato Short y Video Largo."""
-    results: List[Dict[str, Any]] = []
+    """Genera ideas completamente nuevas, verificables y no repetidas usando el LLM activo (HistorIAndo)."""
+    if count <= 0:
+        return []
+    try:
+        import video_pipeline
+    except Exception:
+        return []
 
+    seen_norms, seen_toks = _build_seen_index(exclude_titles)
+    fmt_desc = (
+        "Short explicativo (70–95 seg): 1 fenómeno, dato o hecho concreto y fascinante con explicación clara."
+        if target_fmt == "shorts"
+        else "Video largo documental (5–10 min): tema con amplio trasfondo histórico, científico o cultural para capítulos."
+    )
+    banned_list = "\n".join(f"- {t[:110]}" for t in exclude_titles[-35:])
+    sys_prompt = (
+        "Eres el investigador de temas del canal de divulgación HistorIAndo.\n"
+        "Propón ÚNICAMENTE temas reales, históricos, científicos, geográficos o culturales 100% verificables.\n"
+        "Prohibido inventar datos, mitos falsos o clickbait vacío. Redacta cada idea como un gancho claro y natural en español (8 a 18 palabras).\n"
+        "Responde SIEMPRE en JSON válido."
+    )
+    user_prompt = (
+        f"Categoría: {cdata.get('name', category_id)}\n"
+        f"Formato objetivo: {fmt_desc}\n"
+        f"Genera exactamente {count + 2} ideas COMPLETAMENTE NUEVAS que NO repitan ni parafraseen ninguno de estos temas ya mostrados:\n"
+        f"{banned_list or '- (ninguno aún)'}\n\n"
+        'Devuelve ÚNICAMENTE este JSON:\n{"topics": ["Idea nueva 1", "Idea nueva 2", ...]}'
+    )
+
+    try:
+        raw, _eng = video_pipeline.generate_free_llm_text_with_meta(
+            user_prompt=user_prompt,
+            system_prompt=sys_prompt,
+            json_mode=True,
+            temperature=0.75,
+            timeout_sec=18,
+            max_output_tokens=1200,
+        )
+    except Exception as exc:
+        logger.warning(f"No se pudieron generar nuevas ideas con IA: {exc}")
+        return []
+
+    if not raw:
+        return []
+
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.DOTALL).strip()
+    parsed: Any = None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if m:
+            try:
+                parsed = json.loads(m.group(0))
+            except Exception:
+                parsed = None
+
+    raw_list = parsed.get("topics") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+    if not isinstance(raw_list, list):
+        return []
+
+    fmt_val = "long" if target_fmt == "long" else "shorts"
+    out: List[Dict[str, Any]] = []
+    for item in raw_list:
+        title = str(item.get("title", "") if isinstance(item, dict) else item).strip().strip('"').strip("-").strip()
+        if len(title) < 12 or _is_duplicate_topic(title, seen_norms, seen_toks):
+            continue
+        _register_seen_topic(title, seen_norms, seen_toks)
+        out.append({
+            "title": title,
+            "category_id": category_id,
+            "category_name": cdata.get("name", category_id),
+            "icon": cdata.get("icon", "✨"),
+            "badge": "✨ Nueva Idea IA",
+            "recommended_format": fmt_val,
+            "format_badge": "📱 Short" if fmt_val == "shorts" else "🎬 Video Largo",
+            "depth_reason": "Generada en vivo por HistorIAndo IA · sin repetir",
+            "is_new": True,
+        })
+        if len(out) >= count:
+            break
+    return out
+
+
+def _resolve_category_and_format(category: Optional[str], duration_mode: Optional[str]) -> tuple[str, str]:
     alias_map = {
         "misterio": "expedientes_secretos",
         "terror": "expedientes_secretos",
         "lugares_mundo": "datos_mexico",
     }
     resolved_cat = alias_map.get(category or "", category or "")
-
     dur_norm = (duration_mode or "").strip().lower()
     if dur_norm == "shorts":
         target_fmt = "shorts"
@@ -389,6 +609,20 @@ def get_diverse_topics(
         target_fmt = "long"
     else:
         target_fmt = "all"
+    return resolved_cat, target_fmt
+
+
+def get_diverse_topics(
+    category: Optional[str] = None,
+    count: int = 8,
+    refresh: bool = False,
+    duration_mode: Optional[str] = None,
+    exclude_titles: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Devuelve una selección variada de temas diferenciando entre formato Short y Video Largo."""
+    results: List[Dict[str, Any]] = []
+    seen_norms, seen_toks = _build_seen_index(exclude_titles)
+    resolved_cat, target_fmt = _resolve_category_and_format(category, duration_mode)
 
     def _pick_pool_items(cat_id: str, cdata: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
         s_list = [(t, "shorts") for t in (cdata.get("short_topics") or [])]
@@ -402,7 +636,10 @@ def get_diverse_topics(
 
         random.shuffle(chosen)
         out_items: List[Dict[str, Any]] = []
-        for title, fmt in chosen[:limit]:
+        for title, fmt in chosen:
+            if _is_duplicate_topic(title, seen_norms, seen_toks):
+                continue
+            _register_seen_topic(title, seen_norms, seen_toks)
             out_items.append({
                 "title": title,
                 "category_id": cat_id,
@@ -412,7 +649,10 @@ def get_diverse_topics(
                 "recommended_format": fmt,
                 "format_badge": "📱 Short" if fmt == "shorts" else "🎬 Video Largo",
                 "depth_reason": "1 dato directo de alto impacto" if fmt == "shorts" else "Alto trasfondo · ideal para capítulos",
+                "is_new": False,
             })
+            if len(out_items) >= limit:
+                break
         return out_items
 
     if resolved_cat and resolved_cat in DEEP_TOPICS_POOL:
@@ -426,10 +666,12 @@ def get_diverse_topics(
 
     if refresh:
         try:
-            live = fetch_live_wikipedia_topics(category=resolved_cat, count=2)
+            all_excl = list(exclude_titles or []) + [r["title"] for r in results]
+            live = fetch_live_wikipedia_topics(category=resolved_cat, count=2, exclude_titles=all_excl)
             live_fmt = "long" if target_fmt == "long" else "shorts"
             for l_topic in live:
-                if not any(r["title"].lower() == l_topic.lower() for r in results):
+                if not _is_duplicate_topic(l_topic, seen_norms, seen_toks):
+                    _register_seen_topic(l_topic, seen_norms, seen_toks)
                     results.insert(0, {
                         "title": l_topic,
                         "category_id": resolved_cat or "datos_mexico",
@@ -439,6 +681,7 @@ def get_diverse_topics(
                         "recommended_format": live_fmt,
                         "format_badge": "📱 Short" if live_fmt == "shorts" else "🎬 Video Largo",
                         "depth_reason": "Descubierto en vivo · adaptable al formato",
+                        "is_new": True,
                     })
                     if len(results) > count:
                         results.pop()
@@ -446,3 +689,106 @@ def get_diverse_topics(
             pass
 
     return results[:count]
+
+
+def get_more_fresh_topics(
+    category: Optional[str] = None,
+    count: int = 6,
+    duration_mode: Optional[str] = None,
+    exclude_titles: Optional[List[str]] = None,
+    allow_ai: bool = True,
+) -> List[Dict[str, Any]]:
+    """Devuelve exclusivamente ideas NUEVAS no mostradas antes:
+    1) Primero temas curados aún no vistos del mismo formato.
+    2) Si se agotaron o faltan, genera ideas nuevas con IA (HistorIAndo).
+    3) Como respaldo adicional, usa temas no vistos del otro formato o Wikipedia en vivo."""
+    resolved_cat, target_fmt = _resolve_category_and_format(category, duration_mode)
+    cat_key = resolved_cat if resolved_cat in DEEP_TOPICS_POOL else "datos_mexico"
+    cdata = DEEP_TOPICS_POOL[cat_key]
+
+    seen_norms, seen_toks = _build_seen_index(exclude_titles)
+    picked: List[Dict[str, Any]] = []
+    running_excl = list(exclude_titles or [])
+
+    def _pull_from_list(items: List[str], fmt_label: str, limit: int) -> None:
+        shuffled = list(items)
+        random.shuffle(shuffled)
+        for title in shuffled:
+            if len(picked) >= limit:
+                break
+            if _is_duplicate_topic(title, seen_norms, seen_toks):
+                continue
+            _register_seen_topic(title, seen_norms, seen_toks)
+            running_excl.append(title)
+            picked.append({
+                "title": title,
+                "category_id": cat_key,
+                "category_name": cdata["name"],
+                "icon": cdata["icon"],
+                "badge": cdata["badge"],
+                "recommended_format": fmt_label,
+                "format_badge": "📱 Short" if fmt_label == "shorts" else "🎬 Video Largo",
+                "depth_reason": "1 dato directo de alto impacto" if fmt_label == "shorts" else "Alto trasfondo · ideal para capítulos",
+                "is_new": True,
+            })
+
+    # Fuente 1: Pool curado del mismo formato aún no mostrado
+    primary_list = cdata.get("short_topics") or [] if target_fmt == "shorts" else (
+        cdata.get("long_topics") or [] if target_fmt == "long" else (cdata.get("topics") or [])
+    )
+    primary_fmt = "long" if target_fmt == "long" else "shorts"
+    _pull_from_list(primary_list, primary_fmt, count)
+
+    # Fuente 2: Ideas totalmente nuevas con IA si faltan para completar el lote
+    if len(picked) < count and allow_ai:
+        needed = count - len(picked)
+        ai_items = _generate_ai_fresh_topics(
+            category_id=cat_key,
+            cdata=cdata,
+            target_fmt=primary_fmt,
+            count=needed,
+            exclude_titles=running_excl,
+        )
+        for item in ai_items:
+            if len(picked) >= count:
+                break
+            if _is_duplicate_topic(item["title"], seen_norms, seen_toks):
+                continue
+            _register_seen_topic(item["title"], seen_norms, seen_toks)
+            running_excl.append(item["title"])
+            picked.append(item)
+
+    # Fuente 3A: Temas no vistos del formato complementario de la misma categoría (marcando su formato real)
+    if len(picked) < count and target_fmt in ("shorts", "long"):
+        alt_fmt = "long" if target_fmt == "shorts" else "shorts"
+        alt_list = cdata.get("long_topics") or [] if alt_fmt == "long" else (cdata.get("short_topics") or [])
+        _pull_from_list(alt_list, alt_fmt, count)
+
+    # Fuente 3B: Wikipedia en vivo filtrando todo lo ya mostrado
+    if len(picked) < count:
+        needed_wiki = count - len(picked)
+        wiki_titles = fetch_live_wikipedia_topics(
+            category=cat_key,
+            count=needed_wiki,
+            exclude_titles=running_excl,
+        )
+        for wt in wiki_titles:
+            if len(picked) >= count:
+                break
+            if _is_duplicate_topic(wt, seen_norms, seen_toks):
+                continue
+            _register_seen_topic(wt, seen_norms, seen_toks)
+            running_excl.append(wt)
+            picked.append({
+                "title": wt,
+                "category_id": cat_key,
+                "category_name": "🌐 Descubrimiento en Vivo (Wikipedia)",
+                "icon": "🌐",
+                "badge": "Wikipedia en Vivo ★",
+                "recommended_format": primary_fmt,
+                "format_badge": "📱 Short" if primary_fmt == "shorts" else "🎬 Video Largo",
+                "depth_reason": "Descubierto en vivo · adaptable al formato",
+                "is_new": True,
+            })
+
+    return picked[:count]
