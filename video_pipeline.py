@@ -1935,6 +1935,7 @@ def _format_gemini_pro_image_prompts(
     aspect_str: str,
     narration_es: Optional[str] = None,
     visual_bible_summary: Optional[str] = None,
+    has_reference_image: bool = False,
 ) -> tuple[str, str]:
     """Construye el prompt dual colocando SIEMPRE el estilo 2D primero (con bloqueo anti-fotorrealismo),
     seguido de continuidad visual, composición exacta y la intención literal del narrador."""
@@ -1964,6 +1965,13 @@ def _format_gemini_pro_image_prompts(
     clean_vb = (visual_bible_summary or "").strip()[:240]
 
     continuity_line = f"\nSTORY CONTINUITY: {clean_vb}" if clean_vb else ""
+    ref_line = (
+        "\nCHARACTER & STYLE REFERENCE: Match the EXACT 2D drawing style, line weight, stickman head/body proportions, "
+        "and muted color palette of the attached reference image, while creating a COMPLETELY NEW scene, pose, and "
+        "background that literally depicts the new narration below."
+        if has_reference_image
+        else ""
+    )
     intent_line = (
         f'\nNARRATOR INTENT TO ILLUSTRATE VISUALLY (DO NOT render any of these words as text — draw the exact visual meaning): "{clean_nar}"'
         if clean_nar
@@ -1975,22 +1983,24 @@ def _format_gemini_pro_image_prompts(
         full_prompt = (
             f"Generate an image ({aspect_str}) using your image generation tool.\n"
             f"STRICT VISUAL STYLE (MUST FOLLOW): {style_part}{anti_photo_guard}"
+            f"{ref_line}"
             f"{continuity_line}\n"
             f"SCENE TO DRAW ({detail_cue}, no text, no letters, no watermark): {scene_part}"
             f"{intent_line}"
         )
         retry_vb = f" Continuity: {clean_vb}." if clean_vb else ""
+        retry_ref = " Match the exact 2D line style and stickman proportions of the attached reference image in a brand-new pose and scene." if has_reference_image else ""
         retry_intent = f' Exact spoken meaning to depict visually (no text): "{clean_nar}".' if clean_nar else ""
         retry_prompt = (
             f"Generate an image using your image generation tool ({aspect_str}). "
-            f"STRICT ART STYLE: {style_part}.{anti_photo_guard}{retry_vb} "
+            f"STRICT ART STYLE: {style_part}.{anti_photo_guard}{retry_ref}{retry_vb} "
             f"SCENE: {scene_part}.{retry_intent} No text, no watermark."
         )
     else:
         full_prompt = (
             f"Generate a high-quality image ({aspect_str}) using your image generation tool. "
             f"Depict the following scene with rich details, no text, no letters, no watermark:\n\n"
-            f"{prompt}{continuity_line}{intent_line}"
+            f"{prompt}{ref_line}{continuity_line}{intent_line}"
         )
         retry_prompt = (
             f"Generate an image using your image generation tool ({aspect_str}): {scene_part}. "
@@ -2157,11 +2167,13 @@ def _generate_with_gemini_pro_web(
     """Usa directamente la suscripción de Gemini Pro (gemini.google.com) del usuario mediante gemini-webapi
     para generar ilustraciones con Nano Banana / Imagen 3 sin pagar API adicional."""
     aspect_str = "16:9 widescreen horizontal landscape" if width >= height else "9:16 vertical portrait"
+    has_ref = bool(reference_image_path and reference_image_path.exists())
     full_prompt, retry_prompt = _format_gemini_pro_image_prompts(
         prompt,
         aspect_str,
         narration_es=narration_es,
         visual_bible_summary=visual_bible_summary,
+        has_reference_image=has_ref,
     )
     return _run_gemini_pro_image_prompts(full_prompt, retry_prompt, reference_image_path)
 
@@ -3309,6 +3321,7 @@ def mix_narration_with_bg_music(
                 transition=transition,
                 badge_map=badge_map,
                 per_cut_transitions=per_cut_transitions,
+                enable_foley=enable_foley,
             )
         except Exception as exc_sfx:
             logger.debug(f"Aviso en síntesis SFX: {exc_sfx}")
@@ -3561,14 +3574,61 @@ def _render_camera_motion_frame(
     return framed
 
 
+def _build_two_pass_loudnorm_filter(ffmpeg_exe: str, audio_path: Path) -> str:
+    """Mide la sonoridad real del audio (pasada 1) para aplicar loudnorm lineal exacto a -14 LUFS / -1.0 dBTP."""
+    fallback = "loudnorm=I=-14:TP=-1.0:LRA=11"
+    if not audio_path or not audio_path.exists():
+        return fallback
+    try:
+        res = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-hide_banner",
+                "-nostats",
+                "-i", str(audio_path.resolve()),
+                "-af", "loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json",
+                "-f", "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+        stderr_txt = res.stderr or ""
+        matches = re.findall(r"\{[\s\S]*?\}", stderr_txt)
+        if not matches:
+            return fallback
+        stats = json.loads(matches[-1])
+        in_i = float(stats["input_i"])
+        in_tp = float(stats["input_tp"])
+        in_lra = float(stats["input_lra"])
+        in_th = float(stats["input_thresh"])
+        off = float(stats["target_offset"])
+        if not all(math.isfinite(v) for v in (in_i, in_tp, in_lra, in_th, off)):
+            return fallback
+        if not (-60.0 < in_i < 0.0):
+            return fallback
+        return (
+            f"loudnorm=I=-14:TP=-1.0:LRA=11:"
+            f"measured_I={in_i:.2f}:measured_LRA={in_lra:.2f}:"
+            f"measured_TP={in_tp:.2f}:measured_thresh={in_th:.2f}:"
+            f"offset={off:.2f}:linear=true:print_format=summary"
+        )
+    except Exception as exc:
+        logger.debug(f"Fallback loudnorm 1 pasada: {exc}")
+        return fallback
+
+
 def _build_closeup_cut_image(
     base_img: Image.Image,
     width: int,
     height: int,
     scene_idx: int,
     focal_point: Optional[tuple[float, float]] = None,
+    is_2d_style: bool = False,
 ) -> Image.Image:
-    """Pre-recorta en alta calidad (LANCZOS + profundidad de campo óptica sutil) un plano detalle (Close-Up 1.24x)
+    """Pre-recorta en alta calidad (LANCZOS) un plano detalle (Close-Up 1.24x)
     centrado exactamente en el protagonista o punto focal detectado."""
     src_w, src_h = base_img.size
     zoom_cut = 1.24
@@ -3583,6 +3643,9 @@ def _build_closeup_cut_image(
     top = max(0.0, min(float(src_h - ch), (src_h * cy) - (ch / 2.0)))
     target_w, target_h = src_w, src_h
     cropped = base_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS, box=(left, top, left + cw, top + ch))
+    if is_2d_style:
+        # En ilustración 2D / Stickman mantener trazos negros completamente nítidos sin blur periférico
+        return cropped.filter(ImageFilter.UnsharpMask(radius=0.8, percent=38, threshold=3))
     sharpened = cropped.filter(ImageFilter.UnsharpMask(radius=1.0, percent=48, threshold=3))
 
     # Sutil efecto de profundidad de campo óptica (bokeh periférico ligero manteniendo el sujeto ultra nítido)
@@ -3624,6 +3687,9 @@ def render_project_video(
     normalize_scene_color: bool = True,
     enable_parallax_25d: bool = True,
     enable_keyword_punch: bool = True,
+    show_watermark: bool = True,
+    show_closing_cta: bool = True,
+    channel_name: str = "HistorIAndo",
 ) -> Path:
     # Forzar salida en Full HD 1080p manteniendo la relación de aspecto (1920x1080 horizontal o 1080x1920 vertical)
     if width >= height and width < 1920:
@@ -3655,11 +3721,11 @@ def render_project_video(
 
     # 1. Cargar fotogramas en Lienzo Maestro 2K + Igualación de color + Paralaje 2.5D + Smart Focus + Punch-In
     raw_scene_images: list[
-        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, tuple[float, float], list[float], Any]
+        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, float, tuple[float, float], list[float], Any]
     ] = []
     motion_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
 
-    badge_map: dict[int, dict[str, str]] = {}
+    badge_map: dict[int, dict[str, Any]] = {}
     if show_context_badges:
         try:
             from studio.context_badges import build_animated_badge_sprites, extract_scene_context_badges
@@ -3669,12 +3735,16 @@ def render_project_video(
 
     from studio.living_scene_engine import detect_smart_focal_point, prepare_25d_parallax_layers
     from studio.video_quality_extras import (
+        build_channel_watermark_sprite,
+        build_closing_cta_sprite,
         build_intro_hook_banner_sprite,
         compute_punch_zoom_boost,
         compute_scene_tone_stats,
         derive_intro_hook_text,
         extract_scene_impact_timestamps,
         normalize_scene_exposure_and_tone,
+        overlay_channel_watermark,
+        overlay_closing_cta,
         overlay_intro_hook_banner,
         resolve_smart_transitions,
     )
@@ -3695,7 +3765,7 @@ def render_project_video(
                         )
                     except Exception as exc_norm:
                         logger.debug(f"Aviso en igualación de color escena {idx}: {exc_norm}")
-            focal_pt = detect_smart_focal_point(orig_img)
+            focal_pt = detect_smart_focal_point(orig_img, is_2d_style=is_2d_style)
             if burn_static_box:
                 base_img = orig_img.resize((width, height), Image.Resampling.LANCZOS)
                 base_img = _draw_subtitle_on_image(base_img, sc_text)
@@ -3720,16 +3790,19 @@ def render_project_video(
             m_type = "none"
 
         closeup_img = (
-            _build_closeup_cut_image(base_img, width, height, idx, focal_point=focal_pt)
+            _build_closeup_cut_image(base_img, width, height, idx, focal_point=focal_pt, is_2d_style=is_2d_style)
             if (duration > 5.2 and camera_effect != "none" and not burn_static_box)
             else None
         )
 
         badge_sprites = None
+        badge_trigger_sec = 0.20
         if show_context_badges and (idx - 1) in badge_map:
+            b_info = badge_map[idx - 1]
+            badge_trigger_sec = float(b_info.get("trigger_sec", 0.20))
             try:
                 from studio.context_badges import build_animated_badge_sprites
-                badge_sprites = build_animated_badge_sprites(badge_map[idx - 1], width, height)
+                badge_sprites = build_animated_badge_sprites(b_info, width, height)
             except Exception:
                 badge_sprites = None
 
@@ -3742,11 +3815,26 @@ def render_project_video(
                 logger.debug(f"Aviso en parallax 2.5D escena {idx}: {exc_px}")
 
         raw_scene_images.append(
-            (base_img, closeup_img, duration, m_type, sc_text, badge_sprites, focal_pt, impact_times, parallax_layers)
+            (base_img, closeup_img, duration, m_type, sc_text, badge_sprites, badge_trigger_sec, focal_pt, impact_times, parallax_layers)
         )
 
     vignette_strength = 0.20 if is_2d_style else 0.30
     vignette_overlay = _build_vignette_overlay(width, height, strength=vignette_strength) if camera_effect != "none" else None
+
+    wm_sprite: Optional[Image.Image] = None
+    if show_watermark:
+        try:
+            wm_sprite = build_channel_watermark_sprite(width, height, channel_name=channel_name)
+        except Exception as exc_wm:
+            logger.debug(f"Aviso en marca de agua: {exc_wm}")
+
+    cta_sprite: Optional[Image.Image] = None
+    if show_closing_cta and len(scenes) >= 2:
+        try:
+            last_txt = (scenes[-1].get("text") or "").strip()
+            cta_sprite = build_closing_cta_sprite(width, height, is_question=("?" in last_txt), channel_name=channel_name)
+        except Exception as exc_cta:
+            logger.debug(f"Aviso en CTA final: {exc_cta}")
 
     intro_hook_sprite: Optional[Image.Image] = None
     if show_intro_hook and len(scenes) >= 1:
@@ -3799,7 +3887,7 @@ def render_project_video(
         bg_music_volume=bg_music_volume,
         custom_music_path=custom_music_path,
         scenes=scenes,
-        enable_foley=False,
+        enable_foley=enable_sfx,
         enable_sfx=enable_sfx,
         badge_map=badge_map,
         transition=transition,
@@ -3847,6 +3935,7 @@ def render_project_video(
     if vf_filters:
         cmd.extend(["-vf", ",".join(vf_filters)])
 
+    loudnorm_filter = _build_two_pass_loudnorm_filter(ffmpeg_exe, final_audio_path)
     x264_tune = "animation" if is_2d_style else "film"
     cmd.extend(
         [
@@ -3871,7 +3960,7 @@ def render_project_video(
             "-movflags",
             "+faststart",
             "-af",
-            "loudnorm=I=-14:TP=-1.0:LRA=11",
+            loudnorm_filter,
             "-c:a",
             "aac",
             "-b:a",
@@ -3894,6 +3983,7 @@ def render_project_video(
         m_dir: str,
         text_s: str,
         badge_spr: Any = None,
+        badge_trig_s: float = 0.20,
         focal_pt: tuple[float, float] = (0.50, 0.45),
         chapter_spr: Any = None,
         impact_times: Optional[list[float]] = None,
@@ -3965,7 +4055,9 @@ def render_project_video(
         if badge_spr is not None:
             try:
                 from studio.context_badges import overlay_badge_on_frame
-                out_frame = overlay_badge_on_frame(out_frame, badge_spr, t_sec, dur_s, width, height)
+                out_frame = overlay_badge_on_frame(
+                    out_frame, badge_spr, t_sec, dur_s, width, height, trigger_sec=badge_trig_s
+                )
             except Exception:
                 pass
         if chapter_spr is not None:
@@ -3997,6 +4089,7 @@ def render_project_video(
         scene_frame_plan.append((sc_f, tr_f, t_dur_i, eff_trans_i))
         total_planned_frames += hd_f + (tr_f if has_next_i else 0)
     total_planned_frames = max(1, total_planned_frames)
+    total_narration_sec = total_planned_frames / float(render_fps)
     emitted_frames = 0
 
     with open(log_err_path, "wb") as err_file:
@@ -4011,7 +4104,7 @@ def render_project_video(
         try:
             last_emitted_frame: Optional[Image.Image] = None
             for i in range(num_scenes):
-                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_focal, curr_impacts, curr_parallax = raw_scene_images[i]
+                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_btrig, curr_focal, curr_impacts, curr_parallax = raw_scene_images[i]
                 curr_chapter_spr = chapter_sprites.get(i)
                 has_next = i < num_scenes - 1
                 scene_frames, trans_frames, t_dur, eff_trans = scene_frame_plan[i]
@@ -4022,12 +4115,17 @@ def render_project_video(
                     t_sec = f / float(render_fps)
                     p_prog = f / float(max(1, scene_frames))
                     global_t_sec = emitted_frames / float(render_fps)
+                    remaining_sec = total_narration_sec - global_t_sec
                     frame = _get_rendered_scene_frame(
                         curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text,
-                        curr_badge, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
+                        curr_badge, curr_btrig, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
                     )
                     if intro_hook_sprite is not None and global_t_sec < 2.35:
                         frame = overlay_intro_hook_banner(frame, intro_hook_sprite, global_t_sec, width, height)
+                    if wm_sprite is not None:
+                        frame = overlay_channel_watermark(frame, wm_sprite, width, height)
+                    if cta_sprite is not None and 0.20 <= remaining_sec <= 4.60:
+                        frame = overlay_closing_cta(frame, cta_sprite, remaining_sec, width, height)
                     emitted_frames += 1
                     if show_progress_bar and is_vertical:
                         frame = _draw_minimal_progress_bar(frame, emitted_frames / float(total_planned_frames), width, height)
@@ -4036,23 +4134,24 @@ def render_project_video(
 
                 # Transición fluida con la siguiente escena
                 if trans_frames > 0 and has_next:
-                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_focal, next_impacts, next_parallax = raw_scene_images[i + 1]
+                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_btrig, next_focal, next_impacts, next_parallax = raw_scene_images[i + 1]
                     next_chapter_spr = chapter_sprites.get(i + 1)
                     for s in range(trans_frames):
                         f_cur = hold_frames + s
                         t_sec_cur = f_cur / float(render_fps)
                         p_cur = f_cur / float(max(1, scene_frames))
                         global_t_sec = emitted_frames / float(render_fps)
+                        remaining_sec = total_narration_sec - global_t_sec
                         end_curr = _get_rendered_scene_frame(
                             curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text,
-                            curr_badge, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
+                            curr_badge, curr_btrig, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
                         )
 
                         t_sec_next = s / float(render_fps)
                         p_next = (s / float(max(1, trans_frames))) * (t_dur / max(0.5, next_dur))
                         start_next = _get_rendered_scene_frame(
                             next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text,
-                            next_badge, next_focal, next_chapter_spr, next_impacts, next_parallax,
+                            next_badge, next_btrig, next_focal, next_chapter_spr, next_impacts, next_parallax,
                         )
 
                         raw_a = (s + 1) / float(trans_frames)
@@ -4069,6 +4168,10 @@ def render_project_video(
                         )
                         if intro_hook_sprite is not None and global_t_sec < 2.35:
                             blended = overlay_intro_hook_banner(blended, intro_hook_sprite, global_t_sec, width, height)
+                        if wm_sprite is not None:
+                            blended = overlay_channel_watermark(blended, wm_sprite, width, height)
+                        if cta_sprite is not None and 0.20 <= remaining_sec <= 4.60:
+                            blended = overlay_closing_cta(blended, cta_sprite, remaining_sec, width, height)
                         emitted_frames += 1
                         if show_progress_bar and is_vertical:
                             blended = _draw_minimal_progress_bar(

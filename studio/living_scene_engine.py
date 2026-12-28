@@ -19,9 +19,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 
-def detect_smart_focal_point(img: Image.Image) -> Tuple[float, float]:
+def detect_smart_focal_point(img: Image.Image, is_2d_style: bool = False) -> Tuple[float, float]:
     """Detecta en <0.5ms el centro de interés visual (personaje Stickman, rostro o sujeto principal)
-    mediante energía de gradientes (bordes + contraste local) ponderada fuera del área de subtítulos."""
+    mediante energía de gradientes (bordes + contraste local + trazos negros 2D) ponderada fuera del área de subtítulos."""
     small_w, small_h = 160, 160
     gray = np.asarray(img.convert("L").resize((small_w, small_h), Image.Resampling.BILINEAR), dtype=np.float32)
 
@@ -35,10 +35,16 @@ def detect_smart_focal_point(img: Image.Image) -> Tuple[float, float]:
     contrast_energy = np.abs(gray - bg_median) * 0.35
     saliency = edge_energy + contrast_energy
 
+    # En estilo 2D Stickman, reforzar energía de contornos de tinta negra para centrar cabezas/ojos
+    if is_2d_style:
+        ink_mask = np.clip((95.0 - gray) / 95.0, 0.0, 1.0) * 18.0
+        saliency = saliency + ink_mask
+
     # Ventana espacial: priorizar tercio superior/central y evitar la zona inferior de subtítulos (y > 0.74)
     ys = np.linspace(0.0, 1.0, small_h, dtype=np.float32)[:, None]
     xs = np.linspace(0.0, 1.0, small_w, dtype=np.float32)[None, :]
-    spatial_prior = np.exp(-((xs - 0.50) ** 2) / (2.0 * 0.28 ** 2)) * np.exp(-((ys - 0.42) ** 2) / (2.0 * 0.24 ** 2))
+    y_center = 0.38 if is_2d_style else 0.42
+    spatial_prior = np.exp(-((xs - 0.50) ** 2) / (2.0 * 0.28 ** 2)) * np.exp(-((ys - y_center) ** 2) / (2.0 * 0.24 ** 2))
     spatial_prior = np.where(ys > 0.75, spatial_prior * 0.15, spatial_prior)
 
     weighted = saliency * spatial_prior
@@ -54,7 +60,7 @@ def detect_smart_focal_point(img: Image.Image) -> Tuple[float, float]:
 
     # Acotar con margen seguro para nunca cortar cabezas ni acercarse a los bordes
     fx = max(0.34, min(0.66, fx))
-    fy = max(0.32, min(0.55, fy))
+    fy = max(0.30 if is_2d_style else 0.32, min(0.54 if is_2d_style else 0.55, fy))
     return (round(fx, 4), round(fy, 4))
 
 

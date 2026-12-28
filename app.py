@@ -734,6 +734,7 @@ class SceneImageRequest(BaseModel):
     color_match_strength: Optional[float] = Field(None, ge=0.0, le=1.0)
     variation: bool = Field(False, description="True para probar otra versión de la escena cambiando su semilla")
     only_if_missing: bool = Field(False, description="True para conservar intacta la imagen si ya existe en disco")
+    auto_qc: bool = Field(True, description="Auditoría visual automática con Gemini Vision y autoreparación 1x si detecta texto basura o estilo roto")
 
 
 class UpdateSceneTextRequest(BaseModel):
@@ -796,6 +797,9 @@ class RenderVideoRequest(BaseModel):
     normalize_scene_color: bool = Field(True, description="Igualar automáticamente exposición y balance tonal entre escenas")
     enable_parallax_25d: bool = Field(True, description="Efecto de profundidad Paralaje 2.5D en escenas 2D Stickman")
     enable_keyword_punch: bool = Field(True, description="Micro zoom-in sincronizado con palabras clave y cifras")
+    show_watermark: bool = Field(True, description="Marca discreta del canal HistorIAndo en esquina segura")
+    show_closing_cta: bool = Field(True, description="Micro-tarjeta de cierre no invasiva sincronizada con el final")
+    auto_publish_package: bool = Field(True, description="Compilar paquete SEO y generar portada IA en segundo plano al terminar el render")
 
 
 class YouTubeClientConfigRequest(BaseModel):
@@ -2712,6 +2716,22 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
         ref_img_path = proj_dir / "reference_style.png"
         strength = req.color_match_strength if req.color_match_strength is not None else float(meta.get("color_match_strength", 0.45))
 
+        # Consistencia automática del personaje Stickman (#5): si no hay imagen de referencia manual,
+        # usar la Escena 1 (o la primera escena válida existente) como referencia visual silenciosa.
+        effective_ref_path: Optional[Path] = None
+        effective_strength = strength
+        if ref_img_path.exists() and ref_img_path.stat().st_size > 1024:
+            effective_ref_path = ref_img_path
+        elif scene_index > 1:
+            images_dir_chk = proj_dir / "images"
+            candidates = sorted(
+                p for p in images_dir_chk.glob("scene_*.png")
+                if p.name != f"scene_{scene_index:03d}.png" and p.stat().st_size > 2048
+            )
+            if candidates:
+                effective_ref_path = candidates[0]
+                effective_strength = min(strength, 0.22)
+
         # Semilla derivada por escena para que cada timestamp tenga una composición propia sin repetir encuadres
         base_seed = int(meta.get("seed") or random.randint(1000, 9_999_999))
         meta["seed"] = base_seed
@@ -2720,12 +2740,17 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
         scene_seed = base_seed + (scene_index * 137) + 7919 * new_variation
         prompt_to_use = target_scene["image_prompt"]
         narration_to_use = target_scene.get("text") or ""
-        vb_summary = video_pipeline.format_visual_bible_summary(meta.get("visual_bible"))
+        visual_bible_copy = meta.get("visual_bible")
+        style_key_copy = meta.get("style", "cinematic")
+        custom_style_copy = meta.get("custom_style_prompt") or ""
+        ref_desc_copy = meta.get("ref_style_descriptor") or ""
+        vb_summary = video_pipeline.format_visual_bible_summary(visual_bible_copy)
         width_to_use = meta["width"]
         height_to_use = meta["height"]
 
     # Generar primero en un archivo temporal para nunca borrar ni corromper una imagen existente si falla la petición
     tmp_dest_img = proj_dir / "images" / f".tmp_scene_{scene_index:03d}_{uuid.uuid4().hex[:6]}.png"
+    auto_audit_record: Optional[dict[str, Any]] = None
     try:
         generate_image_for_scene(
             prompt=prompt_to_use,
@@ -2733,13 +2758,75 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
             height=height_to_use,
             dest_path=tmp_dest_img,
             seed=scene_seed,
-            reference_image_path=ref_img_path if ref_img_path.exists() else None,
-            color_match_strength=strength,
+            reference_image_path=effective_ref_path,
+            color_match_strength=effective_strength,
             narration_es=narration_to_use,
             visual_bible_summary=vb_summary,
         )
         if not tmp_dest_img.exists() or tmp_dest_img.stat().st_size <= 512:
             raise RuntimeError("El archivo de imagen generado está vacío.")
+
+        # Auto-QC visual en 1 clic silencioso (#4): auditar y auto-reparar 1 vez si detecta texto basura o estilo roto
+        has_gemini_cookies = bool(
+            (video_pipeline.IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+            and (video_pipeline.IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+        )
+        if req.auto_qc and has_gemini_cookies:
+            try:
+                audit_res = video_pipeline.audit_scene_image_alignment_with_gemini_pro(
+                    image_path=tmp_dest_img,
+                    narration_es=narration_to_use,
+                    current_prompt=prompt_to_use,
+                    visual_bible=visual_bible_copy,
+                    custom_style_prompt=custom_style_copy,
+                )
+                if not audit_res.get("error") and not audit_res.get("auth_error"):
+                    score_val = int(audit_res.get("match_score", 100))
+                    auto_audit_record = {
+                        "match_score": score_val,
+                        "aligned": bool(audit_res.get("aligned", score_val >= 75)),
+                        "style_consistent": bool(audit_res.get("style_consistent", True)),
+                        "has_unwanted_text": bool(audit_res.get("has_unwanted_text", False)),
+                        "reason_es": str(audit_res.get("reason_es") or "").strip(),
+                        "auto_repaired": False,
+                    }
+                    needs_repair = bool(
+                        audit_res.get("has_unwanted_text")
+                        or (not audit_res.get("style_consistent", True))
+                        or score_val < 68
+                    )
+                    improved_en = str(audit_res.get("improved_scene_en") or "").strip()
+                    if needs_repair and improved_en:
+                        repaired_prompt = build_scene_prompt(
+                            scene_text=narration_to_use,
+                            style_key=style_key_copy,
+                            custom_style_prompt=custom_style_copy,
+                            ref_style_descriptor=ref_desc_copy,
+                            translated_en=improved_en,
+                            global_context_en=vb_summary or None,
+                        )
+                        tmp_repair_img = proj_dir / "images" / f".tmp_repair_{scene_index:03d}_{uuid.uuid4().hex[:6]}.png"
+                        try:
+                            generate_image_for_scene(
+                                prompt=repaired_prompt,
+                                width=width_to_use,
+                                height=height_to_use,
+                                dest_path=tmp_repair_img,
+                                seed=scene_seed + 997,
+                                reference_image_path=effective_ref_path,
+                                color_match_strength=effective_strength,
+                                narration_es=narration_to_use,
+                                visual_bible_summary=vb_summary,
+                            )
+                            if tmp_repair_img.exists() and tmp_repair_img.stat().st_size > 512:
+                                tmp_repair_img.replace(tmp_dest_img)
+                                prompt_to_use = repaired_prompt
+                                auto_audit_record["auto_repaired"] = True
+                        except Exception:
+                            tmp_repair_img.unlink(missing_ok=True)
+            except Exception:
+                pass
+
         tmp_dest_img.replace(dest_img)
     except Exception as exc:
         try:
@@ -2759,7 +2846,10 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
                 sc["image_prompt"] = prompt_to_use
                 sc["variation"] = new_variation
                 sc["image_url"] = f"/projects/{project_id}/images/scene_{scene_index:03d}.png?t={int(time.time())}"
-                sc.pop("visual_audit", None)
+                if auto_audit_record is not None:
+                    sc["visual_audit"] = auto_audit_record
+                else:
+                    sc.pop("visual_audit", None)
                 updated_scene = sc
                 break
         meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3512,6 +3602,8 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             normalize_scene_color=req.normalize_scene_color,
             enable_parallax_25d=req.enable_parallax_25d,
             enable_keyword_punch=req.enable_keyword_punch,
+            show_watermark=req.show_watermark,
+            show_closing_cta=req.show_closing_cta,
         )
 
         # Re-leer project.json fresco bajo lock para NO borrar imágenes que se hayan generado mientras se renderizaba el video
@@ -3532,9 +3624,14 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             fresh_meta["enable_sfx"] = req.enable_sfx
             fresh_meta["show_chapter_banners"] = req.show_chapter_banners
             fresh_meta["include_end_screen"] = req.include_end_screen
+            fresh_meta["show_watermark"] = req.show_watermark
+            fresh_meta["show_closing_cta"] = req.show_closing_cta
             fresh_meta["youtube_chapters"] = yt_ch
             fresh_meta["youtube_chapters_text"] = yt_ch_txt
             fresh_meta["video_url"] = f"/projects/{project_id}/video_youtube.mp4?t={int(time.time())}"
+            if req.auto_publish_package:
+                fresh_meta["publish_kit"] = _build_publish_kit_dict(fresh_meta)
+                fresh_meta["auto_cover_started"] = _start_background_ai_cover_if_missing(project_id)
             create_project_zip(proj_dir, fresh_meta)
             meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
             return fresh_meta
@@ -3730,16 +3827,10 @@ def audit_visual_alignment_endpoint(project_id: str, req: Optional[VisualAlignme
     }
 
 
-@app.get("/api/project/{project_id}/publish-kit")
-def get_project_publish_kit_endpoint(project_id: str):
-    """Genera el Kit de Publicación listo para YouTube Studio (título, descripción SEO, capítulos 00:00, tags y comentario fijado)."""
+def _build_publish_kit_dict(meta: dict[str, Any]) -> dict[str, Any]:
+    """Construye el paquete SEO completo (título, descripción, capítulos 00:00, tags y comentario fijado)."""
     from studio.video_quality_extras import compute_project_chapters
 
-    proj_dir = PROJECTS_DIR / project_id
-    meta_file = proj_dir / "project.json"
-    if not meta_file.exists():
-        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
-    meta = json.loads(meta_file.read_text(encoding="utf-8"))
     scenes = meta.get("scenes") or []
     _, computed_ch_txt = compute_project_chapters(scenes, meta.get("chapters"))
     chapters_text = (meta.get("youtube_chapters_text") or computed_ch_txt or "").strip()
@@ -3778,6 +3869,87 @@ def get_project_publish_kit_endpoint(project_id: str):
         "pinned_comment": pinned_comment,
         "full_copy_text": full_copy_text,
     }
+
+
+def _start_background_ai_cover_if_missing(project_id: str) -> bool:
+    """Si aún no existe portada IA con Gemini Pro y hay sesión conectada, la genera automáticamente en segundo plano."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        return False
+    if (proj_dir / "portada_ia_gemini.png").exists():
+        return False
+    psid = str(video_pipeline.IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+    psidts = str(video_pipeline.IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+    if not (psid and psidts):
+        return False
+
+    def _bg_worker() -> None:
+        try:
+            from studio.thumbnail_generator import _derive_auto_hook_from_scenes
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            scenes = meta.get("scenes") or []
+            if not scenes:
+                return
+            resolved_aspect = meta.get("aspect_ratio") if meta.get("aspect_ratio") in ("16:9", "9:16") else "16:9"
+            full_script_text = " ".join((s.get("text") or "").strip() for s in scenes).strip()
+            concept = video_pipeline.design_viral_cover_concept_from_script(
+                full_script_text=full_script_text,
+                style_prompt=meta.get("custom_style_prompt") or "",
+            )
+            resolved_hook = (concept.get("headline") or "").strip() or _derive_auto_hook_from_scenes(scenes)
+            ref_path = proj_dir / "reference_style.png"
+            if not ref_path.exists():
+                sc1 = proj_dir / "images" / "scene_001.png"
+                ref_path = sc1 if sc1.exists() else ref_path
+
+            im, cover_prompt, _err = video_pipeline.generate_viral_cover_with_gemini_pro(
+                topic_context=full_script_text[:500],
+                hook_text=resolved_hook,
+                aspect_ratio=resolved_aspect,
+                style_key=meta.get("style", "none"),
+                custom_style_prompt=meta.get("custom_style_prompt") or "",
+                reference_image_path=ref_path if ref_path.exists() else None,
+                include_text=True,
+                visual_concept_en=concept.get("visual_concept_en") or "",
+            )
+            if im is None:
+                return
+            p_raw = proj_dir / "portada_ia_gemini.png"
+            p_16_9 = proj_dir / "miniatura_youtube_1280x720.png"
+            p_9_16 = proj_dir / "portada_short_1080x1920.png"
+            im.save(p_raw, format="PNG", optimize=True)
+            video_pipeline._crop_and_resize_to_target(im, 1280, 720).save(p_16_9, format="PNG", optimize=True)
+            video_pipeline._crop_and_resize_to_target(im, 1080, 1920).save(p_9_16, format="PNG", optimize=True)
+
+            ts = int(time.time())
+            with _get_project_meta_lock(project_id):
+                fresh = json.loads(meta_file.read_text(encoding="utf-8"))
+                _sync_project_images_from_disk(proj_dir, fresh)
+                fresh["thumbnail_hook"] = resolved_hook
+                fresh["ai_cover_url"] = f"/projects/{project_id}/portada_ia_gemini.png?t={ts}"
+                fresh["thumbnail_16_9_url"] = f"/projects/{project_id}/miniatura_youtube_1280x720.png?t={ts}"
+                fresh["cover_9_16_url"] = f"/projects/{project_id}/portada_short_1080x1920.png?t={ts}"
+                fresh["thumbnail_primary_url"] = fresh["ai_cover_url"]
+                fresh["ai_cover_prompt"] = cover_prompt
+                create_project_zip(proj_dir, fresh)
+                meta_file.write_text(json.dumps(fresh, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            print(f"Aviso en portada automática en segundo plano ({project_id}): {exc}")
+
+    threading.Thread(target=_bg_worker, daemon=True).start()
+    return True
+
+
+@app.get("/api/project/{project_id}/publish-kit")
+def get_project_publish_kit_endpoint(project_id: str):
+    """Genera el Kit de Publicación listo para YouTube Studio (título, descripción SEO, capítulos 00:00, tags y comentario fijado)."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    return _build_publish_kit_dict(meta)
 
 
 @app.get("/api/youtube/auth/status")

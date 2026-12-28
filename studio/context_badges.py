@@ -106,10 +106,57 @@ def _load_clean_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont | I
     return ImageFont.load_default()
 
 
-def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict[str, str]]:
+def compute_badge_trigger_time(
+    scene: dict[str, Any],
+    badge: dict[str, Any],
+    matched_text: str = "",
+) -> float:
+    """Calcula el segundo exacto dentro de la escena en que el narrador pronuncia la fecha, cifra,
+    término o lugar de la tarjeta pop-up usando `word_timings` de Edge Neural."""
+    word_timings = scene.get("word_timings") or []
+    scene_dur = max(0.6, float(scene.get("duration_sec") or 4.0))
+    if not word_timings:
+        return 0.20
+
+    search_src = f"{matched_text or ''} {badge.get('value') or ''}".lower()
+    stop_tokens = {
+        "año", "ano", "méxico", "mexico", "territorio", "región", "region",
+        "estado", "ciudad", "sistema", "red", "tejido", "dato", "cifra", "escala",
+        "real", "verificada", "documentada", "documentado",
+    }
+    # Priorizar el texto literalmente encontrado en el guion (ej. 'Tenochtitlan' aunque el label sea 'Ciudad de México')
+    m_low = (matched_text or "").lower()
+    m_digits = re.findall(r"\d+", m_low)
+    m_words = [re.sub(r"[^\wáéíóúüñ]", "", w) for w in m_low.split()]
+    m_key_words = [w for w in m_words if len(w) >= 4 and w not in stop_tokens]
+
+    digits = m_digits or re.findall(r"\d+", search_src)
+    words = [re.sub(r"[^\wáéíóúüñ]", "", w) for w in search_src.split()]
+    key_words = m_key_words or [w for w in words if len(w) >= 4 and w not in stop_tokens]
+
+    def _norm_wt(raw: str) -> str:
+        return re.sub(r"[^\wáéíóúüñ0-9]", "", (raw or "").lower())
+
+    for wt in word_timings:
+        wt_norm = _norm_wt(str(wt.get("word", "")))
+        if not wt_norm:
+            continue
+        matched = False
+        if digits and any(d in wt_norm for d in digits):
+            matched = True
+        elif key_words and any((kw in wt_norm or (len(wt_norm) >= 4 and wt_norm in kw)) for kw in key_words):
+            matched = True
+        if matched:
+            raw_st = float(wt.get("start", 0.20))
+            return round(max(0.10, min(raw_st - 0.06, max(0.20, scene_dur - 1.55))), 3)
+    return 0.20
+
+
+def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     """Analiza las escenas del guion y devuelve un mapa {scene_index_0based: badge_dict}
-    con etiquetas documentales limpias (Ubicación, Fecha o Cifra Clave), espaciadas con buen gusto."""
-    badges: dict[int, dict[str, str]] = {}
+    con etiquetas documentales limpias (Ubicación, Fecha o Cifra Clave), espaciadas con buen gusto
+    y sincronizadas con `word_timings`."""
+    badges: dict[int, dict[str, Any]] = {}
     used_values: set[str] = set()
     has_location = False
     last_badge_idx = -2
@@ -125,12 +172,14 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
         if not text:
             continue
 
-        found: Optional[dict[str, str]] = None
+        found: Optional[dict[str, Any]] = None
+        matched_span = ""
 
         # 1. Priorizar Ubicación Geográfica (con distintivo especial para estados/regiones de México)
         if not has_location:
             for pat, loc_label, is_mx in _KNOWN_LOCATIONS:
-                if re.search(pat, text, flags=re.IGNORECASE):
+                m_loc = re.search(pat, text, flags=re.IGNORECASE)
+                if m_loc:
                     if loc_label == "Territorio de México":
                         later_specific = any(
                             re.search(p2, (s2.get("text") or ""), flags=re.IGNORECASE)
@@ -144,6 +193,7 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                         "kicker": "REGIÓN DE MÉXICO" if is_mx else "UBICACIÓN DOCUMENTADA",
                         "value": loc_label,
                     }
+                    matched_span = m_loc.group(0)
                     has_location = True
                     break
 
@@ -158,14 +208,17 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                 val = m_era.group(1).strip()
                 val = val[0].upper() + val[1:]
                 found = {"kind": "date", "kicker": "REGISTRO HISTÓRICO", "value": val}
+                matched_span = m_era.group(0)
             else:
                 m_bc = re.search(r"\b(\d{3,4}\s*(?:a\.?\s*C\.?|d\.?\s*C\.?))\b", text)
                 if m_bc:
                     found = {"kind": "date", "kicker": "CRONOLOGÍA", "value": m_bc.group(1).strip()}
+                    matched_span = m_bc.group(0)
                 else:
                     m_yr = re.search(r"\b(1[4-9]\d{2}|20[0-2]\d)\b", text)
                     if m_yr:
                         found = {"kind": "date", "kicker": "AÑO DOCUMENTADO", "value": f"Año {m_yr.group(1)}"}
+                        matched_span = m_yr.group(0)
 
         # 3. Buscar Magnitud Científica, Acústica, Fisiológica o Física (ej. -20 dB, 300 km/h, 99%, 10 años, 512 metros)
         if found is None:
@@ -177,20 +230,26 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
             if m_num:
                 val = re.sub(r"\s+", " ", m_num.group(1).strip())
                 found = {"kind": "metric", "kicker": "CIFRA VERIFICADA", "value": val}
+                matched_span = m_num.group(0)
             else:
                 for w_pat, w_label in _WORD_NUMBER_PATTERNS:
-                    if re.search(w_pat, text, flags=re.IGNORECASE):
+                    m_wn = re.search(w_pat, text, flags=re.IGNORECASE)
+                    if m_wn:
                         found = {"kind": "metric", "kicker": "ESCALA REAL", "value": w_label}
+                        matched_span = m_wn.group(0)
                         break
 
         # 4. Buscar Concepto de Cuerpo Humano / Anatomía / Ciencia Curiosa
         if found is None:
             for bio_pat, bio_kicker, bio_val in _BODY_AND_SCIENCE_BADGES:
-                if re.search(bio_pat, text, flags=re.IGNORECASE):
+                m_bio = re.search(bio_pat, text, flags=re.IGNORECASE)
+                if m_bio:
                     found = {"kind": "bio_science", "kicker": bio_kicker, "value": bio_val}
+                    matched_span = m_bio.group(0)
                     break
 
         if found and found["value"].lower() not in used_values:
+            found["trigger_sec"] = compute_badge_trigger_time(sc, found, matched_text=matched_span)
             used_values.add(found["value"].lower())
             badges[i] = found
             last_badge_idx = i
@@ -359,11 +418,14 @@ def overlay_badge_on_frame(
     scene_dur: float,
     video_width: int,
     video_height: int,
+    trigger_sec: float = 0.20,
 ) -> Image.Image:
     """Superpone la tarjeta con animación fluida de entrada (slide + fade-in), conteo numérico (Number Roll-Up)
-    y salida suave (fade-out). Acepta tanto un sprite RGBA único como una lista pre-renderizada de Roll-Up."""
-    start_t = 0.20
-    end_t = min(max(1.85, scene_dur - 0.25), 3.25)
+    y salida suave (fade-out), sincronizada al milisegundo con `trigger_sec`."""
+    start_t = max(0.08, min(float(trigger_sec or 0.20), max(0.20, scene_dur - 1.50)))
+    end_t = min(scene_dur - 0.12, max(start_t + 1.65, min(start_t + 3.05, scene_dur - 0.15)))
+    if end_t <= start_t:
+        end_t = min(scene_dur, start_t + 1.40)
     if t_sec < start_t or t_sec > end_t:
         return frame_rgb
 

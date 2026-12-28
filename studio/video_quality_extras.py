@@ -87,6 +87,98 @@ def _make_badge_pop_chime(sr: int, duration_sec: float = 0.095, amp: float = 0.0
     return (np.sin(phase) * env * amp).astype(np.float32)
 
 
+def _make_soft_heartbeat(sr: int, amp: float = 0.065) -> np.ndarray:
+    """Latido suave (lub-dub) para escenas de corazón, pulso o cuerpo humano."""
+    total_n = max(1, int(round(sr * 0.56)))
+    out = np.zeros(total_n, dtype=np.float32)
+    for offset_s, peak_scale, dur_s in ((0.0, 1.0, 0.16), (0.24, 0.72, 0.14)):
+        n = max(1, int(round(sr * dur_s)))
+        t = np.arange(n, dtype=np.float32) / float(sr)
+        freq = 58.0 * np.exp(-t * 4.5) + 36.0
+        phase = 2.0 * np.pi * np.cumsum(freq) / float(sr)
+        env = np.sin(np.pi * np.clip(t / 0.018, 0.0, 0.5)) * np.exp(-t * 18.0)
+        _add_audio_segment(out, int(round(offset_s * sr)), (np.sin(phase) * env * amp * peak_scale).astype(np.float32))
+    return out
+
+
+def _make_soft_clock_ticks(sr: int, amp: float = 0.042) -> np.ndarray:
+    """Tres pulsos suaves de reloj/tiempo para escenas históricas o cronológicas."""
+    total_n = max(1, int(round(sr * 0.92)))
+    out = np.zeros(total_n, dtype=np.float32)
+    for i, (offset_s, f_hz) in enumerate(((0.0, 1800.0), (0.38, 1450.0), (0.76, 1800.0))):
+        n = max(1, int(round(sr * 0.022)))
+        t = np.arange(n, dtype=np.float32) / float(sr)
+        sig = np.sin(2.0 * np.pi * f_hz * t) * np.exp(-t * 180.0) * amp * (1.0 - 0.15 * i)
+        _add_audio_segment(out, int(round(offset_s * sr)), sig.astype(np.float32))
+    return out
+
+
+def _make_soft_water_shimmer(sr: int, rng: np.random.Generator, amp: float = 0.032) -> np.ndarray:
+    """Oleo suave de agua/brisa filtrada para lagos, cenotes, ríos y océanos."""
+    n = max(1, int(round(sr * 0.90)))
+    noise = rng.standard_normal(n).astype(np.float32)
+    win = max(10, int(sr * 0.0022))
+    smooth = np.convolve(noise, np.ones(win, dtype=np.float32) / float(win), mode="same")
+    wide = max(win * 6, int(sr * 0.015))
+    band = smooth - 0.72 * np.convolve(smooth, np.ones(wide, dtype=np.float32) / float(wide), mode="same")
+    peak = float(np.max(np.abs(band))) or 1.0
+    t = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    env = np.maximum(0.0, np.sin(np.pi * t)) ** 1.35
+    return ((band / peak) * env * amp).astype(np.float32)
+
+
+def _make_soft_spark_hum(sr: int, amp: float = 0.038) -> np.ndarray:
+    """Destello armónico sutil para ciencia, electricidad, química o física."""
+    n = max(1, int(round(sr * 0.35)))
+    t = np.arange(n, dtype=np.float32) / float(sr)
+    sig = (0.65 * np.sin(2.0 * np.pi * 1100.0 * t) + 0.35 * np.sin(2.0 * np.pi * 1650.0 * t))
+    env = np.clip(t / 0.025, 0.0, 1.0) * np.exp(-t * 9.5)
+    return (sig * env * amp).astype(np.float32)
+
+
+def _make_curiosity_chime(sr: int, amp: float = 0.045) -> np.ndarray:
+    """Acento cálido de dos notas para preguntas clave."""
+    n = max(1, int(round(sr * 0.22)))
+    t = np.arange(n, dtype=np.float32) / float(sr)
+    freq = np.where(t < 0.095, 660.0, 990.0)
+    phase = 2.0 * np.pi * np.cumsum(freq) / float(sr)
+    env = np.clip(t / 0.010, 0.0, 1.0) * np.exp(-t * 16.0)
+    return (np.sin(phase) * env * amp).astype(np.float32)
+
+
+_SEMANTIC_FOLEY_GROUPS: list[tuple[str, re.Pattern[str]]] = [
+    ("heartbeat", re.compile(r"\b(coraz[oó]n|latid[oa]s?|latiendo|pulso|sangre|arterias?|venas?)\b", re.I)),
+    ("clock", re.compile(r"\b(siglos?|d[eé]cadas?|milenios?|segundos?|milisegundos?|reloj|tiempo|1[4-9]\d{2}|20[0-2]\d)\b", re.I)),
+    ("water", re.compile(r"\b(agua|lago|laguna|cenote|r[ií]o|oc[eé]ano|mar|lluvia|cascada|inundaci[oó]n|brisa)\b", re.I)),
+    ("spark", re.compile(r"\b(electricidad|el[eé]ctric[oa]|neurona|rayo|energ[ií]a|l[aá]ser|quimic|qu[ií]mic|[aá]cido|átomo|atomo)\b", re.I)),
+    ("curiosity", re.compile(r"[¿?]", re.I)),
+]
+
+
+def _find_semantic_foley_trigger(scene: dict[str, Any]) -> Optional[tuple[str, float]]:
+    text = (scene.get("text") or "").strip()
+    if not text:
+        return None
+    sc_dur = max(0.8, float(scene.get("duration_sec") or 4.0))
+    word_timings = scene.get("word_timings") or []
+    for foley_kind, pat in _SEMANTIC_FOLEY_GROUPS:
+        m = pat.search(text)
+        if not m:
+            continue
+        matched_tok = re.sub(r"[^\wáéíóúüñ0-9]", "", m.group(0).lower())
+        trigger_offset = 0.32
+        if matched_tok and word_timings:
+            for wt in word_timings:
+                w_norm = re.sub(r"[^\wáéíóúüñ0-9]", "", str(wt.get("word", "")).lower())
+                if w_norm and (matched_tok in w_norm or (len(w_norm) >= 4 and w_norm in matched_tok)):
+                    trigger_offset = max(0.15, min(float(wt.get("start", 0.32)), sc_dur - 0.55))
+                    break
+        elif foley_kind == "curiosity" and "?" in text:
+            trigger_offset = max(0.25, min(sc_dur * 0.65, sc_dur - 0.55))
+        return foley_kind, trigger_offset
+    return None
+
+
 def synthesize_cinematic_sfx_layer(
     scenes: Optional[list[dict[str, Any]]],
     n_samples: int,
@@ -94,8 +186,10 @@ def synthesize_cinematic_sfx_layer(
     transition: str = "crossfade",
     badge_map: Optional[dict[int, Any]] = None,
     per_cut_transitions: Optional[list[tuple[str, float]]] = None,
+    enable_foley: bool = True,
 ) -> np.ndarray:
-    """Genera una pista SFX limpia sincronizada con gancho inicial, transiciones (incluyendo smart_mix) y tarjetas."""
+    """Genera una pista SFX + foley semántico sincronizada con gancho inicial, transiciones,
+    tarjetas pop-up (`trigger_sec`) y palabras clave del guion."""
     out = np.zeros(max(0, int(n_samples)), dtype=np.float32)
     if n_samples <= 0 or not scenes:
         return out
@@ -139,12 +233,36 @@ def synthesize_cinematic_sfx_layer(
             if end_t > 0.25:
                 _add_audio_segment(out, int(round((end_t - 0.13) * sr)), whoosh)
 
-    # 3. Pop/chime discreto al entrar cada tarjeta de dato/cifra
+    # 3. Pop/chime discreto sincronizado al instante exacto en que aparece cada tarjeta de dato/cifra
     if badge_map:
-        for sc_zero_idx in badge_map.keys():
+        for sc_zero_idx, b_info in badge_map.items():
             if 0 <= int(sc_zero_idx) < len(scenes):
                 start_t = float(scenes[int(sc_zero_idx)].get("start_sec", 0.0))
-                _add_audio_segment(out, int(round((start_t + 0.18) * sr)), pop_sfx)
+                trig = float(b_info.get("trigger_sec", 0.20)) if isinstance(b_info, dict) else 0.20
+                _add_audio_segment(out, int(round((start_t + max(0.08, trig)) * sr)), pop_sfx)
+
+    # 4. Foley semántico sutil guiado por el guion (máx. 1 micro-efecto cada 2 escenas, saltando el gancho)
+    if enable_foley:
+        foley_cache = {
+            "heartbeat": _make_soft_heartbeat(sr),
+            "clock": _make_soft_clock_ticks(sr),
+            "water": _make_soft_water_shimmer(sr, rng),
+            "spark": _make_soft_spark_hum(sr),
+            "curiosity": _make_curiosity_chime(sr),
+        }
+        last_foley_idx = -2
+        for sc_i, sc in enumerate(scenes):
+            if sc_i == 0 or (sc_i - last_foley_idx) < 2:
+                continue
+            trig_res = _find_semantic_foley_trigger(sc)
+            if not trig_res:
+                continue
+            f_kind, offset_s = trig_res
+            seg = foley_cache.get(f_kind)
+            if seg is not None:
+                sc_start = float(sc.get("start_sec", 0.0))
+                _add_audio_segment(out, int(round((sc_start + offset_s) * sr)), seg)
+                last_foley_idx = sc_i
 
     return np.clip(out, -0.45, 0.45).astype(np.float32)
 
@@ -874,3 +992,165 @@ def normalize_scene_exposure_and_tone(
 
     adjusted = arr * (1.0 + (gains[None, None, :] - 1.0) * w_mask)
     return Image.fromarray(np.clip(adjusted, 0.0, 255.0).astype(np.uint8), mode="RGB")
+
+
+# ==============================================================================
+# 8. MARCA DISCRETA DEL CANAL (HistorIAndo) Y CTA ANIMADO DE CIERRE
+# ==============================================================================
+
+def build_channel_watermark_sprite(
+    width: int,
+    height: int,
+    channel_name: str = "HistorIAndo",
+) -> Image.Image:
+    """Pre-renderiza en supersampling 2x una marca discreta y elegante del canal para esquina segura."""
+    is_vertical = height > width
+    scale = 2
+    font_size = (21 if is_vertical else 19) * scale
+    font = _load_font(font_size, bold=True)
+    label = (channel_name or "HistorIAndo").strip()
+
+    dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    bbox = dummy.textbbox((0, 0), label, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    dot_r = 4 * scale
+    pad_x = 16 * scale
+    pad_y = 9 * scale
+    gap = 9 * scale
+    pill_w = pad_x * 2 + dot_r * 2 + gap + tw
+    pill_h = th + pad_y * 2
+
+    canvas = Image.new("RGBA", (pill_w, pill_h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    d.rounded_rectangle(
+        [0, 0, pill_w - 1, pill_h - 1],
+        radius=pill_h // 2,
+        fill=(10, 15, 28, 105),
+        outline=(251, 191, 36, 95),
+        width=max(1, scale),
+    )
+    dot_cx = pad_x + dot_r
+    dot_cy = pill_h // 2
+    d.ellipse([dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r], fill=(251, 191, 36, 205))
+    tx = dot_cx + dot_r + gap
+    ty = pad_y - bbox[1]
+    d.text((tx, ty), label, font=font, fill=(248, 250, 252, 178))
+
+    return canvas.resize((max(1, pill_w // scale), max(1, pill_h // scale)), Image.Resampling.LANCZOS)
+
+
+def overlay_channel_watermark(
+    frame_rgb: Image.Image,
+    wm_sprite: Optional[Image.Image],
+    width: int,
+    height: int,
+) -> Image.Image:
+    """Superpone la marca discreta en esquina superior derecha (libre de tarjetas y botones de Shorts)."""
+    if wm_sprite is None:
+        return frame_rgb
+    is_vertical = height > width
+    pos_x = max(8, width - wm_sprite.width - 36)
+    pos_y = 92 if is_vertical else 32
+    out = frame_rgb.copy()
+    out.paste(wm_sprite, (pos_x, pos_y), mask=wm_sprite)
+    return out
+
+
+def build_closing_cta_sprite(
+    width: int,
+    height: int,
+    is_question: bool = True,
+    channel_name: str = "HistorIAndo",
+) -> Image.Image:
+    """Pre-renderiza en supersampling 2x una micro-tarjeta limpia de cierre (comentario / suscripción)."""
+    is_vertical = height > width
+    scale = 2
+    font_size = (25 if is_vertical else 22) * scale
+    font = _load_font(font_size, bold=True)
+    name = (channel_name or "HistorIAndo").strip()
+    label = (
+        f"¿Qué opinas? Comenta abajo  ·  {name}"
+        if is_question
+        else f"Suscríbete a {name} para más historias reales"
+    )
+
+    dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    bbox = dummy.textbbox((0, 0), label, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    max_allowed = int(width * (0.86 if is_vertical else 0.62)) * scale
+    if tw + 72 * scale > max_allowed:
+        font_size = max(14 * scale, int(font_size * (max_allowed - 72 * scale) / max(1, tw)))
+        font = _load_font(font_size, bold=True)
+        bbox = dummy.textbbox((0, 0), label, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    dot_r = 6 * scale
+    pad_x = 26 * scale
+    pad_y = 14 * scale
+    gap = 12 * scale
+    pill_w = pad_x * 2 + dot_r * 2 + gap + tw
+    pill_h = th + pad_y * 2
+
+    canvas = Image.new("RGBA", (pill_w + 8 * scale, pill_h + 8 * scale), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    sh = 3 * scale
+    d.rounded_rectangle([sh, sh, pill_w + sh, pill_h + sh], radius=pill_h // 2, fill=(0, 0, 0, 105))
+    d.rounded_rectangle(
+        [0, 0, pill_w, pill_h],
+        radius=pill_h // 2,
+        fill=(12, 18, 34, 224),
+        outline=(251, 191, 36, 200),
+        width=2 * scale,
+    )
+    dot_cx = pad_x + dot_r
+    dot_cy = pill_h // 2
+    d.ellipse([dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r], fill=(244, 63, 94, 255))
+    tx = dot_cx + dot_r + gap
+    ty = pad_y - bbox[1]
+    d.text((tx, ty), label, font=font, fill=(248, 250, 252, 255))
+
+    return canvas.resize((max(1, canvas.width // scale), max(1, canvas.height // scale)), Image.Resampling.LANCZOS)
+
+
+def overlay_closing_cta(
+    frame_rgb: Image.Image,
+    cta_sprite: Optional[Image.Image],
+    remaining_sec: float,
+    width: int,
+    height: int,
+) -> Image.Image:
+    """Superpone suavemente la micro-tarjeta CTA en los últimos 4.6 segundos sin tapar subtítulos."""
+    if cta_sprite is None or remaining_sec < 0.20 or remaining_sec > 4.60:
+        return frame_rgb
+
+    if remaining_sec > 4.25:
+        p = (4.60 - remaining_sec) / 0.35
+        opacity = 1.0 - (1.0 - p) ** 3
+        slide_dy = int(round(-16 * (1.0 - opacity)))
+    elif remaining_sec < 0.55:
+        p = max(0.0, (remaining_sec - 0.20) / 0.35)
+        opacity = p * p * (3.0 - 2.0 * p)
+        slide_dy = 0
+    else:
+        opacity = 1.0
+        slide_dy = 0
+
+    if opacity <= 0.02:
+        return frame_rgb
+
+    is_vertical = height > width
+    pos_x = max(8, (width - cta_sprite.width) // 2)
+    pos_y = max(8, (int(height * 0.145) if is_vertical else 36) + slide_dy)
+
+    if opacity < 0.99:
+        r, g, b, a = cta_sprite.split()
+        a = a.point(lambda px: int(px * opacity))
+        spr = Image.merge("RGBA", (r, g, b, a))
+    else:
+        spr = cta_sprite
+
+    out = frame_rgb.copy()
+    out.paste(spr, (pos_x, pos_y), mask=spr)
+    return out
