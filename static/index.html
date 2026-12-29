@@ -1302,12 +1302,13 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
             <!-- Reproductor de Video Final -->
             <div id="ytVideoContainer" class="hidden pt-3 border-t border-slate-800 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-semibold uppercase tracking-wider text-emerald-300">🎬 Video Final Renderizado (.MP4)</span>
                 <a id="ytVideoDownloadLink" href="#" download="video_youtube.mp4" class="px-3.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400 transition">
                   ⬇ Descargar Video .MP4
                 </a>
               </div>
+              <div id="ytQualityReportBar" class="hidden flex flex-wrap items-center gap-1.5 text-[10px] font-semibold"></div>
               <video id="ytVideoPlayer" controls class="w-full max-h-[460px] rounded-xl bg-black border border-slate-800"></video>
 
               <!-- 📺 Publicar o Programar Directo en YouTube (OAuth 2.0 Oficial Gratis) -->
@@ -1315,6 +1316,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="text-xs font-bold text-rose-300 flex items-center gap-1.5">📺 Publicar o Programar Directo en YouTube</span>
+                    <span id="ytUploadFormatBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-500/40">Formato automático</span>
                     <span id="ytOAuthStatusBadge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300">Sin conectar</span>
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
@@ -2356,32 +2358,63 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (!topic) return;
 
         const isSelected = currentQuery && currentQuery === topic.toLowerCase();
+        const wrap = document.createElement("div");
+        wrap.className = "inline-flex items-stretch max-w-full";
+
         const btn = document.createElement("button");
         btn.type = "button";
         btn.setAttribute("data-topic", topic);
         btn.className = isSelected
-          ? "px-2.5 py-1 rounded-lg bg-amber-500/25 border border-amber-400 text-amber-200 text-[11px] font-semibold transition shadow-sm shadow-amber-500/20 flex items-center gap-1 text-left"
-          : (alreadyCreated
-              ? "px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-emerald-500/30 text-[11px] text-slate-400 hover:text-slate-200 transition flex items-center gap-1 text-left"
-              : (isNew
-                  ? "px-2.5 py-1 rounded-lg bg-indigo-950/60 hover:bg-indigo-600/35 border border-indigo-400/50 text-[11px] text-indigo-100 hover:text-white transition flex items-center gap-1 text-left shadow-sm shadow-indigo-500/10"
-                  : "px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left"));
+          ? "px-2.5 py-1 rounded-l-lg bg-amber-500/25 border border-r-0 border-amber-400 text-amber-200 text-[11px] font-semibold transition shadow-sm shadow-amber-500/20 flex items-center gap-1 text-left"
+          : (isNew
+              ? "px-2.5 py-1 rounded-l-lg bg-indigo-950/60 hover:bg-indigo-600/35 border border-r-0 border-indigo-400/50 text-[11px] text-indigo-100 hover:text-white transition flex items-center gap-1 text-left shadow-sm shadow-indigo-500/10"
+              : "px-2.5 py-1 rounded-l-lg bg-slate-900 hover:bg-indigo-600/30 border border-r-0 border-slate-700 hover:border-indigo-400 text-[11px] text-slate-200 hover:text-white transition flex items-center gap-1 text-left");
         const formatTag = fmtBadge
           ? `<span class="px-1.5 py-0.2 rounded ${recFmt === "long" ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-sky-500/20 text-sky-300 border border-sky-500/30"} text-[9px] font-semibold shrink-0">${fmtBadge}</span>`
           : "";
         const newTag = isNew
           ? `<span class="px-1.5 py-0.2 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 text-[9px] font-bold shrink-0">✨ Nueva</span>`
           : "";
-        const createdTag = alreadyCreated
-          ? `<span class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold shrink-0">✅ Ya creado</span>`
-          : "";
-        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${newTag} ${formatTag} ${createdTag}`;
-        btn.title = `${topic}${depthReason ? ` (${depthReason})` : ""}${alreadyCreated ? " — Ya tienes un proyecto sobre este tema" : ""}`;
+        btn.innerHTML = `<span class="opacity-75 shrink-0">${icon}</span> <span class="truncate">${topic}</span> ${newTag} ${formatTag}`;
+        btn.title = `${topic}${depthReason ? ` (${depthReason})` : ""}`;
         btn.onclick = () => {
           selectYTTopic(topic);
         };
-        pillsBox.appendChild(btn);
+
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.textContent = "✕";
+        dismissBtn.title = "Ya hice este tema / ocultar para siempre en ambas máquinas";
+        dismissBtn.className = isSelected
+          ? "px-1.5 rounded-r-lg bg-amber-500/20 hover:bg-rose-500/35 border border-amber-400 text-amber-200/80 hover:text-rose-100 text-[10px] font-bold transition"
+          : (isNew
+              ? "px-1.5 rounded-r-lg bg-indigo-950/60 hover:bg-rose-500/35 border border-indigo-400/50 text-indigo-300/70 hover:text-rose-100 text-[10px] font-bold transition"
+              : "px-1.5 rounded-r-lg bg-slate-900 hover:bg-rose-500/35 border border-slate-700 text-slate-400 hover:text-rose-100 text-[10px] font-bold transition");
+        dismissBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          dismissYTTopic(topic, recFmt || "unknown");
+        };
+
+        wrap.appendChild(btn);
+        wrap.appendChild(dismissBtn);
+        pillsBox.appendChild(wrap);
       });
+    }
+
+    async function dismissYTTopic(topic, fmt = "unknown") {
+      if (!topic) return;
+      try {
+        await fetch("/api/topics/dismiss", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: topic, format: fmt || "unknown" })
+        });
+      } catch (e) { /* ocultar localmente igual */ }
+      const remaining = (window.currentYTTopicsObjects || []).filter(
+        (it) => (it.title || "").trim().toLowerCase() !== topic.trim().toLowerCase()
+      );
+      window.currentYTTopicsList = remaining.map(t => t.title);
+      renderYTPills(remaining);
     }
 
     async function onYTSearchCategoryChange(forceRefresh = false) {
@@ -3090,17 +3123,20 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       if (upSuccess) {
         if (currentProject.youtube_upload && currentProject.youtube_upload.video_url) {
           const uRes = currentProject.youtube_upload;
-          upSuccess.innerHTML = `<div class="font-bold">✅ Subido previamente a YouTube (${uRes.privacy_status}${uRes.publish_at ? " · Programado: " + uRes.publish_at : ""})</div><div><a href="${uRes.video_url}" target="_blank" class="underline text-amber-300">Ver en YouTube</a> · <a href="${uRes.studio_url}" target="_blank" class="underline text-indigo-300">Editar en YouTube Studio</a></div>`;
+          const fmtLbl = uRes.format_label || (uRes.is_short ? "📱 YouTube Short" : "🎬 Video de YouTube");
+          upSuccess.innerHTML = `<div class="font-bold">✅ Subido previamente como ${fmtLbl} (${uRes.privacy_status}${uRes.publish_at ? " · Programado: " + uRes.publish_at : ""})</div><div><a href="${uRes.video_url}" target="_blank" class="underline text-amber-300">Ver ${uRes.is_short ? "Short" : "Video"} en YouTube</a> · <a href="${uRes.studio_url}" target="_blank" class="underline text-indigo-300">Editar en YouTube Studio</a></div>`;
           upSuccess.classList.remove("hidden");
         } else {
           upSuccess.classList.add("hidden");
         }
       }
 
+      syncVideoDownloadAndUploadFormatUI(currentProject);
+      renderQualityReportBar(currentProject);
+
       if (currentProject.video_url) {
         document.getElementById("ytVideoContainer").classList.remove("hidden");
         document.getElementById("ytVideoPlayer").src = currentProject.video_url;
-        document.getElementById("ytVideoDownloadLink").href = currentProject.video_url;
         fillYouTubeUploadFromKit();
         loadYouTubeAuthStatus();
       } else {
@@ -3884,10 +3920,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           });
         }
         currentProject = renderedProj;
+        syncVideoDownloadAndUploadFormatUI(currentProject);
+        renderQualityReportBar(currentProject);
         if (currentProject.video_url) {
           document.getElementById("ytVideoContainer").classList.remove("hidden");
           document.getElementById("ytVideoPlayer").src = currentProject.video_url;
-          document.getElementById("ytVideoDownloadLink").href = currentProject.video_url;
           fillYouTubeUploadFromKit();
           loadYouTubeAuthStatus();
         }
@@ -4097,6 +4134,61 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
+    function syncVideoDownloadAndUploadFormatUI(proj) {
+      if (!proj) return;
+      const isShort = proj.aspect_ratio === "9:16" && Number(proj.total_duration_sec || 0) <= 180;
+      const dlLink = document.getElementById("ytVideoDownloadLink");
+      if (dlLink && proj.project_id) {
+        dlLink.href = `/api/project/${proj.project_id}/download-video?t=${Date.now()}`;
+        dlLink.setAttribute("download", proj.download_filename || `${proj.project_id}.mp4`);
+        if (proj.download_filename) dlLink.title = `Descargar como: ${proj.download_filename}`;
+      }
+      const badgeEl = document.getElementById("ytUploadFormatBadge");
+      if (badgeEl) {
+        badgeEl.textContent = isShort ? "📱 Formato: YouTube Short (9:16)" : "🎬 Formato: Video Normal (16:9)";
+        badgeEl.className = isShort
+          ? "px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-500/40"
+          : "px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-500/40";
+      }
+      const upBtn = document.getElementById("btnUploadToYouTube");
+      if (upBtn && !upBtn.disabled) {
+        upBtn.textContent = isShort ? "🚀 Subir como YouTube Short" : "🚀 Subir como Video a YouTube";
+      }
+      const thumbChk = document.getElementById("ytUploadThumbChk");
+      if (thumbChk) {
+        thumbChk.checked = !isShort;
+        thumbChk.disabled = isShort;
+        thumbChk.parentElement.title = isShort
+          ? "En Shorts 9:16, YouTube selecciona el fotograma de portada directamente en YouTube Studio"
+          : "Sube la miniatura 1280×720 HD personalizada";
+      }
+    }
+
+    function renderQualityReportBar(proj) {
+      const bar = document.getElementById("ytQualityReportBar");
+      if (!bar) return;
+      const qr = proj && proj.quality_report;
+      if (!qr) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+        return;
+      }
+      const pills = [
+        `<span class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/35">${qr.format_label || (qr.is_short ? "📱 Short" : "🎬 Video")}</span>`,
+        `<span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">${qr.resolution || ""}</span>`,
+        `<span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">${qr.duration_sec || 0}s</span>`,
+        `<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">🔊 ${qr.loudnorm || "-14 LUFS"}</span>`,
+        `<span class="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-200 border border-sky-500/35">📝 ${qr.word_synced_scenes ?? 0}/${qr.scenes_total ?? 0} escenas sincronizadas</span>`,
+      ];
+      if (qr.auto_repaired_scenes > 0) {
+        pills.push(`<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/35">🔧 ${qr.auto_repaired_scenes} auto-reparada(s)</span>`);
+      }
+      bar.innerHTML = pills.join("");
+      bar.classList.remove("hidden");
+    }
+
+    window._ytChannelSyncedThisSession = false;
+
     async function loadYouTubeAuthStatus() {
       const badge = document.getElementById("ytOAuthStatusBadge");
       const btnConn = document.getElementById("btnConnectYouTubeOAuth");
@@ -4121,6 +4213,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         }
         if (btnConn) btnConn.textContent = st.connected ? "🔄 Cambiar Canal" : "🔐 Conectar YouTube";
         if (btnDisc) btnDisc.classList.toggle("hidden", !st.connected);
+        if (st.connected && !window._ytChannelSyncedThisSession) {
+          window._ytChannelSyncedThisSession = true;
+          fetch("/api/topics/sync-youtube", { method: "POST" }).catch(() => {});
+        }
       } catch (e) { /* ignorar */ }
     }
 
@@ -4247,8 +4343,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         currentProject.youtube_upload = data;
         if (successBox) {
           const schedInfo = data.publish_at ? ` · Programado UTC: ${data.publish_at}` : "";
+          const fmtLbl = data.format_label || (data.is_short ? "📱 YouTube Short" : "🎬 Video de YouTube");
           const thumbInfo = data.thumbnail_note ? `<div class="text-[11px] opacity-90">🖼️ ${data.thumbnail_note}</div>` : "";
-          successBox.innerHTML = `<div class="font-bold">✅ ¡Video subido a YouTube correctamente! (${data.privacy_status}${schedInfo})</div><div><a href="${data.video_url}" target="_blank" class="underline text-amber-300 font-semibold">▶ Ver en YouTube</a> · <a href="${data.studio_url}" target="_blank" class="underline text-indigo-300 font-semibold">⚙️ Abrir en YouTube Studio</a></div>${thumbInfo}`;
+          const clsInfo = data.classification_note ? `<div class="text-[11px] text-slate-300/90">ℹ️ ${data.classification_note}</div>` : "";
+          successBox.innerHTML = `<div class="font-bold">✅ ¡Subido como ${fmtLbl}! (${data.privacy_status}${schedInfo})</div><div><a href="${data.video_url}" target="_blank" class="underline text-amber-300 font-semibold">▶ Ver ${data.is_short ? "Short" : "Video"} en YouTube</a> · <a href="${data.studio_url}" target="_blank" class="underline text-indigo-300 font-semibold">⚙️ Abrir en YouTube Studio</a></div>${thumbInfo}${clsInfo}`;
           successBox.classList.remove("hidden");
         }
       } catch (err) {
@@ -4259,7 +4357,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = "🚀 Subir a YouTube";
+          const isShortProj = currentProject && currentProject.aspect_ratio === "9:16" && Number(currentProject.total_duration_sec || 0) <= 180;
+          btn.textContent = isShortProj ? "🚀 Subir como YouTube Short" : "🚀 Subir como Video a YouTube";
         }
       }
     }

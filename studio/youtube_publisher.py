@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -245,6 +247,81 @@ def _clean_youtube_tags(tags: list[str]) -> list[str]:
     return out
 
 
+def probe_mp4_video_info(video_path: Path) -> dict[str, Any]:
+    """Obtiene resolución real y duración de un .MP4 usando FFmpeg integrado."""
+    info = {"width": 0, "height": 0, "duration_sec": 0.0, "is_vertical": False, "is_short_eligible": False}
+    if not video_path or not video_path.exists():
+        return info
+    try:
+        import imageio_ffmpeg
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        res = subprocess.run(
+            [ffmpeg_exe, "-i", str(video_path)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        stderr_txt = res.stderr or ""
+        m_dur = re.search(r"Duration:\s*(\d{2}):(\d{2}):(\d{2}\.\d+)", stderr_txt)
+        if m_dur:
+            info["duration_sec"] = round(
+                int(m_dur.group(1)) * 3600 + int(m_dur.group(2)) * 60 + float(m_dur.group(3)),
+                2,
+            )
+        m_res = re.search(r"Video:.*?\b(\d{3,4})x(\d{3,4})\b", stderr_txt)
+        if m_res:
+            w, h = int(m_res.group(1)), int(m_res.group(2))
+            info["width"] = w
+            info["height"] = h
+            info["is_vertical"] = h >= w
+        info["is_short_eligible"] = bool(info["is_vertical"] and 0 < info["duration_sec"] <= 180.0)
+    except Exception as exc:
+        logger.debug(f"No se pudo inspeccionar MP4 {video_path}: {exc}")
+    return info
+
+
+def fetch_channel_video_titles(max_results: int = 80) -> list[dict[str, str]]:
+    """Obtiene los títulos ya subidos o programados del canal conectado de YouTube (youtube.readonly)."""
+    creds = _load_valid_credentials()
+    if not creds:
+        return []
+    try:
+        from googleapiclient.discovery import build
+        youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+        ch_resp = youtube.channels().list(part="contentDetails", mine=True).execute()
+        items = ch_resp.get("items") or []
+        if not items:
+            return []
+        uploads_id = (((items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads") or "")
+        if not uploads_id:
+            return []
+
+        results: list[dict[str, str]] = []
+        page_token: Optional[str] = None
+        while len(results) < max_results:
+            pl_resp = youtube.playlistItems().list(
+                part="snippet",
+                playlistId=uploads_id,
+                maxResults=min(50, max_results - len(results)),
+                pageToken=page_token,
+            ).execute()
+            for entry in (pl_resp.get("items") or []):
+                snip = entry.get("snippet") or {}
+                t_val = str(snip.get("title") or "").strip()
+                vid_id = str(((snip.get("resourceId") or {}).get("videoId")) or "")
+                pub_at = str(snip.get("publishedAt") or "")
+                if t_val:
+                    results.append({"title": t_val, "video_id": vid_id, "published_at": pub_at})
+            page_token = pl_resp.get("nextPageToken")
+            if not page_token:
+                break
+        return results
+    except Exception as exc:
+        logger.warning(f"No se pudieron leer los videos del canal YouTube: {exc}")
+        return []
+
+
 def upload_project_video_to_youtube(
     video_path: Path,
     title: str,
@@ -256,8 +333,10 @@ def upload_project_video_to_youtube(
     tz_offset_minutes: int = 0,
     made_for_kids: bool = False,
     thumbnail_path: Optional[Path] = None,
+    is_short: Optional[bool] = None,
 ) -> dict[str, Any]:
-    """Sube el video .MP4 (y opcionalmente su miniatura HD) al canal conectado de YouTube."""
+    """Sube el video .MP4 distinguiendo automáticamente entre YouTube Short (9:16, <=3 min)
+    y Video estándar (16:9 o >3 min)."""
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
 
@@ -267,6 +346,9 @@ def upload_project_video_to_youtube(
     creds = _load_valid_credentials()
     if not creds:
         raise PermissionError("Tu canal de YouTube no está conectado o la sesión expiró. Pulsa '🔐 Conectar YouTube'.")
+
+    mp4_info = probe_mp4_video_info(video_path)
+    resolved_is_short = bool(mp4_info["is_short_eligible"]) if is_short is None else bool(is_short)
 
     resolved_privacy = (privacy_status or "private").strip().lower()
     if resolved_privacy not in ("public", "unlisted", "private"):
@@ -283,9 +365,44 @@ def upload_project_video_to_youtube(
         status_obj["privacyStatus"] = "private"
         status_obj["publishAt"] = resolved_publish_at
 
-    clean_title = (title or "Video generado con IA").strip()[:100]
-    clean_desc = (description or "").strip()[:4950]
-    clean_tags = _clean_youtube_tags(tags or [])
+    clean_title = (title or "Video generado con IA").strip()
+    clean_desc = (description or "").strip()
+    raw_tags = list(tags or [])
+
+    if resolved_is_short:
+        # Eliminar bloque de capítulos en Shorts (los capítulos son para videos largos)
+        clean_desc = re.sub(r"\n*⏱️?\s*Cap[ií]tulos?:[\s\S]*$", "", clean_desc, flags=re.IGNORECASE).strip()
+        if "#short" not in clean_title.lower() and len(clean_title) + 8 <= 100:
+            clean_title = f"{clean_title} #Shorts"
+        if "#short" not in clean_desc.lower():
+            clean_desc = f"{clean_desc}\n\n#Shorts".strip()
+        if not any(str(t).strip().lstrip("#").lower() in ("short", "shorts") for t in raw_tags):
+            raw_tags.append("Shorts")
+        if mp4_info["duration_sec"] > 180.0:
+            classification_note = (
+                f"Advertencia: el video dura {mp4_info['duration_sec']:.1f}s (supera el límite de 3:00 min de Shorts); "
+                "YouTube lo clasificará como video normal."
+            )
+        else:
+            classification_note = (
+                f"Subido en formato vertical {mp4_info['width']}×{mp4_info['height']} ({mp4_info['duration_sec']:.1f}s) "
+                "con etiqueta #Shorts. Nota: YouTube procesa primero el archivo estándar y puede tardar 1–10 min "
+                "en moverlo automáticamente a la pestaña Shorts (la API oficial no expone un botón manual para Shorts)."
+            )
+    else:
+        # Video estándar: quitar #Shorts para evitar clasificación errónea
+        clean_title = re.sub(r"\s*#shorts?\b", "", clean_title, flags=re.IGNORECASE).strip()
+        clean_desc = re.sub(r"(?:^|\s)#shorts?\b", "", clean_desc, flags=re.IGNORECASE).strip()
+        raw_tags = [t for t in raw_tags if str(t).strip().lstrip("#").lower() not in ("short", "shorts")]
+        classification_note = (
+            f"Subido en formato horizontal {mp4_info['width']}×{mp4_info['height']} como Video estándar de YouTube."
+            if mp4_info["width"]
+            else "Subido como Video estándar de YouTube."
+        )
+
+    clean_title = clean_title[:100]
+    clean_desc = clean_desc[:4950]
+    clean_tags = _clean_youtube_tags(raw_tags)
 
     body: dict[str, Any] = {
         "snippet": {
@@ -313,7 +430,9 @@ def upload_project_video_to_youtube(
 
     thumb_uploaded = False
     thumb_note = ""
-    if thumbnail_path and thumbnail_path.exists():
+    if resolved_is_short:
+        thumb_note = "Short 9:16: YouTube selecciona el fotograma de portada directamente en YouTube Studio."
+    elif thumbnail_path and thumbnail_path.exists():
         tmp_jpg_path: Optional[Path] = None
         try:
             upload_thumb = thumbnail_path
@@ -337,12 +456,18 @@ def upload_project_video_to_youtube(
                 except Exception:
                     pass
 
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
     return {
         "video_id": video_id,
-        "video_url": f"https://www.youtube.com/watch?v={video_id}",
+        "is_short": resolved_is_short,
+        "format_label": "📱 YouTube Short" if resolved_is_short else "🎬 Video de YouTube",
+        "video_url": f"https://www.youtube.com/shorts/{video_id}" if resolved_is_short else watch_url,
+        "watch_url": watch_url,
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
         "privacy_status": status_obj["privacyStatus"],
         "publish_at": resolved_publish_at,
         "thumbnail_uploaded": thumb_uploaded,
         "thumbnail_note": thumb_note,
+        "classification_note": classification_note,
+        "video_info": mp4_info,
     }

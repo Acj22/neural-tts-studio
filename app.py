@@ -2141,6 +2141,19 @@ def create_youtube_project(req: YouTubeProjectRequest):
     }
 
     (proj_dir / "project.json").write_text(json.dumps(project_data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        from studio.topic_history import record_created_topic
+        first_txt = " ".join((s.get("text") or "") for s in scenes_meta[:2]).strip()
+        hist_title = (project_data.get("title") or "").strip() or (scenes_meta[0].get("text", "")[:120] if scenes_meta else "")
+        record_created_topic(
+            title=hist_title,
+            format_type="shorts" if req.aspect_ratio == "9:16" else "long",
+            source="project",
+            project_id=project_id,
+            extra_text=first_txt,
+        )
+    except Exception:
+        pass
     return project_data
 
 
@@ -2343,22 +2356,64 @@ def _collect_created_project_keywords() -> list[set[str]]:
     return fingerprints
 
 
-def _is_topic_already_created(topic_title: str, fingerprints: list[set[str]]) -> bool:
-    if not topic_title or not fingerprints:
-        return False
-    stop_w = {
-        "el", "la", "los", "las", "un", "una", "de", "del", "en", "por", "que", "qué", "como", "cómo",
-        "para", "con", "sin", "sus", "tus", "mas", "más", "sobre", "este", "esta", "pero", "donde",
-        "cuando", "existe", "existen", "parece", "parecen", "mexico", "méxico", "cuerpo", "humano",
-    }
-    t_toks = {t for t in re.findall(r"\b[a-záéíóúüñ]{4,}\b", topic_title.lower()) if t not in stop_w}
-    if len(t_toks) < 2:
-        return False
-    threshold = 2 if len(t_toks) <= 4 else 3
-    for fp in fingerprints:
-        if len(t_toks & fp) >= threshold:
-            return True
-    return False
+def _sync_topic_history_startup() -> None:
+    try:
+        from studio.topic_history import sync_local_projects_into_history
+        sync_local_projects_into_history(PROJECTS_DIR)
+    except Exception:
+        pass
+
+
+_sync_topic_history_startup()
+
+
+def _sanitize_download_filename(raw_title: str, ext: str = "mp4", fallback: str = "video_historiando.mp4") -> str:
+    """Construye un nombre de archivo seguro para Windows a partir del Mejor Título del video."""
+    t = re.sub(r"\s*#shorts?\b", "", (raw_title or "").strip(), flags=re.IGNORECASE)
+    # Quitar caracteres ilegales en Windows/macOS/Linux y signos de puntuación de apertura/cierre sueltos
+    t = re.sub(r'[<>:"/\\|?*\x00-\x1f¿¡]+', " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" .-_")
+    if len(t) > 92:
+        t = t[:92].rsplit(" ", 1)[0].strip(" .-_")
+    if not t:
+        return fallback
+    clean_ext = ext.lstrip(".")
+    return f"{t}.{clean_ext}"
+
+
+class DismissTopicRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=220)
+    format: str = Field("unknown")
+
+
+@app.post("/api/topics/dismiss")
+def dismiss_topic_endpoint(req: DismissTopicRequest):
+    """Marca un tema como ya hecho/descartado en created_topics_history.json (sincronizable vía Git entre 2 máquinas)."""
+    from studio.topic_history import record_created_topic, load_history
+    added = record_created_topic(
+        title=req.title,
+        format_type=req.format if req.format in ("shorts", "long") else "unknown",
+        source="dismissed",
+    )
+    total = len((load_history().get("items") or []))
+    return {"status": "ok", "added": added, "total_history": total}
+
+
+@app.post("/api/topics/sync-youtube")
+def sync_youtube_channel_topics_endpoint():
+    """Importa automáticamente los títulos ya subidos/programados del canal conectado de YouTube al historial compartido."""
+    from studio.youtube_publisher import fetch_channel_video_titles
+    from studio.topic_history import record_created_topic, load_history
+
+    ch_videos = fetch_channel_video_titles(max_results=80)
+    synced = 0
+    for item in ch_videos:
+        t_val = item.get("title") or ""
+        fmt = "shorts" if "#short" in t_val.lower() else "unknown"
+        if record_created_topic(title=t_val, format_type=fmt, source="youtube", project_id=item.get("video_id", "")):
+            synced += 1
+    total = len((load_history().get("items") or []))
+    return {"status": "ok", "checked": len(ch_videos), "synced": synced, "total_history": total}
 
 
 @app.get("/api/topics/diverse")
@@ -2368,29 +2423,61 @@ def get_diverse_topics_endpoint(
     refresh: bool = False,
     duration_mode: Optional[str] = None,
 ):
-    """Devuelve una lista variada de temas diferenciando entre formato Short y Video Largo."""
-    from studio.dynamic_topic_service import get_diverse_topics
-    # Pedimos unos cuantos temas extra para poder priorizar los NO creados al inicio
+    """Devuelve SOLO ideas nuevas (oculta automáticamente temas ya creados en cualquiera de tus 2 máquinas o descartados)."""
+    from studio.dynamic_topic_service import get_diverse_topics, get_more_fresh_topics
+    from studio.topic_history import get_excluded_history_titles_and_fingerprints, is_topic_already_covered
+
+    hist_titles, norm_set, fingerprints = get_excluded_history_titles_and_fingerprints(PROJECTS_DIR)
     raw_topics = get_diverse_topics(
         category=category,
-        count=max(count + 6, 14),
+        count=max(count + 10, 18),
         refresh=refresh,
         duration_mode=duration_mode,
+        exclude_titles=hist_titles,
     )
-    fingerprints = _collect_created_project_keywords()
-    fresh_list = []
-    used_list = []
+    fresh_list: list[dict[str, Any]] = []
+    seen_local_norm: set[str] = set()
     for item in raw_topics:
         title_str = item.get("title", "") if isinstance(item, dict) else str(item)
-        already = _is_topic_already_created(title_str, fingerprints)
+        if is_topic_already_covered(title_str, norm_set, fingerprints):
+            continue
+        t_low = title_str.strip().lower()
+        if not t_low or t_low in seen_local_norm:
+            continue
+        seen_local_norm.add(t_low)
         obj = dict(item) if isinstance(item, dict) else {"title": title_str}
-        obj["already_created"] = already
-        if already:
-            used_list.append(obj)
-        else:
+        obj["already_created"] = False
+        fresh_list.append(obj)
+        if len(fresh_list) >= count:
+            break
+
+    # Si al ocultar los ya creados quedaron menos de `count`, rellenar con ideas nuevas (curado/Wiki primero; IA si urge)
+    if len(fresh_list) < count:
+        needed = count - len(fresh_list)
+        all_excl = hist_titles + [x.get("title", "") for x in fresh_list]
+        extra = get_more_fresh_topics(
+            category=category,
+            count=needed + 4,
+            duration_mode=duration_mode,
+            exclude_titles=all_excl,
+            allow_ai=(len(fresh_list) < 3),
+        )
+        for item in extra:
+            title_str = item.get("title", "") if isinstance(item, dict) else str(item)
+            if is_topic_already_covered(title_str, norm_set, fingerprints):
+                continue
+            t_low = title_str.strip().lower()
+            if not t_low or t_low in seen_local_norm:
+                continue
+            seen_local_norm.add(t_low)
+            obj = dict(item) if isinstance(item, dict) else {"title": title_str}
+            obj["already_created"] = False
+            obj["is_new"] = False
             fresh_list.append(obj)
-    ordered = (fresh_list + used_list)[:count]
-    return {"status": "success", "duration_mode": duration_mode or "all", "topics": ordered}
+            if len(fresh_list) >= count:
+                break
+
+    return {"status": "success", "duration_mode": duration_mode or "all", "topics": fresh_list[:count]}
 
 
 class MoreTopicsRequest(BaseModel):
@@ -2403,34 +2490,42 @@ class MoreTopicsRequest(BaseModel):
 
 @app.post("/api/topics/more")
 def get_more_topics_endpoint(req: MoreTopicsRequest):
-    """Devuelve ideas NUEVAS que no estén ya mostradas en pantalla (curadas + IA + Wikipedia en vivo)."""
+    """Devuelve exclusivamente ideas NUEVAS no creadas (ni en esta PC ni en la otra) y no repetidas en pantalla."""
     from studio.dynamic_topic_service import get_more_fresh_topics
+    from studio.topic_history import get_excluded_history_titles_and_fingerprints, is_topic_already_covered
+
+    hist_titles, norm_set, fingerprints = get_excluded_history_titles_and_fingerprints(PROJECTS_DIR)
+    combined_exclude = list(req.exclude_titles or []) + hist_titles
+
     raw_topics = get_more_fresh_topics(
         category=req.category,
-        count=req.count + 4,
+        count=req.count + 6,
         duration_mode=req.duration_mode,
-        exclude_titles=req.exclude_titles,
+        exclude_titles=combined_exclude,
         allow_ai=req.allow_ai,
     )
-    fingerprints = _collect_created_project_keywords()
-    fresh_list = []
-    used_list = []
+    fresh_list: list[dict[str, Any]] = []
+    seen_screen = {t.strip().lower() for t in (req.exclude_titles or []) if t}
     for item in raw_topics:
         title_str = item.get("title", "") if isinstance(item, dict) else str(item)
-        already = _is_topic_already_created(title_str, fingerprints)
+        if is_topic_already_covered(title_str, norm_set, fingerprints):
+            continue
+        t_low = title_str.strip().lower()
+        if not t_low or t_low in seen_screen:
+            continue
+        seen_screen.add(t_low)
         obj = dict(item) if isinstance(item, dict) else {"title": title_str}
-        obj["already_created"] = already
+        obj["already_created"] = False
         obj["is_new"] = True
-        if already:
-            used_list.append(obj)
-        else:
-            fresh_list.append(obj)
-    ordered = (fresh_list + used_list)[:req.count]
+        fresh_list.append(obj)
+        if len(fresh_list) >= req.count:
+            break
+
     return {
         "status": "success",
         "duration_mode": req.duration_mode or "all",
-        "topics": ordered,
-        "added_count": len(ordered),
+        "topics": fresh_list,
+        "added_count": len(fresh_list),
     }
 
 
@@ -3788,6 +3883,33 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
             fresh_meta["youtube_chapters"] = yt_ch
             fresh_meta["youtube_chapters_text"] = yt_ch_txt
             fresh_meta["video_url"] = f"/projects/{project_id}/video_youtube.mp4?t={int(time.time())}"
+            is_short_rendered = (
+                fresh_meta.get("aspect_ratio") == "9:16"
+                and float(fresh_meta.get("total_duration_sec") or 0.0) <= 180.0
+            )
+            dl_name = _sanitize_download_filename(
+                fresh_meta.get("title") or (fresh_meta.get("scenes") or [{}])[0].get("text", ""),
+                "mp4",
+                f"{project_id}.mp4",
+            )
+            fresh_meta["download_filename"] = dl_name
+            fresh_meta["download_video_url"] = f"/api/project/{project_id}/download-video?t={int(time.time())}"
+            sc_list = fresh_meta.get("scenes") or []
+            fresh_meta["quality_report"] = {
+                "is_short": is_short_rendered,
+                "format_label": "📱 Short" if is_short_rendered else "🎬 Video 16:9",
+                "resolution": f"{fresh_meta.get('width', 1080)}×{fresh_meta.get('height', 1920)}",
+                "duration_sec": round(float(fresh_meta.get("total_duration_sec") or 0.0), 1),
+                "scenes_total": len(sc_list),
+                "auto_repaired_scenes": sum(
+                    1 for s in sc_list if (s.get("visual_audit") or {}).get("auto_repaired")
+                ),
+                "word_synced_scenes": sum(
+                    1 for s in sc_list if isinstance(s.get("word_timings"), list) and len(s["word_timings"]) > 0
+                ),
+                "music_used": str(eff_bg_music or req.bg_music),
+                "loudnorm": "-14 LUFS lineal",
+            }
             if req.auto_publish_package:
                 fresh_meta["publish_kit"] = _build_publish_kit_dict(fresh_meta)
                 fresh_meta["auto_cover_started"] = _start_background_ai_cover_if_missing(project_id)
@@ -3998,32 +4120,47 @@ def _build_publish_kit_dict(meta: dict[str, Any]) -> dict[str, Any]:
     fallback_title = (first_line[:68].rsplit(" ", 1)[0] + "…") if len(first_line) > 70 else (first_line or "Video de Curiosidades")
     title = (meta.get("title") or "").strip() or fallback_title
 
+    is_short = (
+        meta.get("aspect_ratio") == "9:16"
+        and float(meta.get("total_duration_sec") or 0.0) <= 180.0
+    )
+
     hashtags = [str(h).strip() for h in (meta.get("hashtags") or []) if str(h).strip()]
     if not hashtags:
         hashtags = ["#Curiosidades", "#DatosReales", "#Mexico" if "méxico" in first_line.lower() else "#Ciencia"]
-    if meta.get("aspect_ratio") == "9:16" and "#Shorts" not in hashtags:
-        hashtags.append("#Shorts")
+    if is_short:
+        if not any(h.lower() in ("#shorts", "#short") for h in hashtags):
+            hashtags.append("#Shorts")
+    else:
+        hashtags = [h for h in hashtags if h.lower() not in ("#shorts", "#short")]
 
     tags = [h.lstrip("#") for h in hashtags]
     base_desc = (meta.get("seo_description") or "").strip() or (
         f"{title}\n\n{first_line}\n\n{' '.join(hashtags)}"
     )
-    if chapters_text and "00:00" not in base_desc:
-        description = f"{base_desc}\n\n⏱️ Capítulos:\n{chapters_text}".strip()
+    if is_short:
+        # En Shorts omitir bloque de capítulos y asegurar #Shorts
+        description = re.sub(r"\n*⏱️?\s*Cap[ií]tulos?:[\s\S]*$", "", base_desc, flags=re.IGNORECASE).strip()
+        if "#short" not in description.lower():
+            description = f"{description}\n\n#Shorts".strip()
     else:
-        description = base_desc
+        description = re.sub(r"(?:^|\s)#shorts?\b", "", base_desc, flags=re.IGNORECASE).strip()
+        if chapters_text and "00:00" not in description:
+            description = f"{description}\n\n⏱️ Capítulos:\n{chapters_text}".strip()
 
     pinned_comment = (meta.get("pinned_comment") or "").strip() or "¿Ya conocías este dato real? Cuéntame qué tema te gustaría ver en el siguiente video 👇"
     full_copy_text = (
         f"📌 TÍTULO:\n{title}\n\n"
-        f"📝 DESCRIPCIÓN + CAPÍTULOS:\n{description}\n\n"
+        f"📝 DESCRIPCIÓN{' + CAPÍTULOS' if (not is_short and chapters_text) else ''}:\n{description}\n\n"
         f"🏷️ TAGS:\n{', '.join(tags)}\n\n"
         f"💬 COMENTARIO FIJADO:\n{pinned_comment}"
     )
     return {
+        "is_short": is_short,
+        "format_label": "📱 YouTube Short" if is_short else "🎬 Video de YouTube",
         "title": title,
         "description": description,
-        "chapters_text": chapters_text,
+        "chapters_text": "" if is_short else chapters_text,
         "tags": tags,
         "pinned_comment": pinned_comment,
         "full_copy_text": full_copy_text,
@@ -4206,15 +4343,14 @@ def upload_project_to_youtube_endpoint(project_id: str, req: YouTubeUploadReques
     if not video_path.exists():
         raise HTTPException(status_code=400, detail="Primero renderiza el video (.MP4) antes de subirlo a YouTube.")
 
+    is_short = (
+        meta.get("aspect_ratio") == "9:16"
+        and float(meta.get("total_duration_sec") or 0.0) <= 180.0
+    )
+
     thumb_path: Optional[Path] = None
-    if req.upload_thumbnail:
-        is_short = meta.get("aspect_ratio") == "9:16"
-        cand_names = (
-            ("portada_ia_gemini.png", "portada_short_1080x1920.png", "miniatura_youtube_1280x720.png")
-            if is_short
-            else ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png", "portada_short_1080x1920.png")
-        )
-        for cname in cand_names:
+    if req.upload_thumbnail and not is_short:
+        for cname in ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png", "portada_short_1080x1920.png"):
             cp = proj_dir / cname
             if cp.exists() and cp.stat().st_size > 1024:
                 thumb_path = cp
@@ -4232,11 +4368,23 @@ def upload_project_to_youtube_endpoint(project_id: str, req: YouTubeUploadReques
             tz_offset_minutes=req.tz_offset_minutes,
             made_for_kids=req.made_for_kids,
             thumbnail_path=thumb_path,
+            is_short=is_short,
         )
     except (ValueError, PermissionError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error subiendo a YouTube: {exc}") from exc
+
+    try:
+        from studio.topic_history import record_created_topic
+        record_created_topic(
+            title=req.title,
+            format_type="shorts" if res.get("is_short") else "long",
+            source="youtube",
+            project_id=project_id,
+        )
+    except Exception:
+        pass
 
     with _get_project_meta_lock(project_id):
         fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
@@ -4244,6 +4392,47 @@ def upload_project_to_youtube_endpoint(project_id: str, req: YouTubeUploadReques
         meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return res
+
+
+@app.get("/api/project/{project_id}/download-video")
+def download_project_video_endpoint(project_id: str):
+    """Descarga el .MP4 renderizado nombrado automáticamente con el Mejor Título del proyecto."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    video_path = proj_dir / "video_youtube.mp4"
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Video MP4 aún no renderizado.")
+    raw_title = ""
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            raw_title = (meta.get("title") or "").strip() or (meta.get("scenes") or [{}])[0].get("text", "")
+        except Exception:
+            pass
+    clean_name = _sanitize_download_filename(raw_title, "mp4", f"{project_id}.mp4")
+    return FileResponse(video_path, media_type="video/mp4", filename=clean_name)
+
+
+@app.get("/api/project/{project_id}/download-cover")
+def download_project_cover_endpoint(project_id: str):
+    """Descarga la portada/miniatura nombrada automáticamente con el Mejor Título del proyecto."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    cover_path = next(
+        (proj_dir / n for n in ("portada_ia_gemini.png", "miniatura_youtube_1280x720.png", "portada_short_1080x1920.png") if (proj_dir / n).exists()),
+        None,
+    )
+    if cover_path is None:
+        raise HTTPException(status_code=404, detail="Portada no encontrada.")
+    raw_title = ""
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            raw_title = (meta.get("title") or "").strip()
+        except Exception:
+            pass
+    base_name = _sanitize_download_filename(raw_title, "png", f"{project_id}_portada.png").removesuffix(".png")
+    return FileResponse(cover_path, media_type="image/png", filename=f"{base_name}_portada.png")
 
 
 @app.get("/api/project/{project_id}/zip")
@@ -4254,10 +4443,11 @@ def download_project_zip_endpoint(project_id: str):
         raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     zip_path = create_project_zip(proj_dir, meta)
+    clean_zip_name = _sanitize_download_filename(meta.get("title") or "", "zip", f"{project_id}_paquete_youtube.zip")
     return FileResponse(
         zip_path,
         media_type="application/zip",
-        filename=f"{project_id}_paquete_youtube.zip",
+        filename=clean_zip_name,
     )
 
 
