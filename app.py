@@ -101,7 +101,7 @@ def _batch_generate_script(item: dict[str, Any]) -> dict[str, Any]:
         category=str(item.get("category") or "datos_mexico"),
         query=str(item.get("topic") or ""),
         duration_mode=str(item.get("duration_mode") or "shorts"),
-        seamless_loop=str(item.get("duration_mode") or "shorts") == "shorts",
+        seamless_loop=str(item.get("duration_mode") or "shorts") in ("shorts", "shorts_58s"),
     )
 
 
@@ -109,7 +109,7 @@ def _batch_create_project(item: dict[str, Any], script_res: dict[str, Any]) -> d
     vc = dict(item.get("voice_config") or {})
     rec = dict(script_res.get("recommended_settings") or {})
     dur_mode = str(item.get("duration_mode") or "shorts")
-    aspect = str(item.get("aspect_ratio") or rec.get("aspect_ratio") or ("9:16" if dur_mode == "shorts" else "16:9"))
+    aspect = str(item.get("aspect_ratio") or rec.get("aspect_ratio") or ("9:16" if dur_mode in ("shorts", "shorts_58s") else "16:9"))
     ro = dict(item.get("render_options") or {})
     req = YouTubeProjectRequest(
         script=str(script_res.get("script") or ""),
@@ -4453,6 +4453,18 @@ def youtube_auth_disconnect_endpoint():
     return {"connected": False}
 
 
+@app.get("/api/youtube/video/{video_id}/short-status")
+def youtube_video_short_status_endpoint(video_id: str):
+    """Consulta en vivo si YouTube ya clasificó el video subido como Short."""
+    from studio.youtube_publisher import check_youtube_video_short_status
+    try:
+        return check_youtube_video_short_status(video_id)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error verificando estado Short en YouTube: {exc}") from exc
+
+
 @app.post("/api/project/{project_id}/youtube/upload")
 def upload_project_to_youtube_endpoint(project_id: str, req: YouTubeUploadRequest):
     """Sube el video .MP4 renderizado y su miniatura directamente a YouTube (publicar ahora o programar)."""
@@ -4762,7 +4774,7 @@ def add_batch_queue_endpoint(req: BatchQueueAddRequest):
             "topic": t.strip(),
             "category": req.category,
             "duration_mode": req.duration_mode,
-            "aspect_ratio": "9:16" if req.duration_mode == "shorts" else "16:9",
+            "aspect_ratio": "9:16" if req.duration_mode in ("shorts", "shorts_58s") else "16:9",
             "auto_produce": req.auto_produce,
             "voice_config": req.voice_config or {},
             "render_options": req.render_options or {},

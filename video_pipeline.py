@@ -4029,6 +4029,9 @@ def render_project_video(
         vf_filters.append("gradfun=strength=1.1:radius=8")
     if use_ass_subs and ass_path.exists():
         vf_filters.append(f"ass={ass_filename}")
+    # Forzar píxeles cuadrados (SAR 1:1) para que YouTube reconozca exactamente 9:16 o 16:9 nativo
+    vf_filters.append("setsar=1:1")
+    dar_tag = "9:16" if height > width else ("1:1" if height == width else "16:9")
 
     cmd = [
         ffmpeg_exe,
@@ -4066,6 +4069,8 @@ def render_project_video(
             "faster",
             "-pix_fmt",
             "yuv420p",
+            "-aspect",
+            dar_tag,
             "-movflags",
             "+faststart",
             "-af",

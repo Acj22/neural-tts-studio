@@ -324,6 +324,58 @@ class TestYouTubeUploadAndAnalytics(unittest.TestCase):
         self.assertEqual(ins["shorts_stats"]["avg_retention_pct"], 68.5)
         self.assertTrue(ins["analytics_hint"])
 
+    def test_shorts_58s_mode_and_live_short_status_checker(self):
+        from studio.dynamic_topic_service import _resolve_category_and_format
+        from studio.youtube_script_searcher import evaluate_script_heuristics
+        import studio.youtube_publisher as yp
+
+        self.assertEqual(_resolve_category_and_format("datos_mexico", "shorts_58s"), ("datos_mexico", "shorts"))
+
+        short_58_script = (
+            "¿Sabías que tu dedo meñique del pie cambia por completo cómo mantienes el equilibrio al caminar?\n\n"
+            "Aunque parece pequeño, forma parte del trípode de apoyo junto con el talón y la base del dedo gordo.\n\n"
+            "Cada vez que giras o pisas terreno irregular, recibe carga lateral y envía señales inmediatas al cerebro para corregir tu postura.\n\n"
+            "Sin ese apoyo, los tobillos y las rodillas trabajan de más para compensar cada paso en una curva o escalera.\n\n"
+            "¿Alguna vez te habías imaginado que un dedo tan pequeño sostuviera tanta estabilidad en tu cuerpo?"
+        )
+        audit = evaluate_script_heuristics(short_58_script, duration_mode="shorts_58s")
+        self.assertFalse(any("180 palabras" in w for w in audit.get("warnings", [])))
+        self.assertFalse(any("supera ~165" in w for w in audit.get("warnings", [])))
+
+        vp_src = (ROOT_DIR / "video_pipeline.py").read_text(encoding="utf-8")
+        self.assertIn("setsar=1:1", vp_src)
+        self.assertIn('"-aspect"', vp_src)
+
+        fake_yt = MagicMock()
+        fake_yt.videos.return_value.list.return_value.execute.return_value = {
+            "items": [
+                {
+                    "id": "abc12345678",
+                    "status": {"uploadStatus": "processed", "privacyStatus": "public"},
+                    "contentDetails": {"duration": "PT55S"},
+                    "fileDetails": {"videoStreams": [{"widthPixels": 1080, "heightPixels": 1920}]},
+                    "processingDetails": {"processingStatus": "succeeded"},
+                }
+            ]
+        }
+        with (
+            patch.object(yp, "_load_valid_credentials", return_value=MagicMock()),
+            patch("googleapiclient.discovery.build", return_value=fake_yt),
+            patch("requests.head", return_value=MagicMock(status_code=200, headers={})),
+        ):
+            st_ok = yp.check_youtube_video_short_status("abc12345678")
+        self.assertTrue(st_ok["classified_as_short"])
+        self.assertEqual(st_ok["classification_status"], "short")
+
+        with (
+            patch.object(yp, "_load_valid_credentials", return_value=MagicMock()),
+            patch("googleapiclient.discovery.build", return_value=fake_yt),
+            patch("requests.head", return_value=MagicMock(status_code=303, headers={"Location": "https://www.youtube.com/watch?v=abc12345678"})),
+        ):
+            st_vid = yp.check_youtube_video_short_status("abc12345678")
+        self.assertFalse(st_vid["classified_as_short"])
+        self.assertEqual(st_vid["classification_status"], "regular_video")
+
 
 class TestJobQueueAndGeminiHealth(unittest.TestCase):
     def test_health_transitions_and_pause_auto_resume(self):

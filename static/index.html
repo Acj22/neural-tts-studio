@@ -392,6 +392,7 @@
                   onchange="onYTSearchDurationChange()"
                   class="w-full rounded-xl bg-slate-950 border border-amber-500/50 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                 >
+                  <option value="shorts_58s">⚡ Short Rápido ≤ 58 seg (9:16 · Clasificación Inmediata API) ★</option>
                   <option value="shorts" selected>📱 Shorts / TikTok / Reels (70-95 seg · &gt;1 min · 9:16 Vertical) ★</option>
                   <option value="youtube_2_3m">🎬 Video Corto YouTube 2 a 3 Min (16:9 Horizontal) ★</option>
                   <option value="youtube_4_6m">📺 Video Largo YouTube 4 a 6 Min (16:9 · Capítulos)</option>
@@ -667,6 +668,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     <option value="curiosidades">✨ Curiosidades</option>
                   </select>
                   <select id="ytBatchDurationSelect" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100">
+                    <option value="shorts_58s">⚡ Short ≤ 58s (9:16 · API rápida)</option>
                     <option value="shorts" selected>📱 Short (9:16)</option>
                     <option value="youtube_2_3m">🎬 Video 2–3 min (16:9)</option>
                     <option value="youtube_4_6m">🎬 Video 4–6 min (16:9)</option>
@@ -2457,7 +2459,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const headerEl = document.getElementById("ytSuggestedTopicsHeader");
       const durEl = document.getElementById("ytSearchDurationMode");
       if (!headerEl) return;
-      const isShorts = (durEl ? (durEl.value || "shorts") : "shorts") === "shorts";
+      const isShorts = ["shorts", "shorts_58s"].includes(durEl ? (durEl.value || "shorts") : "shorts");
       const baseText = isShorts
         ? "📱 Ideas rápidas explicativas (>1 min · 70-95 seg) — Ideales para Shorts"
         : "🎬 Temas profundos con alto trasfondo — Ideales para Video Largo por capítulos";
@@ -2552,7 +2554,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       if (noticeEl) { noticeEl.classList.add("hidden"); noticeEl.textContent = ""; }
       const cat = catEl.value || "datos_mexico";
       const durMode = durEl ? (durEl.value || "shorts") : "shorts";
-      const isShorts = durMode === "shorts";
+      const isShorts = ["shorts", "shorts_58s"].includes(durMode);
 
       updateYTSuggestedTopicsHeader(0);
       if (queryEl && !queryEl.value.trim()) {
@@ -2945,11 +2947,13 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           }
         }
         if (fmtBadge) {
-          fmtBadge.textContent = data.duration_mode === "shorts"
-            ? "📱 Shorts / TikTok (9:16)"
-            : (data.duration_mode === "youtube_2_3m"
-                ? "🎬 YouTube 2-3 Min (16:9)"
-                : (data.duration_mode === "youtube_8_10m" ? "🎬 YouTube 8-10 Min (16:9)" : "📺 YouTube 4-6 Min (16:9)"));
+          fmtBadge.textContent = data.duration_mode === "shorts_58s"
+            ? "⚡ Short Rápido ≤58s (9:16)"
+            : (data.duration_mode === "shorts"
+                ? "📱 Shorts / TikTok (9:16)"
+                : (data.duration_mode === "youtube_2_3m"
+                    ? "🎬 YouTube 2-3 Min (16:9)"
+                    : (data.duration_mode === "youtube_8_10m" ? "🎬 YouTube 8-10 Min (16:9)" : "📺 YouTube 4-6 Min (16:9)")));
         }
         if (durBadge) {
           durBadge.textContent = `⏱️ ${data.estimated_duration_label || ""}`;
@@ -3259,7 +3263,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (currentProject.youtube_upload && currentProject.youtube_upload.video_url) {
           const uRes = currentProject.youtube_upload;
           const fmtLbl = uRes.format_label || (uRes.is_short ? "📱 YouTube Short" : "🎬 Video de YouTube");
-          upSuccess.innerHTML = `<div class="font-bold">✅ Subido previamente como ${fmtLbl} (${uRes.privacy_status}${uRes.publish_at ? " · Programado: " + uRes.publish_at : ""})</div><div><a href="${uRes.video_url}" target="_blank" class="underline text-amber-300">Ver ${uRes.is_short ? "Short" : "Video"} en YouTube</a> · <a href="${uRes.studio_url}" target="_blank" class="underline text-indigo-300">Editar en YouTube Studio</a></div>`;
+          upSuccess.innerHTML = `<div class="font-bold">✅ Subido previamente como ${fmtLbl} (${uRes.privacy_status}${uRes.publish_at ? " · Programado: " + uRes.publish_at : ""})</div><div class="flex flex-wrap items-center gap-2"><a href="${uRes.video_url}" target="_blank" class="underline text-amber-300">Ver ${uRes.is_short ? "Short" : "Video"} en YouTube</a> · <a href="${uRes.studio_url}" target="_blank" class="underline text-indigo-300">Editar en YouTube Studio</a> ${uRes.video_id ? `<button type="button" onclick="checkYouTubeShortStatus('${uRes.video_id}')" class="px-2 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-white text-[10px] font-bold transition">🔍 Verificar si ya es Short</button>` : ""}</div><div id="ytShortVerifyResult" class="hidden pt-1 text-[11px] text-sky-200"></div>`;
           upSuccess.classList.remove("hidden");
         } else {
           upSuccess.classList.add("hidden");
@@ -4530,7 +4534,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           const fmtLbl = data.format_label || (data.is_short ? "📱 YouTube Short" : "🎬 Video de YouTube");
           const thumbInfo = data.thumbnail_note ? `<div class="text-[11px] opacity-90">🖼️ ${data.thumbnail_note}</div>` : "";
           const clsInfo = data.classification_note ? `<div class="text-[11px] text-slate-300/90">ℹ️ ${data.classification_note}</div>` : "";
-          successBox.innerHTML = `<div class="font-bold">✅ ¡Subido como ${fmtLbl}! (${data.privacy_status}${schedInfo})</div><div><a href="${data.video_url}" target="_blank" class="underline text-amber-300 font-semibold">▶ Ver ${data.is_short ? "Short" : "Video"} en YouTube</a> · <a href="${data.studio_url}" target="_blank" class="underline text-indigo-300 font-semibold">⚙️ Abrir en YouTube Studio</a></div>${thumbInfo}${clsInfo}`;
+          successBox.innerHTML = `<div class="font-bold">✅ ¡Subido como ${fmtLbl}! (${data.privacy_status}${schedInfo})</div><div class="flex flex-wrap items-center gap-2"><a href="${data.video_url}" target="_blank" class="underline text-amber-300 font-semibold">▶ Ver ${data.is_short ? "Short" : "Video"} en YouTube</a> · <a href="${data.studio_url}" target="_blank" class="underline text-indigo-300 font-semibold">⚙️ Abrir en YouTube Studio</a> ${data.video_id ? `<button type="button" onclick="checkYouTubeShortStatus('${data.video_id}')" class="px-2 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-white text-[10px] font-bold transition">🔍 Verificar si ya es Short</button>` : ""}</div>${thumbInfo}${clsInfo}<div id="ytShortVerifyResult" class="hidden pt-1 text-[11px] text-sky-200"></div>`;
           successBox.classList.remove("hidden");
         }
       } catch (err) {
@@ -4566,6 +4570,21 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     setInterval(() => { loadGeminiHealthStatus(); }, 60000);
 
     // ---- Punto 2: Indicador de Salud de Sesión Gemini Pro ----
+    async function checkYouTubeShortStatus(videoId) {
+      const box = document.getElementById("ytShortVerifyResult");
+      if (!box) return;
+      box.classList.remove("hidden");
+      box.textContent = "⏳ Consultando estado real en YouTube...";
+      try {
+        const res = await fetch(`/api/youtube/video/${encodeURIComponent(videoId)}/short-status`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        box.innerHTML = `<strong>${data.status_label || "Estado"}</strong>: ${data.message || ""}`;
+      } catch (err) {
+        box.textContent = "Error verificando estado: " + err.message;
+      }
+    }
+
     async function loadGeminiHealthStatus() {
       const badge = document.getElementById("geminiHealthBadge");
       const pBadge = document.getElementById("geminiPausedJobsBadge");
@@ -4692,7 +4711,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px]">
             <div class="min-w-0 flex-1">
               <div class="font-semibold text-white truncate">${statusIcon[it.status] || "•"} ${it.title || it.topic}</div>
-              <div class="text-[10px] text-slate-400 truncate">${it.duration_mode === "shorts" ? "Short 9:16" : "Video 16:9"} · ${it.message || it.status}</div>
+              <div class="text-[10px] text-slate-400 truncate">${["shorts", "shorts_58s"].includes(it.duration_mode) ? (it.duration_mode === "shorts_58s" ? "Short ≤58s 9:16" : "Short 9:16") : "Video 16:9"} · ${it.message || it.status}</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               ${it.project_id ? `<button type="button" onclick="loadProjectById('${it.project_id}')" class="px-2 py-0.5 rounded bg-indigo-500/30 hover:bg-indigo-500/50 text-indigo-100 text-[10px]">Abrir</button>` : ""}

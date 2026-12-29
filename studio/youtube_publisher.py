@@ -399,11 +399,17 @@ def upload_project_video_to_youtube(
                 f"Advertencia: el video dura {mp4_info['duration_sec']:.1f}s (supera el límite de 3:00 min de Shorts); "
                 "YouTube lo clasificará como video normal."
             )
-        else:
+        elif mp4_info["duration_sec"] > 60.0:
             classification_note = (
                 f"Subido en formato vertical {mp4_info['width']}×{mp4_info['height']} ({mp4_info['duration_sec']:.1f}s) "
-                "con etiqueta #Shorts. Nota: YouTube procesa primero el archivo estándar y puede tardar 1–10 min "
-                "en moverlo automáticamente a la pestaña Shorts (la API oficial no expone un botón manual para Shorts)."
+                "con etiqueta #Shorts. Al durar más de 60s y subirse por API, YouTube suele mostrarlo primero en "
+                "'Videos' y puede tardar 10–30 min tras procesarse en HD en reclasificarlo a Shorts. "
+                "Para clasificación inmediata usa el formato '⚡ Short ≤ 58s'."
+            )
+        else:
+            classification_note = (
+                f"Subido en formato vertical {mp4_info['width']}×{mp4_info['height']} ({mp4_info['duration_sec']:.1f}s, ≤60s) "
+                "con etiqueta #Shorts para clasificación rápida como Short."
             )
     else:
         # Video estándar: quitar #Shorts para evitar clasificación errónea
@@ -486,4 +492,139 @@ def upload_project_video_to_youtube(
         "thumbnail_note": thumb_note,
         "classification_note": classification_note,
         "video_info": mp4_info,
+    }
+
+
+def check_youtube_video_short_status(video_id: str) -> dict[str, Any]:
+    """Consulta en vivo a YouTube Data API v3 y a /shorts/{id} para confirmar si un video ya quedó clasificado como Short."""
+    import requests as _requests
+    from googleapiclient.discovery import build
+    from studio.youtube_analytics import parse_iso8601_duration
+
+    vid = re.sub(r"[^A-Za-z0-9_-]", "", (video_id or "").strip())
+    if not vid:
+        raise ValueError("ID de video de YouTube inválido.")
+
+    creds = _load_valid_credentials()
+    if not creds:
+        raise PermissionError("Conecta tu canal de YouTube primero para verificar el estado del video.")
+
+    shorts_url = f"https://www.youtube.com/shorts/{vid}"
+    watch_url = f"https://www.youtube.com/watch?v={vid}"
+    studio_url = f"https://studio.youtube.com/video/{vid}/edit"
+
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    resp = youtube.videos().list(
+        part="snippet,status,contentDetails,fileDetails,processingDetails",
+        id=vid,
+    ).execute()
+    items = resp.get("items") or []
+    if not items:
+        return {
+            "exists": False,
+            "video_id": vid,
+            "classified_as_short": False,
+            "classification_status": "not_found",
+            "status_label": "❓ No encontrado",
+            "message": "El video no existe en tu canal (puede haberse eliminado o pertenece a otra cuenta).",
+            "shorts_url": shorts_url,
+            "watch_url": watch_url,
+            "studio_url": studio_url,
+        }
+
+    item = items[0]
+    status_d = item.get("status") or {}
+    cd_d = item.get("contentDetails") or {}
+    fd_d = item.get("fileDetails") or {}
+    pd_d = item.get("processingDetails") or {}
+    vs = ((fd_d.get("videoStreams") or [{}])[0]) or {}
+
+    upload_status = str(status_d.get("uploadStatus") or "")
+    processing_status = str(pd_d.get("processingStatus") or "")
+    privacy_status = str(status_d.get("privacyStatus") or "")
+    duration_sec = parse_iso8601_duration(str(cd_d.get("duration") or ""))
+    width = int(vs.get("widthPixels") or 0)
+    height = int(vs.get("heightPixels") or 0)
+    is_vertical = height > width if (width and height) else False
+
+    head_code = 0
+    location = ""
+    try:
+        hr = _requests.head(
+            shorts_url,
+            allow_redirects=False,
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+        )
+        head_code = int(hr.status_code)
+        location = str(hr.headers.get("Location") or "")
+    except Exception:
+        head_code = 0
+
+    classified_as_short = False
+    if head_code == 200:
+        classified_as_short = True
+        cls_status = "short"
+        status_label = "✅ Confirmado como Short"
+        message = (
+            f"YouTube ya sirve este video directamente en la pestaña Shorts "
+            f"({width}×{height}, {duration_sec:.0f}s, {privacy_status})."
+        )
+    elif privacy_status == "private":
+        cls_status = "private_or_processing"
+        status_label = "🔒 Privado / en revisión"
+        extra_dur = (
+            " Como dura más de 60s y está en Privado, YouTube a menudo no actualiza la URL pública /shorts/ hasta que termina el procesado o se publica."
+            if duration_sec > 60.0
+            else " Al estar en Privado, YouTube puede ocultar temporalmente la verificación pública /shorts/."
+        )
+        message = (
+            f"Estado en API: upload={upload_status}, processing={processing_status}, "
+            f"stream={width}×{height}, {duration_sec:.0f}s.{extra_dur}"
+        )
+    elif upload_status != "processed" or processing_status == "processing":
+        cls_status = "processing"
+        status_label = "⏳ Procesando en YouTube"
+        message = (
+            f"YouTube aún está procesando el archivo ({upload_status} / {processing_status}). "
+            "Vuelve a verificar en unos minutos."
+        )
+    elif head_code in (301, 302, 303) and "/watch" in location:
+        cls_status = "regular_video"
+        status_label = "🎬 Clasificado como Video normal"
+        message = (
+            f"YouTube redirigió /shorts/{vid} → /watch (stream {width}×{height}, {duration_sec:.0f}s). "
+            + (
+                "Si dura entre 61 y 180s, puede tardar un poco más en reclasificarse; para clasificación inmediata usa '⚡ Short ≤ 58s'."
+                if (is_vertical and duration_sec > 60.0 and duration_sec <= 180.0)
+                else "Revisa relación de aspecto 9:16 y duración ≤180s."
+            )
+        )
+    else:
+        cls_status = "unknown"
+        status_label = "ℹ️ Estado por confirmar"
+        message = (
+            f"upload={upload_status}, processing={processing_status}, privacy={privacy_status}, "
+            f"stream={width}×{height}, {duration_sec:.0f}s, HTTP /shorts={head_code}."
+        )
+
+    return {
+        "exists": True,
+        "video_id": vid,
+        "upload_status": upload_status,
+        "processing_status": processing_status,
+        "privacy_status": privacy_status,
+        "duration_sec": round(duration_sec, 1),
+        "width": width,
+        "height": height,
+        "is_vertical": is_vertical,
+        "shorts_url_status_code": head_code,
+        "redirect_location": location,
+        "classified_as_short": classified_as_short,
+        "classification_status": cls_status,
+        "status_label": status_label,
+        "message": message,
+        "shorts_url": shorts_url,
+        "watch_url": watch_url,
+        "studio_url": studio_url,
     }

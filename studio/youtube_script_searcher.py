@@ -646,7 +646,15 @@ def _build_canal_system_prompt(
         else "\nResponde ÚNICAMENTE con el texto narrado listo para locutar (sin JSON, sin títulos, ni encabezados)."
     )
     hook_meta = HOOK_STYLE_PRESETS.get(hook_style or "auto", HOOK_STYLE_PRESETS["auto"])
-    if duration_mode == "shorts":
+    if duration_mode == "shorts_58s":
+        structure_rule = (
+            "ESTRUCTURA PARA SHORT RÁPIDO ≤58 SEG (45–56 SEG · CLASIFICACIÓN INMEDIATA YOUTUBE API):\n"
+            "- Gancho inmediato (0-3s, máximo 16 palabras, sin saludos ni rodeos).\n"
+            "- Qué es y por qué sorprende en lenguaje directo y visual.\n"
+            "- Explicación clara del POR QUÉ y el CÓMO en 2–3 párrafos breves (cero relleno).\n"
+            "- Cierre ágil que conecte con el inicio o cierre con pregunta breve (5 a 6 párrafos cortos separados por \\n\\n).\n"
+        )
+    elif duration_mode == "shorts":
         structure_rule = (
             "ESTRUCTURA PARA SHORT EXPLICATIVO (>1 MINUTO · 70–95 SEG):\n"
             "- Gancho inmediato (0-3s, máximo 18 palabras, sin saludos ni introducciones genéricas).\n"
@@ -1060,7 +1068,13 @@ def _generate_complete_script_package_with_ai(
             "evolutivo, geográfico o histórico real para explicar a fondo qué es, cómo funciona, por qué ocurre y qué lo hace fascinante."
         )
 
-    if duration_mode == "shorts":
+    if duration_mode == "shorts_58s":
+        dur_spec = (
+            "FORMATO SHORT RÁPIDO ≤58 SEG (45 a 56 segundos de voz -> ENTRE 115 Y 145 PALABRAS en total, "
+            "NUNCA superes 155 palabras para garantizar duración menor a 58 segundos en YouTube API; 5 a 6 párrafos cortos)."
+        )
+        min_words, max_words = 95, 155
+    elif duration_mode == "shorts":
         dur_spec = (
             "FORMATO SHORTS / REELS EXPLICATIVO (>1 MINUTO: 70 a 95 segundos de voz -> ENTRE 215 Y 265 PALABRAS en total, "
             "distribuidas en 7 a 9 párrafos claros y muy explicativos siguiendo los 6 beats)."
@@ -1087,7 +1101,7 @@ def _generate_complete_script_package_with_ai(
 
     loop_instruction = (
         "- CIERRE CON BUCLE REAL: La última frase del último párrafo debe enlazar gramaticalmente con el inicio del guion para generar repeticiones naturales (sin despedidas)."
-        if (duration_mode == "shorts" and seamless_loop)
+        if (duration_mode in ("shorts", "shorts_58s") and seamless_loop)
         else "- CIERRE MEMORABLE: Termina con una reflexión sorprendente sobre lo descubierto y una pregunta breve y natural para comentarios."
     )
 
@@ -1175,20 +1189,21 @@ def _generate_complete_script_package_with_ai(
 
     script_clean = _clean_script_text(str(parsed.get("script") or ""))
     wc = len(script_clean.split())
-    if duration_mode == "shorts" and 70 <= wc < min_words:
+    is_any_short = duration_mode in ("shorts", "shorts_58s")
+    if is_any_short and 70 <= wc < min_words:
         script_clean, eng_exp = _expand_script_if_short(
             script_clean,
             query_topic,
             category_meta,
-            min_words + 20,
+            min_words + (10 if duration_mode == "shorts_58s" else 20),
             wiki_context,
             hook_style=resolved_hook,
-            duration_mode="shorts",
+            duration_mode=duration_mode,
         )
         if eng_exp != "none":
             engines_used.append(eng_exp)
         wc = len(script_clean.split())
-    elif duration_mode != "shorts" and 150 <= wc < min_words:
+    elif (not is_any_short) and 150 <= wc < min_words:
         script_clean, eng_exp = _expand_script_if_short(
             script_clean,
             query_topic,
@@ -1202,11 +1217,11 @@ def _generate_complete_script_package_with_ai(
             engines_used.append(eng_exp)
         wc = len(script_clean.split())
 
-    if wc < 70 or (duration_mode != "shorts" and wc < 220):
+    if wc < 70 or ((not is_any_short) and wc < 220):
         return None
 
     # En Shorts excedidos, compactar con IA conservando inicio y cierre en vez de cortar el final
-    if duration_mode == "shorts" and wc > max_words:
+    if is_any_short and wc > max_words:
         script_clean, eng_cmp = _compact_short_script_preserving_ending(
             script_clean,
             query_topic=query_topic,
@@ -1244,8 +1259,11 @@ def _build_verified_fallback_script(
         )
 
     limit = (
-        6 if duration_mode == "shorts"
-        else (9 if duration_mode == "youtube_2_3m" else (16 if duration_mode == "youtube_8_10m" else 12))
+        4 if duration_mode == "shorts_58s"
+        else (
+            6 if duration_mode == "shorts"
+            else (9 if duration_mode == "youtube_2_3m" else (16 if duration_mode == "youtube_8_10m" else 12))
+        )
     )
     chosen = facts[:limit]
     chosen.append("¿Ya conocías este dato real o qué otro tema te gustaría que expliquemos en el próximo video?")
@@ -1368,8 +1386,9 @@ def evaluate_script_heuristics(
         warnings.append("Contiene frases de relleno o introducciones genéricas prohibidas por HistorIAndo.")
 
     art_hits = _ARTIFICIAL_TRANSITIONS_RE.findall(script_text or "")
-    if art_hits and (duration_mode == "shorts" or len(art_hits) >= 2):
-        penalty = min(22, len(art_hits) * (10 if duration_mode == "shorts" else 6))
+    is_short_heur = duration_mode in ("shorts", "shorts_58s")
+    if art_hits and (is_short_heur or len(art_hits) >= 2):
+        penalty = min(22, len(art_hits) * (10 if is_short_heur else 6))
         coherence_score -= penalty
         pacing_score = max(35, min(99, 92 - min(12, len(art_hits) * 4)))
         warnings.append(
@@ -1386,15 +1405,27 @@ def evaluate_script_heuristics(
     if avg_sw > 26 or long_sents >= 2:
         pacing_score -= min(24, long_sents * 7)
         warnings.append("Hay oraciones demasiado largas (>34 palabras) que cansan la narración.")
-    if len(paras) < 6 and duration_mode == "shorts":
-        pacing_score -= 10
-        warnings.append("Pocas transiciones visuales para Short >1 min; divide en 7–9 bloques explicativos.")
-    if duration_mode == "shorts" and len((script_text or "").split()) < 180:
-        pacing_score -= 12
-        warnings.append("El Short tiene menos de 180 palabras y puede durar menos de 1 minuto; profundiza la explicación.")
+    wc_heur = len((script_text or "").split())
+    if duration_mode == "shorts_58s":
+        if len(paras) < 4:
+            pacing_score -= 10
+            warnings.append("Pocas transiciones visuales para Short ≤58s; divide en 5–6 bloques breves.")
+        if wc_heur > 165:
+            pacing_score -= 14
+            warnings.append("El Short ≤58s supera ~165 palabras y podría pasar de 60 segundos; recorta un poco para clasificación inmediata.")
+        elif wc_heur < 90:
+            pacing_score -= 10
+            warnings.append("El Short ≤58s tiene menos de 90 palabras; añade un dato concreto extra.")
+    else:
+        if len(paras) < 6 and duration_mode == "shorts":
+            pacing_score -= 10
+            warnings.append("Pocas transiciones visuales para Short >1 min; divide en 7–9 bloques explicativos.")
+        if duration_mode == "shorts" and wc_heur < 180:
+            pacing_score -= 12
+            warnings.append("El Short tiene menos de 180 palabras y puede durar menos de 1 minuto; profundiza la explicación.")
 
     # Checar cierre en bucle en Shorts
-    if duration_mode == "shorts" and seamless_loop and len(paras) >= 3:
+    if is_short_heur and seamless_loop and len(paras) >= 3:
         last_p = paras[-1].lower()
         if any(bye in last_p for bye in ("suscríbete", "nos vemos", "hasta la próxima")):
             pacing_score -= 12
@@ -1452,7 +1483,12 @@ def polish_youtube_script(
         }
 
     in_wc = len(clean_input.split())
-    if duration_mode == "shorts":
+    if duration_mode == "shorts_58s":
+        length_rule = (
+            "Mantén una extensión compacta para Short ≤58 segundos: ENTRE 115 y 145 palabras "
+            "(5 a 6 párrafos breves). NUNCA superes 155 palabras."
+        )
+    elif duration_mode == "shorts":
         length_rule = (
             "Conserva o enriquece una extensión explicativa superior a 1 minuto: ENTRE 215 y 265 palabras "
             "(7 a 9 párrafos ágiles y bien explicados), profundizando el cómo y el por qué con analogías reales sin relleno."
@@ -1467,7 +1503,7 @@ def polish_youtube_script(
 
     loop_note = (
         "En Shorts con bucle activo, asegúrate de que la última oración conecte fluidamente con la primera sin saludos ni despedidas."
-        if (duration_mode == "shorts" and seamless_loop)
+        if (duration_mode in ("shorts", "shorts_58s") and seamless_loop)
         else "Asegura un cierre memorable con reflexión impactante o pregunta natural para comentarios."
     )
 
@@ -1532,9 +1568,13 @@ def polish_youtube_script(
         polished_clean = _clean_script_text(str(parsed.get("polished_script") or ""))
         p_wc = len(polished_clean.split())
         # Evitar aceptar una respuesta truncada respecto al guion original (>1 min en Shorts)
-        min_acceptable = 150 if duration_mode == "shorts" else max(180, int(in_wc * 0.65))
+        min_acceptable = (
+            90 if duration_mode == "shorts_58s"
+            else (150 if duration_mode == "shorts" else max(180, int(in_wc * 0.65)))
+        )
         if p_wc >= min_acceptable:
-            if duration_mode == "shorts" and p_wc > 305:
+            max_cap = 160 if duration_mode == "shorts_58s" else 305
+            if duration_mode in ("shorts", "shorts_58s") and p_wc > max_cap:
                 polished_clean, _ = _compact_short_script_preserving_ending(
                     polished_clean,
                     query_topic=topic or clean_input[:80],
@@ -1713,7 +1753,7 @@ def search_and_generate_youtube_script(
     cat_meta = YOUTUBE_SEARCH_CATEGORIES[cat_key]
     resolved_hook = _resolve_hook_style(hook_style, cat_key)
 
-    if duration_mode in ("shorts", "youtube_2_3m", "youtube_4_6m", "youtube_8_10m"):
+    if duration_mode in ("shorts", "shorts_58s", "youtube_2_3m", "youtube_4_6m", "youtube_8_10m"):
         dur_mode = duration_mode
     else:
         dur_mode = "shorts"
@@ -1721,7 +1761,7 @@ def search_and_generate_youtube_script(
     clean_query = (query or "").strip()
     if not clean_query:
         pool_cat = DEEP_TOPICS_POOL.get(cat_key, {})
-        if dur_mode == "shorts":
+        if dur_mode in ("shorts", "shorts_58s"):
             mode_pool = pool_cat.get("short_topics") or cat_meta["suggested_topics"]
         else:
             mode_pool = pool_cat.get("long_topics") or cat_meta["suggested_topics"]
@@ -1730,7 +1770,7 @@ def search_and_generate_youtube_script(
     topic_fit = classify_topic_format_fit(clean_query, cat_key)
     depth_fit_note = ""
     editorial_angle_hint = ""
-    if dur_mode == "shorts" and topic_fit == "long":
+    if dur_mode in ("shorts", "shorts_58s") and topic_fit == "long":
         depth_fit_note = (
             "💡 Este tema tiene mucho trasfondo (ideal para Video Largo). "
             "Para que brille en Short, el guion se enfocó en su ángulo más impactante."
@@ -1875,12 +1915,12 @@ def search_and_generate_youtube_script(
     secs = est_seconds % 60
     duration_label = (
         f"{mins}:{secs:02d} min aprox. ({word_count} palabras)"
-        if (dur_mode != "shorts" or est_seconds >= 60)
+        if (dur_mode not in ("shorts", "shorts_58s") or est_seconds >= 60)
         else f"{est_seconds} seg aprox. ({word_count} palabras)"
     )
 
     hashtags = list(cat_meta.get("default_hashtags", ["#Curiosidades", "#SabiasQue"]))
-    if dur_mode == "shorts" and "#Shorts" not in hashtags:
+    if dur_mode in ("shorts", "shorts_58s") and "#Shorts" not in hashtags:
         hashtags.append("#Shorts")
 
     if not pinned_comment:
@@ -1895,7 +1935,7 @@ def search_and_generate_youtube_script(
 
     sources = [{"title": f"{a['title']} (Wikipedia)", "url": a["url"]} for a in wiki_articles]
 
-    is_short = dur_mode == "shorts"
+    is_short = dur_mode in ("shorts", "shorts_58s")
     return {
         "category": cat_key,
         "category_name": cat_meta["name"],

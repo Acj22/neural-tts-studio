@@ -603,7 +603,7 @@ def _resolve_category_and_format(category: Optional[str], duration_mode: Optiona
     }
     resolved_cat = alias_map.get(category or "", category or "")
     dur_norm = (duration_mode or "").strip().lower()
-    if dur_norm == "shorts":
+    if dur_norm in ("shorts", "shorts_58s"):
         target_fmt = "shorts"
     elif dur_norm in ("youtube_2_3m", "youtube_4_6m", "youtube_8_10m", "long"):
         target_fmt = "long"
