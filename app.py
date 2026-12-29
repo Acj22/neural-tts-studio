@@ -4956,6 +4956,152 @@ def upload_project_to_tiktok_endpoint(project_id: str, req: TikTokUploadRequest)
         raise HTTPException(status_code=500, detail=f"Error subiendo a TikTok: {exc}") from exc
 
 
+class PublishAllPlatformsRequest(BaseModel):
+    youtube: bool = True
+    facebook: bool = True
+    tiktok: bool = True
+    title: str = Field("", max_length=255)
+    description: str = Field("", max_length=5000)
+    tags: list[str] = Field(default_factory=list)
+    category_id: str = "27"
+    yt_privacy_status: str = "private"
+    yt_publish_at: Optional[str] = None
+    yt_upload_thumbnail: bool = True
+    yt_made_for_kids: bool = False
+    fb_title: str = ""
+    fb_description: str = ""
+    fb_publish_at: Optional[str] = None
+    tt_title: str = ""
+    tt_mode: str = "public"
+    tz_offset_minutes: int = 0
+
+
+@app.post("/api/project/{project_id}/publish-all")
+def publish_project_all_platforms_endpoint(project_id: str, req: PublishAllPlatformsRequest):
+    """Sube el video .MP4 en paralelo a YouTube, Facebook Page y TikTok con aislamiento de errores por plataforma."""
+    from concurrent.futures import ThreadPoolExecutor
+    from studio.social_publishers import (
+        build_short_tiktok_caption,
+        upload_video_to_facebook,
+        upload_video_to_tiktok,
+    )
+    from studio.youtube_publisher import upload_project_video_to_youtube
+
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    video_path = proj_dir / "video_youtube.mp4"
+    if not video_path.exists():
+        raise HTTPException(status_code=400, detail="Primero renderiza el video (.MP4) antes de subirlo.")
+
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    base_title = (req.title or str(meta.get("title") or "HistorIAndo")).strip()
+    base_desc = (req.description or str(meta.get("seo_description") or "")).strip()
+    base_tags = list(req.tags or meta.get("hashtags") or [])
+    is_short = (
+        meta.get("aspect_ratio") == "9:16"
+        and float(meta.get("total_duration_sec") or 0.0) <= 180.0
+    )
+
+    thumb_path: Optional[Path] = None
+    if req.yt_upload_thumbnail and not is_short:
+        for cname in ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png", "portada_short_1080x1920.png"):
+            cp = proj_dir / cname
+            if cp.exists() and cp.stat().st_size > 1024:
+                thumb_path = cp
+                break
+
+    def _run_youtube() -> dict[str, Any]:
+        res = upload_project_video_to_youtube(
+            video_path=video_path,
+            title=base_title[:100],
+            description=base_desc,
+            tags=base_tags,
+            category_id=req.category_id,
+            privacy_status=req.yt_privacy_status,
+            publish_at=req.yt_publish_at,
+            tz_offset_minutes=req.tz_offset_minutes,
+            made_for_kids=req.yt_made_for_kids,
+            thumbnail_path=thumb_path,
+            is_short=is_short,
+        )
+        try:
+            from studio.topic_history import record_created_topic
+            record_created_topic(
+                title=base_title,
+                format_type="shorts" if res.get("is_short") else "long",
+                source="youtube",
+                project_id=project_id,
+            )
+        except Exception:
+            pass
+        return res
+
+    def _run_facebook() -> dict[str, Any]:
+        fb_t = (req.fb_title or re.sub(r"\s*#shorts?\b", "", base_title, flags=re.IGNORECASE)).strip()
+        fb_d = (req.fb_description or re.sub(r"\s*#shorts?\b", "", base_desc, flags=re.IGNORECASE)).strip()
+        return upload_video_to_facebook(
+            video_path=video_path,
+            title=fb_t[:255] or "HistorIAndo",
+            description=fb_d,
+            publish_at=req.fb_publish_at,
+            tz_offset_minutes=req.tz_offset_minutes,
+        )
+
+    def _run_tiktok() -> dict[str, Any]:
+        tt_cap = (req.tt_title or "").strip()
+        if not tt_cap or "#" not in tt_cap:
+            tt_cap = build_short_tiktok_caption(
+                title=tt_cap or base_title,
+                seo_description=base_desc,
+                hashtags=base_tags,
+            )
+        return upload_video_to_tiktok(video_path=video_path, title=tt_cap, mode=req.tt_mode)
+
+    results: dict[str, dict[str, Any]] = {}
+    tasks: dict[str, Any] = {}
+    enabled_map = {
+        "youtube": (bool(req.youtube), _run_youtube),
+        "facebook": (bool(req.facebook), _run_facebook),
+        "tiktok": (bool(req.tiktok), _run_tiktok),
+    }
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for plat, (enabled, fn) in enabled_map.items():
+            if not enabled:
+                results[plat] = {"ok": False, "skipped": True, "error": "Omitida"}
+            else:
+                tasks[plat] = pool.submit(fn)
+        for plat, fut in tasks.items():
+            try:
+                data = fut.result()
+                results[plat] = {"ok": True, "skipped": False, "data": data}
+            except Exception as exc:
+                results[plat] = {"ok": False, "skipped": False, "error": str(exc)}
+
+    with _get_project_meta_lock(project_id):
+        fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if results.get("youtube", {}).get("ok"):
+            fresh_meta["youtube_upload"] = results["youtube"]["data"]
+        social = dict(fresh_meta.get("social_uploads") or {})
+        if results.get("facebook", {}).get("ok"):
+            social["facebook"] = results["facebook"]["data"]
+        if results.get("tiktok", {}).get("ok"):
+            social["tiktok"] = results["tiktok"]["data"]
+        if social:
+            fresh_meta["social_uploads"] = social
+        meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    succeeded = sum(1 for r in results.values() if r.get("ok"))
+    failed = sum(1 for r in results.values() if (not r.get("ok") and not r.get("skipped")))
+    skipped = sum(1 for r in results.values() if r.get("skipped"))
+    return {
+        "summary": {"succeeded": succeeded, "failed": failed, "skipped": skipped},
+        "results": results,
+    }
+
+
 @app.get("/")
 def serve_index():
     return FileResponse(

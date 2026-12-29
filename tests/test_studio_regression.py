@@ -604,6 +604,63 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
                 self.assertEqual(tt_inbox_fb["caption_used"], cap)
                 self.assertIn("Bandeja de TikTok", tt_inbox_fb["status_label"])
 
+    def test_publish_all_three_platforms_and_partial_failure_isolation(self):
+        import app as app_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            proj_dir = Path(td) / "yt_test_all"
+            proj_dir.mkdir(parents=True)
+            (proj_dir / "video_youtube.mp4").write_bytes(b"\x00" * 1024)
+            (proj_dir / "project.json").write_text(
+                json.dumps(
+                    {
+                        "project_id": "yt_test_all",
+                        "title": "Dato real de México",
+                        "seo_description": "Descripción base #Mexico",
+                        "hashtags": ["Mexico", "Ciencia"],
+                        "aspect_ratio": "9:16",
+                        "total_duration_sec": 55.0,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            req = app_mod.PublishAllPlatformsRequest(
+                youtube=True,
+                facebook=True,
+                tiktok=True,
+                title="Dato real de México",
+                description="Desc",
+                tags=["Mexico"],
+            )
+            with (
+                patch.object(app_mod, "PROJECTS_DIR", Path(td)),
+                patch("studio.youtube_publisher.upload_project_video_to_youtube", return_value={"video_id": "yt1", "is_short": True, "video_url": "https://youtube.com/shorts/yt1", "studio_url": "https://studio.youtube.com/video/yt1/edit"}),
+                patch("studio.social_publishers.upload_video_to_facebook", return_value={"video_id": "fb1", "is_reel": True, "post_url": "https://facebook.com/reel/fb1"}),
+                patch("studio.social_publishers.upload_video_to_tiktok", return_value={"publish_id": "tt1", "mode": "inbox", "status_label": "Inbox", "caption_used": "Dato real de México #Mexico #HistorIAndo"}),
+                patch("studio.topic_history.record_created_topic"),
+            ):
+                out = app_mod.publish_project_all_platforms_endpoint("yt_test_all", req)
+            self.assertEqual(out["summary"], {"succeeded": 3, "failed": 0, "skipped": 0})
+            self.assertTrue(out["results"]["youtube"]["ok"])
+            self.assertTrue(out["results"]["facebook"]["ok"])
+            self.assertTrue(out["results"]["tiktok"]["ok"])
+
+            # Si Facebook falla, YouTube y TikTok deben seguir completándose con éxito
+            with (
+                patch.object(app_mod, "PROJECTS_DIR", Path(td)),
+                patch("studio.youtube_publisher.upload_project_video_to_youtube", return_value={"video_id": "yt2", "is_short": True}),
+                patch("studio.social_publishers.upload_video_to_facebook", side_effect=RuntimeError("Token FB expirado")),
+                patch("studio.social_publishers.upload_video_to_tiktok", return_value={"publish_id": "tt2", "mode": "inbox"}),
+                patch("studio.topic_history.record_created_topic"),
+            ):
+                out2 = app_mod.publish_project_all_platforms_endpoint("yt_test_all", req)
+            self.assertEqual(out2["summary"], {"succeeded": 2, "failed": 1, "skipped": 0})
+            self.assertTrue(out2["results"]["youtube"]["ok"])
+            self.assertFalse(out2["results"]["facebook"]["ok"])
+            self.assertIn("Token FB expirado", out2["results"]["facebook"]["error"])
+            self.assertTrue(out2["results"]["tiktok"]["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

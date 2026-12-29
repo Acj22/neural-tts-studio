@@ -1467,12 +1467,18 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span class="text-[11px] text-slate-400">Al programar, YouTube lo guarda privado y lo publica automáticamente a la hora elegida.</span>
-                  <button type="button" id="btnUploadToYouTube" onclick="uploadCurrentProjectToYouTube()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-110 text-white font-bold text-xs shadow-md transition">
-                    🚀 Subir a YouTube
-                  </button>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="btnUploadToYouTube" onclick="uploadCurrentProjectToYouTube()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-110 text-white font-bold text-xs shadow-md transition">
+                      🚀 Subir a YouTube
+                    </button>
+                    <button type="button" id="btnPublishAll3" onclick="publishCurrentProjectToAllPlatforms()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 via-blue-600 to-fuchsia-600 hover:brightness-110 text-white font-bold text-xs shadow-lg transition" title="Sube en paralelo a YouTube, Facebook Page y TikTok usando la configuración actual de cada panel">
+                      🌐 Subir en las 3 Plataformas
+                    </button>
+                  </div>
                 </div>
 
                 <div id="ytUploadSuccessBox" class="hidden p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-200 space-y-1"></div>
+                <div id="publishAllResultBox" class="hidden p-3 rounded-xl bg-slate-900/95 border border-indigo-500/45 text-xs space-y-2"></div>
               </div>
 
               <!-- 📘 Facebook Page & 🎵 TikTok Direct Upload Panels (Punto 5) -->
@@ -4889,6 +4895,126 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         alert("Error subiendo a TikTok: " + err.message);
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = "🚀 Subir a TikTok"; }
+      }
+    }
+
+    async function publishCurrentProjectToAllPlatforms() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnPublishAll3");
+      const box = document.getElementById("publishAllResultBox");
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
+
+      const title = (document.getElementById("ytUploadTitleInput")?.value || currentProject.title || "HistorIAndo").trim();
+      const description = (document.getElementById("ytUploadDescInput")?.value || currentProject.seo_description || "").trim();
+      const rawTags = (document.getElementById("ytUploadTagsInput")?.value || "").trim();
+      const tags = rawTags ? rawTags.split(",").map(s => s.trim()).filter(Boolean) : (currentProject.hashtags || []);
+      const categoryId = document.getElementById("ytUploadCategorySelect")?.value || "27";
+      const ytMode = document.getElementById("ytUploadModeSelect")?.value || "private";
+      const ytPublishAt = ytMode === "schedule" ? (document.getElementById("ytUploadPublishAt")?.value || "").trim() : "";
+      if (ytMode === "schedule" && !ytPublishAt) {
+        alert("Para programar YouTube, elige la fecha y hora antes de subir en las 3 plataformas.");
+        return;
+      }
+      const uploadThumb = document.getElementById("ytUploadThumbChk")?.checked ?? true;
+      const madeForKids = document.getElementById("ytUploadKidsChk")?.checked ?? false;
+
+      const fbTitle = (document.getElementById("fbUploadTitleInput")?.value || title).trim();
+      const fbDesc = (document.getElementById("fbUploadDescInput")?.value || description).trim();
+      const fbPublishAt = (document.getElementById("fbScheduleInput")?.value || "").trim() || null;
+
+      const ttTitle = (document.getElementById("ttUploadTitleInput")?.value || buildShortTikTokCaptionJS(currentProject)).trim();
+      const ttMode = document.getElementById("ttUploadModeSelect")?.value || "public";
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Subiendo a YT + FB + TikTok...";
+      }
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = `<div class="text-indigo-200 font-semibold animate-pulse">⏳ Subiendo en paralelo a YouTube, Facebook y TikTok...</div>`;
+      }
+
+      try {
+        const res = await fetch(`/api/project/${encodeURIComponent(currentProject.project_id)}/publish-all`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            youtube: true,
+            facebook: true,
+            tiktok: true,
+            title,
+            description,
+            tags,
+            category_id: categoryId,
+            yt_privacy_status: ytMode === "schedule" ? "private" : ytMode,
+            yt_publish_at: ytPublishAt || null,
+            yt_upload_thumbnail: uploadThumb,
+            yt_made_for_kids: madeForKids,
+            fb_title: fbTitle,
+            fb_description: fbDesc,
+            fb_publish_at: fbPublishAt,
+            tt_title: ttTitle,
+            tt_mode: ttMode,
+            tz_offset_minutes: new Date().getTimezoneOffset()
+          })
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(payload, res.status));
+        const r = payload.results || {};
+        const sum = payload.summary || {};
+
+        let html = `<div class="font-bold text-white">🌐 Resultado de subida múltiple: ${sum.succeeded || 0}/3 exitosas${sum.failed ? ` · ${sum.failed} con error` : ""}</div>`;
+
+        // YouTube
+        if (r.youtube && r.youtube.ok) {
+          const yd = r.youtube.data;
+          currentProject.youtube_upload = yd;
+          html += `<div class="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
+            <strong>✅ YouTube (${yd.format_label || (yd.is_short ? "Short" : "Video")}):</strong>
+            <a href="${yd.video_url}" target="_blank" class="underline text-amber-300 ml-1">Ver</a> ·
+            <a href="${yd.studio_url}" target="_blank" class="underline text-indigo-300">Studio</a>
+            ${yd.video_id ? `<button type="button" onclick="checkYouTubeShortStatus('${yd.video_id}')" class="ml-2 px-2 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-white text-[10px] font-bold">🔍 Verificar Short</button>` : ""}
+          </div>`;
+        } else if (r.youtube && !r.youtube.skipped) {
+          html += `<div class="p-2 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-200"><strong>❌ YouTube:</strong> ${r.youtube.error}</div>`;
+        }
+
+        // Facebook
+        if (r.facebook && r.facebook.ok) {
+          const fd = r.facebook.data;
+          html += `<div class="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
+            <strong>✅ Facebook (${fd.format_label || "Video"}):</strong>
+            ${fd.post_url ? `<a href="${fd.post_url}" target="_blank" class="underline text-blue-300 ml-1">Ver publicación</a>` : "Subido correctamente"}
+          </div>`;
+        } else if (r.facebook && !r.facebook.skipped) {
+          html += `<div class="p-2 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-200"><strong>❌ Facebook:</strong> ${r.facebook.error}</div>`;
+        }
+
+        // TikTok
+        if (r.tiktok && r.tiktok.ok) {
+          const td = r.tiktok.data;
+          const cap = String(td.caption_used || ttTitle || "").trim();
+          window._lastTikTokCaption = cap;
+          html += `<div class="p-2 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
+            <strong>✅ TikTok:</strong> ${td.status_label || "Subido"}
+            ${cap ? `<button type="button" onclick="copyLastTikTokCaption(this)" class="ml-2 px-2 py-0.5 rounded bg-fuchsia-600/80 hover:bg-fuchsia-500 text-white text-[10px] font-bold">📋 Copiar descripción</button>` : ""}
+            <div class="text-[10px] text-slate-300 mt-0.5">${td.note || ""}</div>
+          </div>`;
+        } else if (r.tiktok && !r.tiktok.skipped) {
+          html += `<div class="p-2 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-200"><strong>❌ TikTok:</strong> ${r.tiktok.error}</div>`;
+        }
+
+        if (box) box.innerHTML = html;
+      } catch (err) {
+        if (box) {
+          box.innerHTML = `<div class="text-rose-300 font-semibold">❌ Error: ${err.message}</div>`;
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🌐 Subir en las 3 Plataformas";
+        }
       }
     }
 
