@@ -4877,13 +4877,33 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
         if (box) {
-          box.innerHTML = `✅ <strong>${data.status_label}</strong><br/><span class="text-slate-300">${data.note || ""}</span>`;
+          const cap = String(data.caption_used || "").trim();
+          window._lastTikTokCaption = cap;
+          const copyBtnHtml = cap
+            ? `<div class="pt-1.5"><button type="button" onclick="copyLastTikTokCaption(this)" class="px-2.5 py-1 rounded bg-fuchsia-600/80 hover:bg-fuchsia-500 text-white text-[10px] font-bold transition">📋 Copiar descripción y #hashtags</button></div>`
+            : "";
+          box.innerHTML = `✅ <strong>${data.status_label}</strong><br/><span class="text-slate-300">${data.note || ""}</span>${copyBtnHtml}`;
           box.classList.remove("hidden");
         }
       } catch (err) {
         alert("Error subiendo a TikTok: " + err.message);
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = "🚀 Subir a TikTok"; }
+      }
+    }
+
+    async function copyLastTikTokCaption(btnEl) {
+      const txt = window._lastTikTokCaption || document.getElementById("ttUploadTitleInput")?.value || "";
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        if (btnEl) {
+          const orig = btnEl.textContent;
+          btnEl.textContent = "✅ ¡Descripción copiada!";
+          setTimeout(() => { btnEl.textContent = orig; }, 1800);
+        }
+      } catch (e) {
+        prompt("Copia tu descripción y hashtags:", txt);
       }
     }
 

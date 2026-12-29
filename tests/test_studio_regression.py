@@ -593,6 +593,17 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
                 self.assertTrue(tt_fb["fallback_used"])
                 self.assertEqual(tt_fb["caption_used"], cap)
 
+                # Cuenta pública en Sandbox: public -> private (rechazado) -> inbox
+                with (
+                    patch.object(sp.requests, "post", side_effect=[fake_tt_unaudited, fake_tt_unaudited, fake_tt_init]),
+                    patch.object(sp.requests, "put", return_value=fake_tt_put),
+                ):
+                    tt_inbox_fb = sp.upload_video_to_tiktok(mp4, cap, mode="public")
+                self.assertEqual(tt_inbox_fb["mode"], "inbox")
+                self.assertTrue(tt_inbox_fb["fallback_used"])
+                self.assertEqual(tt_inbox_fb["caption_used"], cap)
+                self.assertIn("Bandeja de TikTok", tt_inbox_fb["status_label"])
+
 
 if __name__ == "__main__":
     unittest.main()

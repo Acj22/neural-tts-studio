@@ -510,7 +510,8 @@ def upload_video_to_tiktok(
     init_data = init_resp.json() if init_resp.content else {}
     err_code = str(((init_data.get("error") or {}).get("code")) or "")
 
-    # TikTok bloquea PUBLIC_TO_EVERYONE en apps no auditadas / Sandbox -> reintentar en SELF_ONLY conservando descripción y hashtags
+    # TikTok bloquea PUBLIC_TO_EVERYONE en apps no auditadas / Sandbox:
+    # 1) Intentar primero SELF_ONLY (funciona si la cuenta de TikTok es privada).
     if (
         resolved_mode == "public"
         and fallback_to_private_if_unaudited
@@ -519,6 +520,19 @@ def upload_video_to_tiktok(
         fallback_used = True
         resolved_mode = "private"
         endpoint, init_body = _build_init("private")
+        init_resp = requests.post(endpoint, headers=headers, json=init_body, timeout=30)
+        init_data = init_resp.json() if init_resp.content else {}
+        err_code = str(((init_data.get("error") or {}).get("code")) or "")
+
+    # 2) Si la cuenta es PÚBLICA y TikTok sigue rechazando Direct Post por app no auditada, enviar a Bandeja / Inbox.
+    if (
+        resolved_mode == "private"
+        and fallback_to_private_if_unaudited
+        and err_code == "unaudited_client_can_only_post_to_private_accounts"
+    ):
+        fallback_used = True
+        resolved_mode = "inbox"
+        endpoint, init_body = _build_init("inbox")
         init_resp = requests.post(endpoint, headers=headers, json=init_body, timeout=30)
         init_data = init_resp.json() if init_resp.content else {}
         err_code = str(((init_data.get("error") or {}).get("code")) or "")
@@ -555,9 +569,15 @@ def upload_video_to_tiktok(
     if resolved_mode == "public":
         status_label = "🌍 ¡Publicado directamente en TikTok (Público)!"
         note = f"Descripción enviada: {clean_caption[:140]}"
+    elif resolved_mode == "inbox" and fallback_used:
+        status_label = "📥 Enviado a tu Bandeja de TikTok (límite Sandbox en cuenta pública)"
+        note = (
+            "TikTok bloquea Direct Post en cuentas públicas mientras tu app esté en Sandbox (sin auditoría de Producción). "
+            "El video ya se subió a tu Bandeja de entrada de TikTok: copia la descripción con hashtags abajo, pégala y publica en 1 toque."
+        )
     elif resolved_mode == "inbox":
         status_label = "📥 Enviado a Borradores / Inbox de TikTok"
-        note = "Abre la app de TikTok → Bandeja de entrada → revisa y publica en 1 toque."
+        note = "Abre la app de TikTok → Bandeja de entrada → pega la descripción con hashtags y publica en 1 toque."
     elif fallback_used:
         status_label = "🔒 Subido en Privado con descripción y hashtags (límite Sandbox de TikTok)"
         note = (
