@@ -530,8 +530,30 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
                 self.assertFalse(fb_vid_res["is_reel"])
                 self.assertEqual(fb_vid_res["video_id"], "fbvid_77")
 
-                # TikTok Inbox & SELF_ONLY
+                # TikTok PKCE OAuth flow (hex SHA-256)
+                import hashlib
+                import urllib.parse
+
                 sp.save_tiktok_config("ck", "cs")
+                auth_url, st_key = sp.start_tiktok_oauth_flow("http://127.0.0.1:7860/api/tiktok/oauth/callback")
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(auth_url).query)
+                self.assertEqual(qs.get("code_challenge_method"), ["S256"])
+                saved_verifier = sp._TT_PENDING_STATES[st_key]["code_verifier"]
+                expected_challenge = hashlib.sha256(saved_verifier.encode("utf-8")).hexdigest()
+                self.assertEqual(len(expected_challenge), 64)
+                self.assertEqual(qs.get("code_challenge"), [expected_challenge])
+
+                fake_tok_resp = MagicMock(
+                    status_code=200,
+                    content=b"{}",
+                    json=lambda: {"access_token": "tt_pkce", "refresh_token": "rt_1", "open_id": "oid", "expires_in": 3600},
+                )
+                with patch.object(sp.requests, "post", return_value=fake_tok_resp) as mock_tok_post:
+                    sp.finish_tiktok_oauth_flow("auth_code_1", state=st_key, redirect_uri="http://127.0.0.1:7860/api/tiktok/oauth/callback")
+                posted_data = mock_tok_post.call_args.kwargs.get("data") or {}
+                self.assertEqual(posted_data.get("code_verifier"), saved_verifier)
+
+                # TikTok Inbox & SELF_ONLY
                 tt_tok.write_text(json.dumps({"access_token": "tt_abc", "expires_at": time.time() + 3600}), encoding="utf-8")
                 fake_tt_init = MagicMock(
                     status_code=200,

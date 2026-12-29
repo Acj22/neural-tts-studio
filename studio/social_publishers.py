@@ -9,6 +9,7 @@ Todas las credenciales se guardan localmente en archivos ignorados por Git:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -37,7 +38,8 @@ TIKTOK_API_BASE = "https://open.tiktokapis.com/v2"
 TIKTOK_SCOPES = "user.info.basic,video.upload,video.publish"
 DEFAULT_TIKTOK_REDIRECT = "http://127.0.0.1:7860/api/tiktok/oauth/callback"
 
-_TT_PENDING_STATES: dict[str, float] = {}
+_TT_PENDING_STATES: dict[str, dict[str, Any]] = {}
+_PKCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 
 
 # ==============================================================================
@@ -285,15 +287,23 @@ def start_tiktok_oauth_flow(redirect_uri: str = DEFAULT_TIKTOK_REDIRECT) -> tupl
     if not client_key:
         raise FileNotFoundError("Primero guarda tu Client Key y Client Secret de TikTok Developers.")
     state = secrets.token_urlsafe(16)
+    # TikTok Login Kit for Desktop exige PKCE con SHA-256 en hexadecimal (NO base64url)
+    code_verifier = "".join(secrets.choice(_PKCE_ALPHABET) for _ in range(60))
+    code_challenge = hashlib.sha256(code_verifier.encode("utf-8")).hexdigest()
     if len(_TT_PENDING_STATES) > 20:
         _TT_PENDING_STATES.clear()
-    _TT_PENDING_STATES[state] = time.time()
+    _TT_PENDING_STATES[state] = {
+        "created_at": time.time(),
+        "code_verifier": code_verifier,
+    }
     params = {
         "client_key": client_key,
         "scope": TIKTOK_SCOPES,
         "response_type": "code",
         "redirect_uri": redirect_uri,
         "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
     }
     return f"{TIKTOK_AUTH_URL}?{urllib.parse.urlencode(params)}", state
 
@@ -303,24 +313,28 @@ def finish_tiktok_oauth_flow(
     state: str = "",
     redirect_uri: str = DEFAULT_TIKTOK_REDIRECT,
 ) -> dict[str, Any]:
-    if state and state in _TT_PENDING_STATES:
-        _TT_PENDING_STATES.pop(state, None)
+    pending_entry = _TT_PENDING_STATES.pop(state, None) if state else None
+    code_verifier = str((pending_entry or {}).get("code_verifier") or "")
     cfg = _read_json(TT_CONFIG_FILE)
     client_key = str(cfg.get("client_key") or "").strip()
     client_secret = str(cfg.get("client_secret") or "").strip()
     if not client_key or not client_secret:
         raise FileNotFoundError("Faltan credenciales en tiktok_config.json.")
 
+    token_data = {
+        "client_key": client_key,
+        "client_secret": client_secret,
+        "code": code,
+        "grant_type": "authorization_code",
+        "redirect_uri": redirect_uri,
+    }
+    if code_verifier:
+        token_data["code_verifier"] = code_verifier
+
     resp = requests.post(
         f"{TIKTOK_API_BASE}/oauth/token/",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
-        data={
-            "client_key": client_key,
-            "client_secret": client_secret,
-            "code": code,
-            "grant_type": "authorization_code",
-            "redirect_uri": redirect_uri,
-        },
+        data=token_data,
         timeout=20,
     )
     data = resp.json() if resp.content else {}
