@@ -1705,6 +1705,7 @@ def search_and_generate_youtube_script(
     duration_mode: str = "shorts",
     seamless_loop: bool = True,
     hook_style: str = "auto",
+    analytics_hint: str = "",
 ) -> dict[str, Any]:
     """Investiga en tiempo real el tema elegido y genera un guion ágil, coherente y con alta retención."""
     resolved_cat = _LEGACY_CATEGORY_ALIASES.get(category, category)
@@ -1747,6 +1748,16 @@ def search_and_generate_youtube_script(
             "ENFOQUE LARGO PARA TEMA PUNTUAL: Para sostener un video largo sin relleno, conecta este fenómeno "
             "con su historia científica, casos extremos comparables y mecanismos hermanos relacionados."
         )
+
+    resolved_analytics_hint = (analytics_hint or "").strip()
+    if not resolved_analytics_hint:
+        try:
+            from studio.youtube_analytics import get_cached_analytics_hint
+            resolved_analytics_hint = str(get_cached_analytics_hint().get("analytics_hint") or "").strip()
+        except Exception:
+            resolved_analytics_hint = ""
+    if resolved_analytics_hint:
+        editorial_angle_hint = f"{editorial_angle_hint}\n{resolved_analytics_hint}".strip()
 
     is_longform = dur_mode in ("youtube_4_6m", "youtube_8_10m")
 
@@ -1921,4 +1932,121 @@ def search_and_generate_youtube_script(
             "bg_music": cat_meta["recommended_bg_music"],
             "style_prompt": cat_meta["recommended_style_prompt"],
         },
+    }
+
+
+def extract_short_spinoff_script(
+    title: str,
+    scenes: list[dict[str, Any]],
+    category: str = "datos_mexico",
+    use_ai: bool = True,
+) -> dict[str, Any]:
+    """Extrae un guion vertical independiente (9:16, ~55-75s) a partir del momento más fuerte de un video largo."""
+    clean_title = re.sub(r"\s*#shorts?\b", "", str(title or ""), flags=re.IGNORECASE).strip()
+    texts = [str(s.get("text") or "").strip() for s in (scenes or []) if str(s.get("text") or "").strip()]
+    full_source = "\n\n".join(texts)
+
+    # Intentar extracción inteligente con Gemini Pro si está configurado y habilitado
+    if use_ai and full_source:
+        try:
+            import video_pipeline
+            has_pro = bool(
+                (video_pipeline.IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+                and (video_pipeline.IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+            )
+            if has_pro:
+                prompt = (
+                    "Eres editor senior de HistorIAndo. Del siguiente guion de video largo, "
+                    "crea UN guion independiente para YouTube Short (9:16) de entre 125 y 165 palabras "
+                    "que tome el dato o giro más sorprendente.\n"
+                    "REGLAS: Español natural, gancho fuerte en la primera frase, sin clichés, "
+                    "sin títulos de escena ni acotaciones, cierre con pregunta para comentarios.\n"
+                    "Responde SOLO JSON válido con claves: {\"title\": str, \"script\": str, \"hashtags\": [str]}.\n\n"
+                    f"TÍTULO ORIGINAL: {clean_title}\n"
+                    f"GUION BASE:\n{full_source[:4500]}"
+                )
+                raw = video_pipeline.generate_text_with_gemini_pro(prompt)
+                if raw:
+                    m = re.search(r"\{[\s\S]*\}", raw)
+                    if m:
+                        parsed = json.loads(m.group(0))
+                        sc_txt = str(parsed.get("script") or "").strip()
+                        if len(sc_txt.split()) >= 50:
+                            stitle = str(parsed.get("title") or f"{clean_title[:75]} #Shorts").strip()
+                            if "#short" not in stitle.lower() and len(stitle) + 8 <= 100:
+                                stitle = f"{stitle} #Shorts"
+                            tags = [str(t).strip().lstrip("#") for t in (parsed.get("hashtags") or []) if str(t).strip()]
+                            if "Shorts" not in tags:
+                                tags.append("Shorts")
+                            return {
+                                "title": stitle[:100],
+                                "script": sc_txt,
+                                "hashtags": tags[:8],
+                                "word_count": len(sc_txt.split()),
+                                "source_mode": "gemini_pro",
+                            }
+        except Exception as exc:
+            logger.debug(f"Fallback determinista en extract_short_spinoff_script: {exc}")
+
+    # Fallback determinista de alta calidad (sin red): gancho + escenas de mayor densidad factual + cierre
+    if not texts:
+        fallback_script = (
+            f"¿Sabías qué esconde {clean_title or 'este caso real'}? "
+            "En pocos segundos te cuento el dato que casi nadie conoce.\n\n"
+            "¿Ya habías escuchado esta historia o qué otro tema te gustaría ver en HistorIAndo?"
+        )
+    else:
+        def _impact_score(idx_and_txt: tuple[int, str]) -> float:
+            idx, txt = idx_and_txt
+            score = 0.0
+            if idx == 0:
+                score += 6.0  # Priorizar gancho inicial
+            if re.search(r"\b\d{1,4}\b", txt):
+                score += 3.0  # Cifras o años concretos
+            if "?" in txt or "¿" in txt:
+                score += 1.5
+            if any(w in txt.lower() for w in ("descubr", "secreto", "realidad", "único", "récord", "embargo", "sorprend")):
+                score += 2.0
+            # Penalizar párrafos demasiado largos
+            wc = len(txt.split())
+            if 15 <= wc <= 48:
+                score += 1.5
+            return score
+
+        ranked = sorted(enumerate(texts), key=_impact_score, reverse=True)
+        chosen_indices: list[int] = [0]
+        words_acc = len(texts[0].split())
+        for idx, txt in ranked:
+            if idx in chosen_indices:
+                continue
+            wc = len(txt.split())
+            if words_acc + wc > 175 and words_acc >= 85:
+                continue
+            chosen_indices.append(idx)
+            words_acc += wc
+            if words_acc >= 145:
+                break
+        chosen_indices.sort()
+        selected_paras = [texts[i] for i in chosen_indices]
+        last_para = selected_paras[-1] if selected_paras else ""
+        if "?" not in last_para and "¿" not in last_para:
+            selected_paras.append("¿Ya conocías este dato real? Cuéntame en los comentarios qué te pareció.")
+        fallback_script = "\n\n".join(selected_paras)
+
+    short_title = f"{clean_title[:78]} #Shorts" if clean_title else "Dato sorprendente #Shorts"
+    if len(short_title) > 100:
+        short_title = short_title[:92].rstrip() + " #Shorts"
+    cat_tags = {
+        "datos_mexico": ["DatosDeMexico", "Mexico", "Curiosidades", "HistorIAndo", "Shorts"],
+        "historia_mexico": ["HistoriaDeMexico", "Mexico", "Historia", "HistorIAndo", "Shorts"],
+        "cuerpo_humano": ["CuerpoHumano", "Ciencia", "Curiosidades", "HistorIAndo", "Shorts"],
+        "curiosidades": ["Curiosidades", "Ciencia", "DatosReales", "HistorIAndo", "Shorts"],
+    }.get(category, ["Curiosidades", "HistorIAndo", "Shorts"])
+
+    return {
+        "title": short_title,
+        "script": fallback_script,
+        "hashtags": cat_tags,
+        "word_count": len(fallback_script.split()),
+        "source_mode": "extractive",
     }

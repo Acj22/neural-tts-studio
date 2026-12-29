@@ -58,6 +58,110 @@ if SETTINGS_FILE.exists():
         print(f"Aviso: no se pudo leer settings.json: {exc}")
 
 
+from studio.job_queue import ProductionJobManager
+from studio.batch_queue import BatchQueueManager
+
+JOB_MANAGER = ProductionJobManager(jobs_file=BASE_DIR / "server_jobs.json")
+BATCH_QUEUE = BatchQueueManager(queue_file=BASE_DIR / "batch_queue.json")
+
+
+def _sync_project_meta_snapshot(project_id: str) -> dict[str, Any]:
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    if not meta_file.exists():
+        raise FileNotFoundError(f"Proyecto no encontrado: {project_id}")
+    with _get_project_meta_lock(project_id):
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if _sync_project_images_from_disk(proj_dir, meta):
+            meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return meta
+
+
+def _job_generate_scene(project_id: str, scene_index: int, only_if_missing: bool = True, variation: bool = False) -> dict[str, Any]:
+    return generate_scene_image_endpoint(
+        project_id,
+        scene_index,
+        SceneImageRequest(only_if_missing=only_if_missing, variation=variation, auto_qc=True),
+    )
+
+
+def _job_render_project(project_id: str, render_opts: dict[str, Any]) -> dict[str, Any]:
+    allowed_fields = set(RenderVideoRequest.model_fields.keys())
+    clean_opts = {k: v for k, v in (render_opts or {}).items() if k in allowed_fields and v is not None}
+    return render_video_endpoint(project_id, RenderVideoRequest(**clean_opts))
+
+
+def _job_verify_gemini() -> dict[str, Any]:
+    return verify_gemini_pro_session_endpoint()
+
+
+def _batch_generate_script(item: dict[str, Any]) -> dict[str, Any]:
+    from studio.youtube_script_searcher import search_and_generate_youtube_script
+    return search_and_generate_youtube_script(
+        category=str(item.get("category") or "datos_mexico"),
+        query=str(item.get("topic") or ""),
+        duration_mode=str(item.get("duration_mode") or "shorts"),
+        seamless_loop=str(item.get("duration_mode") or "shorts") == "shorts",
+    )
+
+
+def _batch_create_project(item: dict[str, Any], script_res: dict[str, Any]) -> dict[str, Any]:
+    vc = dict(item.get("voice_config") or {})
+    rec = dict(script_res.get("recommended_settings") or {})
+    dur_mode = str(item.get("duration_mode") or "shorts")
+    aspect = str(item.get("aspect_ratio") or rec.get("aspect_ratio") or ("9:16" if dur_mode == "shorts" else "16:9"))
+    ro = dict(item.get("render_options") or {})
+    req = YouTubeProjectRequest(
+        script=str(script_res.get("script") or ""),
+        engine=str(vc.get("engine") or "edge"),
+        voice=str(vc.get("voice") or "es-VE-SebastianNeural"),
+        lang=str(vc.get("lang") or "es"),
+        speed=float(vc.get("speed") or 1.0),
+        sentence_pause=float(vc.get("sentence_pause") or 0.25),
+        pitch_hz=int(vc.get("pitch_hz") if vc.get("pitch_hz") is not None else 1),
+        studio_mastering=bool(vc.get("studio_mastering", True)),
+        voice_realism_profile=str(vc.get("voice_realism_profile") or "podcast_natural"),
+        scene_mode=str(rec.get("scene_mode") or ("paragraph" if dur_mode in ("youtube_4_6m", "youtube_8_10m") else "sentence")),
+        style=str(vc.get("style") or rec.get("visual_style") or "custom"),
+        custom_style_prompt=vc.get("custom_style_prompt") or rec.get("style_prompt") or "",
+        aspect_ratio=aspect,
+        transition=str(ro.get("transition") or "smart_mix"),
+        subtitle_style=str(ro.get("subtitle_style") or "hormozi_yellow"),
+        camera_effect=str(ro.get("camera_effect") or "living_ai_motion"),
+        bg_music=str(ro.get("bg_music") or "auto"),
+        title=str(script_res.get("best_title") or item.get("topic") or ""),
+        seo_description=str(script_res.get("seo_description") or ""),
+        hashtags=list(script_res.get("hashtags") or []),
+        pinned_comment=str(script_res.get("pinned_comment") or ""),
+        chapters=list(script_res.get("chapters") or []),
+    )
+    return create_youtube_project(req)
+
+
+def _batch_start_job(project_id: str, render_opts: dict[str, Any]) -> dict[str, Any]:
+    return JOB_MANAGER.start_production_job(
+        project_id,
+        force_all=False,
+        auto_render=True,
+        render_options=render_opts,
+    )
+
+
+JOB_MANAGER.configure_callbacks(
+    generate_scene_fn=_job_generate_scene,
+    render_project_fn=_job_render_project,
+    sync_project_fn=_sync_project_meta_snapshot,
+    verify_gemini_fn=_job_verify_gemini,
+    on_gemini_recovered_fn=lambda: BATCH_QUEUE.resume_paused(),
+)
+BATCH_QUEUE.configure_callbacks(
+    generate_script_fn=_batch_generate_script,
+    create_project_fn=_batch_create_project,
+    start_job_fn=_batch_start_job,
+    get_job_fn=JOB_MANAGER.get_job,
+)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Precargar modelos principales en memoria al iniciar el servidor
@@ -68,7 +172,12 @@ async def lifespan(_app: FastAPI):
                 engines.get_piper(default_piper)
     except Exception as e:
         print(f"Aviso al precargar modelos: {e}")
-    yield
+    JOB_MANAGER.start_watcher()
+    try:
+        yield
+    finally:
+        JOB_MANAGER.stop_watcher()
+        BATCH_QUEUE.stop()
 
 
 app = FastAPI(
@@ -2521,11 +2630,19 @@ def get_more_topics_endpoint(req: MoreTopicsRequest):
         if len(fresh_list) >= req.count:
             break
 
+    channel_top_cat = ""
+    try:
+        from studio.youtube_analytics import get_cached_analytics_hint
+        channel_top_cat = str(get_cached_analytics_hint().get("top_category") or "")
+    except Exception:
+        pass
+
     return {
         "status": "success",
         "duration_mode": req.duration_mode or "all",
         "topics": fresh_list,
         "added_count": len(fresh_list),
+        "channel_top_category": channel_top_cat,
     }
 
 
@@ -3081,11 +3198,13 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
                 pass
 
         tmp_dest_img.replace(dest_img)
+        JOB_MANAGER.record_gemini_ok()
     except Exception as exc:
         try:
             tmp_dest_img.unlink(missing_ok=True)
         except Exception:
             pass
+        JOB_MANAGER.record_gemini_error(str(exc))
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     # Re-leer project.json fresco bajo lock para nunca pisar otras escenas generadas mientras tanto
@@ -3451,6 +3570,8 @@ def save_settings_endpoint(req: SettingsRequest):
     video_pipeline.IMAGE_SETTINGS["allow_fallback"] = False
 
     SETTINGS_FILE.write_text(json.dumps(video_pipeline.IMAGE_SETTINGS, indent=2), encoding="utf-8")
+    if cookie_updated:
+        JOB_MANAGER.notify_gemini_cookies_updated()
     return get_settings_endpoint()
 
 
@@ -3588,22 +3709,25 @@ def verify_gemini_pro_session_endpoint():
             or ">Iniciar sesión<" in r.text
         )
         if is_guest:
+            msg_guest = (
+                "⚠️ La cookie temporal __Secure-1PSIDTS rotó en el navegador. "
+                "Solución: En gemini.google.com abre F12 → Network (Red), haz clic derecho en la última fila ('batchexecute', 'StreamGenerate' o 'log') → Copy → Copy as PowerShell (o Copy as cURL cmd), pégalo arriba y pulsa ⚡ Sincronizar Sesión."
+            )
+            JOB_MANAGER.record_gemini_error(msg_guest, is_fatal=True)
             return {
                 "valid": False,
                 "status": "rotated_or_guest",
                 "authuser": authuser,
                 "active_email": "",
                 "available_accounts": [],
-                "message": (
-                    "⚠️ La cookie temporal __Secure-1PSIDTS rotó en el navegador. "
-                    "Solución: En gemini.google.com abre F12 → Network (Red), haz clic derecho en la última fila ('batchexecute', 'StreamGenerate' o 'log') → Copy → Copy as PowerShell (o Copy as cURL cmd), pégalo arriba y pulsa ⚡ Sincronizar Sesión."
-                ),
+                "message": msg_guest,
                 "cookies_count": len(clist),
             }
 
         active_email = _extract_gemini_email(r.text)
         available_accounts = _probe_available_accounts(prefetched_idx=authuser, prefetched_resp=r)
         acct_label = active_email or f"/u/{authuser}/"
+        JOB_MANAGER.record_gemini_ok(email=active_email)
         return {
             "valid": True,
             "status": "authenticated",
@@ -3779,6 +3903,7 @@ def gemini_pro_login_browser_endpoint():
     video_pipeline.IMAGE_SETTINGS["gemini_cookies_list"] = found_cookies_list
     video_pipeline.IMAGE_SETTINGS["provider"] = "gemini_pro"
     SETTINGS_FILE.write_text(json.dumps(video_pipeline.IMAGE_SETTINGS, indent=2), encoding="utf-8")
+    JOB_MANAGER.notify_gemini_cookies_updated()
     return get_settings_endpoint()
 
 
@@ -4449,6 +4574,362 @@ def download_project_zip_endpoint(project_id: str):
         media_type="application/zip",
         filename=clean_zip_name,
     )
+
+
+# ==============================================================================
+# PUNTO 1 & 2: COLA DE PRODUCCIÓN EN SERVIDOR + SALUD GEMINI PRO + AUTO-REANUDE
+# ==============================================================================
+
+class ProduceJobRequest(BaseModel):
+    force_all: bool = False
+    auto_render: bool = True
+    render_options: Optional[dict[str, Any]] = None
+
+
+class ShortSpinOffRequest(BaseModel):
+    auto_produce: bool = True
+    render_options: Optional[dict[str, Any]] = None
+
+
+class BatchQueueAddRequest(BaseModel):
+    topics: list[str] = Field(..., min_length=1)
+    category: str = "datos_mexico"
+    duration_mode: str = "shorts"
+    auto_produce: bool = True
+    voice_config: Optional[dict[str, Any]] = None
+    render_options: Optional[dict[str, Any]] = None
+
+
+class FacebookConfigRequest(BaseModel):
+    page_id: str
+    page_access_token: str
+    verify: bool = True
+
+
+class FacebookUploadRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    description: str = Field("", max_length=5000)
+    is_reel: Optional[bool] = None
+    publish_at: Optional[str] = None
+    tz_offset_minutes: int = 0
+
+
+class TikTokConfigRequest(BaseModel):
+    client_key: str
+    client_secret: str
+
+
+class TikTokUploadRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=150)
+    mode: str = "inbox"
+
+
+@app.get("/api/gemini/health")
+def get_gemini_health_endpoint():
+    return JOB_MANAGER.get_gemini_health(video_pipeline.IMAGE_SETTINGS)
+
+
+@app.post("/api/project/{project_id}/jobs/produce")
+def start_project_produce_job_endpoint(project_id: str, req: ProduceJobRequest):
+    if not (PROJECTS_DIR / project_id / "project.json").exists():
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado.")
+    job = JOB_MANAGER.start_production_job(
+        project_id,
+        force_all=req.force_all,
+        auto_render=req.auto_render,
+        render_options=req.render_options or {},
+    )
+    return {"status": "started", "job": job}
+
+
+@app.get("/api/project/{project_id}/jobs/active")
+def get_active_project_job_endpoint(project_id: str):
+    return {"job": JOB_MANAGER.get_active_job_for_project(project_id)}
+
+
+@app.get("/api/jobs")
+def list_server_jobs_endpoint():
+    return {"jobs": JOB_MANAGER.list_jobs(limit=30)}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_server_job_endpoint(job_id: str):
+    job = JOB_MANAGER.cancel_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+    return {"job": job}
+
+
+# ==============================================================================
+# PUNTO 3: YOUTUBE ANALYTICS (VISTAS, RETENCIÓN Y TEMAS LÍDERES)
+# ==============================================================================
+
+@app.get("/api/youtube/analytics/insights")
+def get_youtube_analytics_insights_endpoint():
+    from studio.youtube_analytics import fetch_channel_analytics_insights
+    try:
+        return fetch_channel_analytics_insights(force_refresh=False)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error leyendo YouTube Analytics: {exc}") from exc
+
+
+@app.post("/api/youtube/analytics/refresh")
+def refresh_youtube_analytics_insights_endpoint():
+    from studio.youtube_analytics import fetch_channel_analytics_insights
+    try:
+        return fetch_channel_analytics_insights(force_refresh=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error actualizando YouTube Analytics: {exc}") from exc
+
+
+# ==============================================================================
+# PUNTO 4: AUTO SHORT SPIN-OFF (16:9 -> 9:16) + COLA MULTI-TEMA EN LOTE
+# ==============================================================================
+
+@app.post("/api/project/{project_id}/create-short-spin-off")
+def create_short_spinoff_endpoint(project_id: str, req: ShortSpinOffRequest):
+    from studio.youtube_script_searcher import extract_short_spinoff_script
+
+    src_dir = PROJECTS_DIR / project_id
+    src_meta_file = src_dir / "project.json"
+    if not src_meta_file.exists():
+        raise HTTPException(status_code=404, detail="Proyecto base no encontrado.")
+
+    src_meta = json.loads(src_meta_file.read_text(encoding="utf-8"))
+    spin = extract_short_spinoff_script(
+        title=str(src_meta.get("title") or ""),
+        scenes=list(src_meta.get("scenes") or []),
+        category="datos_mexico",
+        use_ai=True,
+    )
+    new_req = YouTubeProjectRequest(
+        script=spin["script"],
+        engine=str(src_meta.get("engine") or "edge"),
+        voice=str(src_meta.get("voice") or "es-VE-SebastianNeural"),
+        speed=float(src_meta.get("speed") or 1.0),
+        sentence_pause=float(src_meta.get("sentence_pause") or 0.25),
+        pitch_hz=int(src_meta.get("pitch_hz") if src_meta.get("pitch_hz") is not None else 1),
+        studio_mastering=bool(src_meta.get("studio_mastering", True)),
+        voice_realism_profile=str(src_meta.get("voice_realism_profile") or "podcast_natural"),
+        scene_mode="sentence",
+        style=str(src_meta.get("style") or "custom"),
+        custom_style_prompt=str(src_meta.get("custom_style_prompt") or ""),
+        color_match_strength=float(src_meta.get("color_match_strength") or 0.45),
+        aspect_ratio="9:16",
+        transition=str(src_meta.get("transition") or "smart_mix"),
+        subtitle_style=str(src_meta.get("subtitle_style") or "hormozi_yellow"),
+        camera_effect=str(src_meta.get("camera_effect") or "living_ai_motion"),
+        bg_music="auto",
+        title=spin["title"],
+        hashtags=list(spin.get("hashtags") or ["Shorts", "HistorIAndo"]),
+    )
+    short_proj = create_youtube_project(new_req)
+    short_id = short_proj["project_id"]
+
+    # Enlazar padre <-> spin-off en disco
+    short_meta_file = PROJECTS_DIR / short_id / "project.json"
+    with _get_project_meta_lock(short_id):
+        sm = json.loads(short_meta_file.read_text(encoding="utf-8"))
+        sm["parent_project_id"] = project_id
+        short_meta_file.write_text(json.dumps(sm, ensure_ascii=False, indent=2), encoding="utf-8")
+        short_proj = sm
+
+    with _get_project_meta_lock(project_id):
+        pm = json.loads(src_meta_file.read_text(encoding="utf-8"))
+        pm["spin_off_short_id"] = short_id
+        src_meta_file.write_text(json.dumps(pm, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    job = None
+    if req.auto_produce:
+        job = JOB_MANAGER.start_production_job(
+            short_id,
+            force_all=False,
+            auto_render=True,
+            render_options=req.render_options or {},
+        )
+    return {"short_project": short_proj, "job": job, "spinoff_source": spin.get("source_mode")}
+
+
+@app.get("/api/batch-queue")
+def get_batch_queue_endpoint():
+    return BATCH_QUEUE.list_state()
+
+
+@app.post("/api/batch-queue/add")
+def add_batch_queue_endpoint(req: BatchQueueAddRequest):
+    payloads = [
+        {
+            "topic": t.strip(),
+            "category": req.category,
+            "duration_mode": req.duration_mode,
+            "aspect_ratio": "9:16" if req.duration_mode == "shorts" else "16:9",
+            "auto_produce": req.auto_produce,
+            "voice_config": req.voice_config or {},
+            "render_options": req.render_options or {},
+        }
+        for t in req.topics
+        if t and t.strip()
+    ]
+    if not payloads:
+        raise HTTPException(status_code=400, detail="Agrega al menos un tema válido.")
+    added = BATCH_QUEUE.add_items(payloads)
+    return {"added": added, "state": BATCH_QUEUE.list_state()}
+
+
+@app.post("/api/batch-queue/start")
+def start_batch_queue_endpoint():
+    return BATCH_QUEUE.start()
+
+
+@app.post("/api/batch-queue/stop")
+def stop_batch_queue_endpoint():
+    return BATCH_QUEUE.stop()
+
+
+@app.delete("/api/batch-queue/{item_id}")
+def delete_batch_queue_item_endpoint(item_id: str):
+    BATCH_QUEUE.remove_item(item_id)
+    return BATCH_QUEUE.list_state()
+
+
+@app.post("/api/batch-queue/clear-done")
+def clear_done_batch_queue_endpoint():
+    removed = BATCH_QUEUE.clear_finished()
+    return {"removed": removed, "state": BATCH_QUEUE.list_state()}
+
+
+# ==============================================================================
+# PUNTO 5: FACEBOOK PAGE (REELS / VIDEOS) & TIKTOK (BORRADORES / PRIVADO)
+# ==============================================================================
+
+@app.get("/api/facebook/status")
+def facebook_status_endpoint():
+    from studio.social_publishers import get_facebook_status
+    return get_facebook_status()
+
+
+@app.post("/api/facebook/config")
+def facebook_config_endpoint(req: FacebookConfigRequest):
+    from studio.social_publishers import save_facebook_config
+    try:
+        return save_facebook_config(req.page_id, req.page_access_token, verify=req.verify)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error validando Facebook Page: {exc}") from exc
+
+
+@app.post("/api/facebook/disconnect")
+def facebook_disconnect_endpoint():
+    from studio.social_publishers import disconnect_facebook
+    disconnect_facebook()
+    return {"connected": False}
+
+
+@app.post("/api/project/{project_id}/facebook/upload")
+def upload_project_to_facebook_endpoint(project_id: str, req: FacebookUploadRequest):
+    from studio.social_publishers import upload_video_to_facebook
+    proj_dir = PROJECTS_DIR / project_id
+    video_path = proj_dir / "video_youtube.mp4"
+    if not video_path.exists():
+        raise HTTPException(status_code=400, detail="Primero renderiza el video (.MP4).")
+    try:
+        res = upload_video_to_facebook(
+            video_path=video_path,
+            title=req.title,
+            description=req.description,
+            is_reel=req.is_reel,
+            publish_at=req.publish_at,
+            tz_offset_minutes=req.tz_offset_minutes,
+        )
+        return res
+    except (ValueError, PermissionError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error subiendo a Facebook: {exc}") from exc
+
+
+@app.get("/api/tiktok/auth/status")
+def tiktok_auth_status_endpoint(request: Request):
+    from studio.social_publishers import get_tiktok_status
+    cb = f"{str(request.base_url).rstrip('/')}/api/tiktok/oauth/callback"
+    return get_tiktok_status(callback_url=cb)
+
+
+@app.post("/api/tiktok/auth/config")
+def tiktok_auth_config_endpoint(req: TikTokConfigRequest):
+    from studio.social_publishers import save_tiktok_config
+    try:
+        return save_tiktok_config(req.client_key, req.client_secret)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/tiktok/auth/start")
+def tiktok_auth_start_endpoint(request: Request):
+    from studio.social_publishers import start_tiktok_oauth_flow
+    cb = f"{str(request.base_url).rstrip('/')}/api/tiktok/oauth/callback"
+    try:
+        auth_url, _ = start_tiktok_oauth_flow(redirect_uri=cb)
+        return RedirectResponse(url=auth_url)
+    except FileNotFoundError as exc:
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:2rem;'>"
+            f"<h2>Faltan credenciales de TikTok</h2><p>{exc}</p></body></html>",
+            status_code=400,
+        )
+
+
+@app.get("/api/tiktok/oauth/callback")
+def tiktok_oauth_callback_endpoint(request: Request, code: Optional[str] = None, state: str = "", error: Optional[str] = None):
+    from studio.social_publishers import finish_tiktok_oauth_flow
+    if error or not code:
+        msg = error or "Autorización cancelada."
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#fecaca;padding:2rem;'>"
+            f"<h3>No se completó la conexión con TikTok</h3><p>{msg}</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({{type:'tiktok_oauth_complete',ok:false,error:{json.dumps(msg)}}},'*');}}setTimeout(()=>window.close(),1500);</script>"
+            f"</body></html>",
+            status_code=400,
+        )
+    cb = f"{str(request.base_url).rstrip('/')}/api/tiktok/oauth/callback"
+    try:
+        finish_tiktok_oauth_flow(code=code, state=state, redirect_uri=cb)
+        return HTMLResponse(
+            "<html><body style='font-family:sans-serif;background:#0f172a;color:#a7f3d0;padding:2rem;'>"
+            "<h2>✅ TikTok conectado correctamente</h2><p>Ya puedes cerrar esta ventana.</p>"
+            "<script>if(window.opener){window.opener.postMessage({type:'tiktok_oauth_complete',ok:true},'*');}setTimeout(()=>window.close(),900);</script>"
+            "</body></html>"
+        )
+    except Exception as exc:
+        return HTMLResponse(
+            f"<html><body style='font-family:sans-serif;background:#0f172a;color:#fecaca;padding:2rem;'>"
+            f"<h3>Error al conectar TikTok</h3><p>{exc}</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({{type:'tiktok_oauth_complete',ok:false,error:{json.dumps(str(exc))}}},'*');}}</script></body></html>",
+            status_code=400,
+        )
+
+
+@app.post("/api/tiktok/auth/disconnect")
+def tiktok_auth_disconnect_endpoint():
+    from studio.social_publishers import disconnect_tiktok
+    disconnect_tiktok()
+    return {"connected": False}
+
+
+@app.post("/api/project/{project_id}/tiktok/upload")
+def upload_project_to_tiktok_endpoint(project_id: str, req: TikTokUploadRequest):
+    from studio.social_publishers import upload_video_to_tiktok
+    proj_dir = PROJECTS_DIR / project_id
+    video_path = proj_dir / "video_youtube.mp4"
+    if not video_path.exists():
+        raise HTTPException(status_code=400, detail="Primero renderiza el video (.MP4).")
+    try:
+        return upload_video_to_tiktok(video_path=video_path, title=req.title, mode=req.mode)
+    except (ValueError, PermissionError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error subiendo a TikTok: {exc}") from exc
 
 
 @app.get("/")

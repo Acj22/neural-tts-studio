@@ -1,0 +1,473 @@
+"""Integración oficial de subida para Facebook Page (Reels 9:16 + Videos 16:9 via Meta Graph API v21.0)
+y TikTok (Content Posting API v2, OAuth 2.0: Borradores/Inbox o Privado SELF_ONLY).
+
+Todas las credenciales se guardan localmente en archivos ignorados por Git:
+- facebook_config.json
+- tiktok_config.json
+- tiktok_token.json
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import secrets
+import time
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import requests
+
+from studio.youtube_publisher import probe_mp4_video_info
+
+logger = logging.getLogger("studio.social_publishers")
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+FB_CONFIG_FILE = BASE_DIR / "facebook_config.json"
+TT_CONFIG_FILE = BASE_DIR / "tiktok_config.json"
+TT_TOKEN_FILE = BASE_DIR / "tiktok_token.json"
+
+META_GRAPH_BASE = "https://graph.facebook.com/v21.0"
+META_GRAPH_VIDEO_BASE = "https://graph-video.facebook.com/v21.0"
+TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/"
+TIKTOK_API_BASE = "https://open.tiktokapis.com/v2"
+TIKTOK_SCOPES = "user.info.basic,video.upload,video.publish"
+DEFAULT_TIKTOK_REDIRECT = "http://127.0.0.1:7860/api/tiktok/oauth/callback"
+
+_TT_PENDING_STATES: dict[str, float] = {}
+
+
+# ==============================================================================
+# FACEBOOK PAGE (Meta Graph API v21.0 — Reels 9:16 y Videos 16:9)
+# ==============================================================================
+
+def _read_json(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_facebook_config(
+    page_id: str,
+    page_access_token: str,
+    verify: bool = True,
+) -> dict[str, Any]:
+    pid = (page_id or "").strip()
+    token = (page_access_token or "").strip()
+    if not pid or not token:
+        raise ValueError("Debes ingresar el Page ID y el Page Access Token de Facebook.")
+
+    page_name = ""
+    if verify:
+        resp = requests.get(
+            f"{META_GRAPH_BASE}/{pid}",
+            params={"fields": "id,name", "access_token": token},
+            timeout=15,
+        )
+        data = resp.json() if resp.content else {}
+        if resp.status_code >= 400 or "error" in data:
+            err_msg = ((data.get("error") or {}).get("message")) or f"HTTP {resp.status_code}"
+            raise ValueError(f"Meta rechazó el token o Page ID: {err_msg}")
+        page_name = str(data.get("name") or "")
+
+    payload = {
+        "page_id": pid,
+        "page_access_token": token,
+        "page_name": page_name or f"Página {pid}",
+        "saved_at": time.time(),
+    }
+    FB_CONFIG_FILE.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return get_facebook_status()
+
+
+def get_facebook_status() -> dict[str, Any]:
+    cfg = _read_json(FB_CONFIG_FILE)
+    connected = bool(cfg.get("page_id") and cfg.get("page_access_token"))
+    return {
+        "connected": connected,
+        "page_id": str(cfg.get("page_id") or ""),
+        "page_name": str(cfg.get("page_name") or ""),
+    }
+
+
+def disconnect_facebook() -> None:
+    try:
+        FB_CONFIG_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def normalize_facebook_schedule_timestamp(publish_at: str, tz_offset_minutes: int = 0) -> int:
+    """Convierte fecha/hora local o ISO a Unix timestamp válido para Meta (10 min a 75 días)."""
+    raw = (publish_at or "").strip()
+    if not raw:
+        raise ValueError("Debes indicar fecha y hora para programar en Facebook.")
+    if raw.endswith("Z"):
+        dt = datetime.fromisoformat(raw[:-1]).replace(tzinfo=timezone.utc)
+    else:
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is not None:
+            dt = parsed.astimezone(timezone.utc)
+        else:
+            dt = (parsed + timedelta(minutes=int(tz_offset_minutes or 0))).replace(tzinfo=timezone.utc)
+
+    now = datetime.now(timezone.utc)
+    if dt < now + timedelta(minutes=10):
+        raise ValueError("Facebook exige programar publicaciones al menos 10 minutos en el futuro.")
+    if dt > now + timedelta(days=75):
+        raise ValueError("Facebook solo permite programar publicaciones hasta 75 días en el futuro.")
+    return int(dt.timestamp())
+
+
+def upload_video_to_facebook(
+    video_path: Path,
+    title: str,
+    description: str,
+    *,
+    is_reel: Optional[bool] = None,
+    publish_at: Optional[str] = None,
+    tz_offset_minutes: int = 0,
+) -> dict[str, Any]:
+    """Sube un video .MP4 a la Página de Facebook como Reel (9:16 <=90s) o Video estándar."""
+    if not video_path.exists():
+        raise FileNotFoundError("Primero renderiza el video (.MP4) antes de subirlo a Facebook.")
+    cfg = _read_json(FB_CONFIG_FILE)
+    page_id = str(cfg.get("page_id") or "").strip()
+    token = str(cfg.get("page_access_token") or "").strip()
+    if not page_id or not token:
+        raise PermissionError("Facebook Page no está conectado. Configura tu Page ID y Token.")
+
+    mp4_info = probe_mp4_video_info(video_path)
+    resolved_reel = bool(mp4_info["is_vertical"] and 0 < mp4_info["duration_sec"] <= 90.0) if is_reel is None else bool(is_reel)
+
+    scheduled_ts: Optional[int] = None
+    if publish_at and publish_at.strip():
+        scheduled_ts = normalize_facebook_schedule_timestamp(publish_at, tz_offset_minutes=tz_offset_minutes)
+
+    clean_title = (title or "HistorIAndo").strip()[:255]
+    clean_desc = (description or clean_title).strip()[:5000]
+
+    if resolved_reel:
+        # Paso 1: iniciar sesión de Reel
+        start_resp = requests.post(
+            f"{META_GRAPH_BASE}/{page_id}/video_reels",
+            data={"upload_phase": "start", "access_token": token},
+            timeout=30,
+        )
+        start_data = start_resp.json() if start_resp.content else {}
+        if start_resp.status_code >= 400 or "error" in start_data:
+            raise RuntimeError(f"Error iniciando Reel en Facebook: {start_data.get('error') or start_resp.text}")
+        video_id = str(start_data.get("video_id") or "")
+        upload_url = str(start_data.get("upload_url") or "")
+        if not video_id or not upload_url:
+            raise RuntimeError(f"Facebook no devolvió video_id/upload_url para el Reel: {start_data}")
+
+        # Paso 2: subir binario del MP4
+        file_bytes = video_path.read_bytes()
+        up_resp = requests.post(
+            upload_url,
+            headers={
+                "Authorization": f"OAuth {token}",
+                "offset": "0",
+                "file_size": str(len(file_bytes)),
+                "Content-Type": "application/octet-stream",
+            },
+            data=file_bytes,
+            timeout=300,
+        )
+        if up_resp.status_code >= 400:
+            raise RuntimeError(f"Error subiendo archivo de Reel a Facebook: HTTP {up_resp.status_code} {up_resp.text[:250]}")
+
+        # Paso 3: publicar o programar
+        finish_payload: dict[str, Any] = {
+            "upload_phase": "finish",
+            "video_id": video_id,
+            "description": f"{clean_title}\n\n{clean_desc}".strip()[:2200],
+            "access_token": token,
+        }
+        if scheduled_ts is not None:
+            finish_payload["video_state"] = "SCHEDULED"
+            finish_payload["scheduled_publish_time"] = str(scheduled_ts)
+        else:
+            finish_payload["video_state"] = "PUBLISHED"
+
+        fin_resp = requests.post(f"{META_GRAPH_BASE}/{page_id}/video_reels", data=finish_payload, timeout=60)
+        fin_data = fin_resp.json() if fin_resp.content else {}
+        if fin_resp.status_code >= 400 or "error" in fin_data:
+            raise RuntimeError(f"Error finalizando Reel en Facebook: {fin_data.get('error') or fin_resp.text}")
+
+        return {
+            "video_id": video_id,
+            "is_reel": True,
+            "format_label": "📘 Facebook Reel (9:16)",
+            "post_url": f"https://www.facebook.com/reel/{video_id}",
+            "scheduled_at": datetime.fromtimestamp(scheduled_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if scheduled_ts else "",
+        }
+
+    # Video estándar 16:9 (o >90s)
+    form_data: dict[str, Any] = {
+        "title": clean_title,
+        "description": clean_desc,
+        "access_token": token,
+    }
+    if scheduled_ts is not None:
+        form_data["published"] = "false"
+        form_data["scheduled_publish_time"] = str(scheduled_ts)
+    else:
+        form_data["published"] = "true"
+
+    with video_path.open("rb") as fh:
+        vid_resp = requests.post(
+            f"{META_GRAPH_VIDEO_BASE}/{page_id}/videos",
+            data=form_data,
+            files={"source": (video_path.name, fh, "video/mp4")},
+            timeout=300,
+        )
+    vid_data = vid_resp.json() if vid_resp.content else {}
+    if vid_resp.status_code >= 400 or "error" in vid_data:
+        raise RuntimeError(f"Error subiendo Video a Facebook: {vid_data.get('error') or vid_resp.text}")
+
+    video_id = str(vid_data.get("id") or "")
+    return {
+        "video_id": video_id,
+        "is_reel": False,
+        "format_label": "📘 Video de Facebook (16:9)",
+        "post_url": f"https://www.facebook.com/{page_id}/videos/{video_id}" if video_id else "",
+        "scheduled_at": datetime.fromtimestamp(scheduled_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if scheduled_ts else "",
+    }
+
+
+# ==============================================================================
+# TIKTOK (Content Posting API v2 — OAuth 2.0, Inbox/Borradores o Privado SELF_ONLY)
+# ==============================================================================
+
+def save_tiktok_config(client_key: str, client_secret: str) -> dict[str, Any]:
+    ck = (client_key or "").strip()
+    cs = (client_secret or "").strip()
+    if not ck or not cs:
+        raise ValueError("Debes ingresar tu Client Key y Client Secret de TikTok for Developers.")
+    payload = {"client_key": ck, "client_secret": cs, "saved_at": time.time()}
+    TT_CONFIG_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return get_tiktok_status()
+
+
+def get_tiktok_status(callback_url: str = DEFAULT_TIKTOK_REDIRECT) -> dict[str, Any]:
+    cfg = _read_json(TT_CONFIG_FILE)
+    tok = _read_json(TT_TOKEN_FILE)
+    has_cfg = bool(cfg.get("client_key") and cfg.get("client_secret"))
+    connected = bool(tok.get("access_token"))
+    return {
+        "has_client_config": has_cfg,
+        "connected": connected,
+        "open_id": str(tok.get("open_id") or ""),
+        "display_name": str(tok.get("display_name") or ("Cuenta conectada" if connected else "")),
+        "callback_url": callback_url,
+    }
+
+
+def disconnect_tiktok() -> None:
+    try:
+        TT_TOKEN_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def start_tiktok_oauth_flow(redirect_uri: str = DEFAULT_TIKTOK_REDIRECT) -> tuple[str, str]:
+    cfg = _read_json(TT_CONFIG_FILE)
+    client_key = str(cfg.get("client_key") or "").strip()
+    if not client_key:
+        raise FileNotFoundError("Primero guarda tu Client Key y Client Secret de TikTok Developers.")
+    state = secrets.token_urlsafe(16)
+    if len(_TT_PENDING_STATES) > 20:
+        _TT_PENDING_STATES.clear()
+    _TT_PENDING_STATES[state] = time.time()
+    params = {
+        "client_key": client_key,
+        "scope": TIKTOK_SCOPES,
+        "response_type": "code",
+        "redirect_uri": redirect_uri,
+        "state": state,
+    }
+    return f"{TIKTOK_AUTH_URL}?{urllib.parse.urlencode(params)}", state
+
+
+def finish_tiktok_oauth_flow(
+    code: str,
+    state: str = "",
+    redirect_uri: str = DEFAULT_TIKTOK_REDIRECT,
+) -> dict[str, Any]:
+    if state and state in _TT_PENDING_STATES:
+        _TT_PENDING_STATES.pop(state, None)
+    cfg = _read_json(TT_CONFIG_FILE)
+    client_key = str(cfg.get("client_key") or "").strip()
+    client_secret = str(cfg.get("client_secret") or "").strip()
+    if not client_key or not client_secret:
+        raise FileNotFoundError("Faltan credenciales en tiktok_config.json.")
+
+    resp = requests.post(
+        f"{TIKTOK_API_BASE}/oauth/token/",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        data={
+            "client_key": client_key,
+            "client_secret": client_secret,
+            "code": code,
+            "grant_type": "authorization_code",
+            "redirect_uri": redirect_uri,
+        },
+        timeout=20,
+    )
+    data = resp.json() if resp.content else {}
+    if resp.status_code >= 400 or not data.get("access_token"):
+        raise RuntimeError(f"TikTok rechazó el código OAuth: {data}")
+
+    expires_in = int(data.get("expires_in") or 86400)
+    tok_payload = {
+        "access_token": data["access_token"],
+        "refresh_token": data.get("refresh_token") or "",
+        "open_id": data.get("open_id") or "",
+        "scope": data.get("scope") or "",
+        "expires_at": time.time() + expires_in - 60,
+        "display_name": "Cuenta TikTok conectada",
+    }
+    TT_TOKEN_FILE.write_text(json.dumps(tok_payload, indent=2), encoding="utf-8")
+    return get_tiktok_status(callback_url=redirect_uri)
+
+
+def _ensure_valid_tiktok_token() -> str:
+    tok = _read_json(TT_TOKEN_FILE)
+    access = str(tok.get("access_token") or "").strip()
+    if not access:
+        raise PermissionError("TikTok no está conectado. Pulsa '🔐 Conectar TikTok'.")
+    if float(tok.get("expires_at") or 0.0) > time.time():
+        return access
+    refresh = str(tok.get("refresh_token") or "").strip()
+    cfg = _read_json(TT_CONFIG_FILE)
+    if not refresh or not cfg.get("client_key") or not cfg.get("client_secret"):
+        return access
+    resp = requests.post(
+        f"{TIKTOK_API_BASE}/oauth/token/",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        data={
+            "client_key": cfg["client_key"],
+            "client_secret": cfg["client_secret"],
+            "grant_type": "refresh_token",
+            "refresh_token": refresh,
+        },
+        timeout=20,
+    )
+    data = resp.json() if resp.content else {}
+    if resp.status_code < 400 and data.get("access_token"):
+        tok["access_token"] = data["access_token"]
+        tok["refresh_token"] = data.get("refresh_token") or refresh
+        tok["expires_at"] = time.time() + int(data.get("expires_in") or 86400) - 60
+        TT_TOKEN_FILE.write_text(json.dumps(tok, indent=2), encoding="utf-8")
+        return str(tok["access_token"])
+    return access
+
+
+def upload_video_to_tiktok(
+    video_path: Path,
+    title: str,
+    *,
+    mode: str = "inbox",
+) -> dict[str, Any]:
+    """Sube un video .MP4 a TikTok como Borrador en Inbox ('inbox') o Privado ('private' / SELF_ONLY)."""
+    if not video_path.exists():
+        raise FileNotFoundError("Primero renderiza el video (.MP4) antes de subirlo a TikTok.")
+    access_token = _ensure_valid_tiktok_token()
+    file_size = video_path.stat().st_size
+    if file_size <= 0:
+        raise ValueError("El archivo de video está vacío.")
+
+    # Para archivos <= 64 MB usar 1 solo chunk (más simple y confiable); si es mayor, chunks de 10 MB
+    if file_size <= 64 * 1024 * 1024:
+        chunk_size = file_size
+        total_chunks = 1
+    else:
+        chunk_size = 10 * 1024 * 1024
+        total_chunks = math.ceil(file_size / chunk_size)
+
+    resolved_mode = "private" if str(mode or "").lower() in ("private", "self_only") else "inbox"
+    clean_title = (title or "HistorIAndo").strip()[:150]
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json; charset=UTF-8",
+    }
+
+    if resolved_mode == "inbox":
+        endpoint = f"{TIKTOK_API_BASE}/post/publish/inbox/video/init/"
+        init_body: dict[str, Any] = {
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": file_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunks,
+            }
+        }
+    else:
+        endpoint = f"{TIKTOK_API_BASE}/post/publish/video/init/"
+        init_body = {
+            "post_info": {
+                "title": clean_title,
+                "privacy_level": "SELF_ONLY",
+                "disable_duet": False,
+                "disable_comment": False,
+                "disable_stitch": False,
+            },
+            "source_info": {
+                "source": "FILE_UPLOAD",
+                "video_size": file_size,
+                "chunk_size": chunk_size,
+                "total_chunk_count": total_chunks,
+            },
+        }
+
+    init_resp = requests.post(endpoint, headers=headers, json=init_body, timeout=30)
+    init_data = init_resp.json() if init_resp.content else {}
+    err_code = str(((init_data.get("error") or {}).get("code")) or "")
+    if init_resp.status_code >= 400 or (err_code and err_code != "ok"):
+        raise RuntimeError(f"TikTok rechazó iniciar la subida: {init_data.get('error') or init_resp.text}")
+
+    data_obj = init_data.get("data") or {}
+    publish_id = str(data_obj.get("publish_id") or "")
+    upload_url = str(data_obj.get("upload_url") or "")
+    if not upload_url:
+        raise RuntimeError(f"TikTok no devolvió upload_url: {init_data}")
+
+    with video_path.open("rb") as fh:
+        for idx in range(total_chunks):
+            start = idx * chunk_size
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            end = start + len(chunk) - 1
+            put_resp = requests.put(
+                upload_url,
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
+                    "Content-Length": str(len(chunk)),
+                    "Content-Type": "video/mp4",
+                },
+                data=chunk,
+                timeout=300,
+            )
+            if put_resp.status_code not in (200, 201, 206):
+                raise RuntimeError(f"Error subiendo chunk {idx + 1}/{total_chunks} a TikTok: HTTP {put_resp.status_code}")
+
+    return {
+        "publish_id": publish_id,
+        "mode": resolved_mode,
+        "status_label": "📥 Enviado a Borradores / Inbox de TikTok" if resolved_mode == "inbox" else "🔒 Subido en Privado (SELF_ONLY)",
+        "note": (
+            "Abre la app de TikTok → Bandeja de entrada → para revisar portada, hashtags y publicar."
+            if resolved_mode == "inbox"
+            else "El video quedó guardado como Privado (SELF_ONLY) en tu perfil de TikTok."
+        ),
+    }

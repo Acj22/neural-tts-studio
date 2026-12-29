@@ -17,6 +17,12 @@ outputs/
 settings.json
 youtube_client_secrets.json
 youtube_token.json
+facebook_config.json
+tiktok_config.json
+tiktok_token.json
+server_jobs.json
+batch_queue.json
+channel_analytics_cache.json
 music_library/
 test_*.png
 test_*.jpg
@@ -24,7 +30,9 @@ test_*.webp
 test_*.html
 test_*.wav
 test_*.mp3
-test_*.py
+/test_*.py
+studio/blender/test_*.py
+!tests/test_*.py
 _test_*.py
 _debug_*.py
 _check_*.py

@@ -26,6 +26,7 @@ DEFAULT_REDIRECT_URI = "http://127.0.0.1:7860/api/youtube/oauth/callback"
 YOUTUBE_SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
 ]
 
 _PENDING_FLOWS: dict[str, Any] = {}
@@ -85,13 +86,26 @@ def _load_valid_credentials():
 
     if not TOKEN_FILE.exists():
         return None
-    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), YOUTUBE_SCOPES)
+    # No exigir YOUTUBE_SCOPES aquí para mantener compatibles tokens existentes creados antes de añadir yt-analytics.readonly
+    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE))
     if creds and creds.expired and creds.refresh_token:
         creds.refresh(Request())
         TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
     if creds and creds.valid:
         return creds
     return None
+
+
+def has_analytics_scope() -> bool:
+    """Indica si el token OAuth actual incluye el permiso de lectura de YouTube Analytics."""
+    try:
+        creds = _load_valid_credentials()
+        if not creds:
+            return False
+        scopes = set(creds.scopes or [])
+        return "https://www.googleapis.com/auth/yt-analytics.readonly" in scopes
+    except Exception:
+        return False
 
 
 def _fetch_channel_info(creds) -> dict[str, Any]:
@@ -124,6 +138,7 @@ def get_connection_status(callback_url: str = DEFAULT_REDIRECT_URI) -> dict[str,
     out: dict[str, Any] = {
         "has_client_config": has_client,
         "connected": False,
+        "has_analytics_scope": False,
         "channel_title": "",
         "channel_id": "",
         "channel_thumbnail": "",
@@ -143,6 +158,7 @@ def get_connection_status(callback_url: str = DEFAULT_REDIRECT_URI) -> dict[str,
                 _CHANNEL_CACHE.clear()
                 _CHANNEL_CACHE.update(info)
         out["connected"] = True
+        out["has_analytics_scope"] = "https://www.googleapis.com/auth/yt-analytics.readonly" in set(creds.scopes or [])
         out["channel_id"] = _CHANNEL_CACHE.get("channel_id", "")
         out["channel_title"] = _CHANNEL_CACHE.get("channel_title", "Canal conectado")
         out["channel_thumbnail"] = _CHANNEL_CACHE.get("channel_thumbnail", "")

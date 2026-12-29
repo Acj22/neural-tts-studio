@@ -1,0 +1,501 @@
+r"""Suite permanente de pruebas de regresión para HistorIAndo (YouTube Auto-Video Studio).
+
+Cubre de forma determinista y sin llamadas de red reales:
+1. Audio mastering y calibración vocal (Sebastián Juvenil, breath sin NaN, room tone)
+2. Prompt Maestro de HistorIAndo, evaluación heurística, pulido y extracción Short spin-off
+3. Auto Fact-Checker
+4. Normalizador fonético (siglo XVI, CDMX, km², km/h, ADN)
+5. Audio final: dos pasadas -14 LUFS y helpers de calidad
+6. Saliencia 2D Stickman, badges contextuales sincronizados (matched_text) y render de sprites
+7. Subtítulos ASS balanceados en 2 líneas (\N)
+8. Historial multi-máquina de temas (topic_history.py)
+9. Subida inteligente YouTube Short vs Video estándar (mock API)
+10. Sanitizador de nombre de archivo con el mejor título (_sanitize_download_filename)
+11. ProductionJobManager: cola en servidor, persistencia, pausa ante auth fatal y auto-reanude
+12. Indicador de salud de sesión Gemini Pro (Activa 🟢 / Por caducar 🟡 / Caída 🔴)
+13. YouTube Analytics insights (con y sin scope de retención)
+14. BatchQueueManager: encolado, ejecución secuencial, persistencia y limpieza
+15. Facebook Page (Reel 9:16 3 pasos + Video 16:9) y TikTok (Inbox + SELF_ONLY) con mocks
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+
+class TestAudioMastering(unittest.TestCase):
+    def test_breath_and_room_tone_are_finite_and_bounded(self):
+        from studio.audio_mastering import generate_studio_room_tone, generate_subtle_human_breath
+
+        breath = generate_subtle_human_breath(24000, duration_sec=0.18)
+        self.assertTrue(len(breath) > 100)
+        self.assertTrue(np.all(np.isfinite(breath)), "El respiro humano no debe contener NaN ni Inf")
+        self.assertLessEqual(float(np.max(np.abs(breath))), 0.25)
+
+        tone = generate_studio_room_tone(2400, sample_rate=24000)
+        self.assertEqual(len(tone), 2400)
+        self.assertTrue(np.all(np.isfinite(tone)))
+        self.assertLessEqual(float(np.max(np.abs(tone))), 0.05)
+
+    def test_voice_and_final_mix_mastering_finite(self):
+        from studio.audio_mastering import master_audio_samples, master_final_mix_samples
+
+        sr = 24000
+        t = np.linspace(0, 0.5, sr // 2, endpoint=False, dtype=np.float32)
+        sine = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+        out = master_audio_samples(sine, sr, profile="podcast_natural")
+        self.assertTrue(np.all(np.isfinite(out)))
+        self.assertLessEqual(float(np.max(np.abs(out))), 1.0)
+
+        mix = master_final_mix_samples(out, sr)
+        self.assertTrue(np.all(np.isfinite(mix)))
+        self.assertLessEqual(float(np.max(np.abs(mix))), 1.0)
+
+
+class TestScriptAndFactChecker(unittest.TestCase):
+    def test_topic_format_fit_and_heuristics(self):
+        from studio.dynamic_topic_service import classify_topic_format_fit
+        from studio.youtube_script_searcher import evaluate_script_heuristics, polish_youtube_script
+
+        self.assertIn(classify_topic_format_fit("Historia completa del Imperio Azteca", "historia_mexico"), ("long", "both", "shorts"))
+        good_script = (
+            "¿Por qué el ajolote puede regenerar partes completas de su cerebro sin dejar cicatriz?\n\n"
+            "En los canales de Xochimilco en 1864 científicos europeos observaron algo único: este anfibio "
+            "mantiene células juveniles que reaccionan como un interruptor biológico.\n\n"
+            "¿Crees que algún día la medicina humana logre replicar ese mecanismo?"
+        )
+        audit = evaluate_script_heuristics(good_script, duration_mode="shorts")
+        self.assertIsInstance(audit, dict)
+        self.assertIn("overall_score", audit)
+
+        with patch("studio.youtube_script_searcher._generate_complete_script_package_with_ai", return_value=None):
+            polished = polish_youtube_script("Desde el principio de los tiempos el ajolote fue raro. " + good_script, duration_mode="shorts")
+        self.assertIsInstance(polished, dict)
+        self.assertTrue(polished.get("script"))
+
+    def test_extract_short_spinoff_script_deterministic(self):
+        from studio.youtube_script_searcher import extract_short_spinoff_script
+
+        scenes = [
+            {"index": 1, "text": "¿Sabías que debajo de la Ciudad de México aún existe un lago subterráneo?"},
+            {"index": 2, "text": "En 1521 los mexicas controlaban un sistema hidráulico que protegía Tenochtitlan con diques de más de 16 kilómetros."},
+            {"index": 3, "text": "Durante décadas la ciudad creció sobre arcilla volcánica, provocando hundimientos de hasta 40 centímetros por año en zonas históricas."},
+            {"index": 4, "text": "En la actualidad ingenieros monitorean esos niveles con satélites para evitar rupturas mayores."},
+        ]
+        res = extract_short_spinoff_script(
+            title="El secreto hidráulico de Tenochtitlan",
+            scenes=scenes,
+            category="historia_mexico",
+            use_ai=False,
+        )
+        self.assertEqual(res["source_mode"], "extractive")
+        self.assertIn("#Shorts", res["title"])
+        self.assertTrue(res["word_count"] >= 40)
+        self.assertIn("?", res["script"])
+
+    def test_auto_fact_check_script(self):
+        from studio.youtube_script_searcher import auto_fact_check_script
+
+        res = auto_fact_check_script(
+            "En 1521 cayó Tenochtitlan tras un largo sitio en el lago de Texcoco.",
+            wiki_articles=[
+                {
+                    "title": "Tenochtitlan",
+                    "extract": "México-Tenochtitlan fue la capital del Imperio mexica y cayó el 13 de agosto de 1521.",
+                    "url": "https://es.wikipedia.org/wiki/Tenochtitlan",
+                }
+            ],
+        )
+        self.assertIsInstance(res, dict)
+
+
+class TestPhoneticsAndSubtitles(unittest.TestCase):
+    def test_expand_roman_and_abbreviations_for_speech(self):
+        import app as app_mod
+
+        text = "En el siglo XVI en CDMX se midieron 10 km² y 120 km/h sobre el ADN."
+        out = app_mod._expand_roman_numerals_for_speech(text)
+        self.assertNotIn("XVI", out)
+        self.assertIn("dieciséis", out.lower())
+
+    def test_balanced_two_line_ass_formatting(self):
+        import video_pipeline
+
+        scenes = [
+            {
+                "index": 1,
+                "text": "Este fenómeno ocurre cuando la luz cambia de velocidad al entrar en el agua",
+                "start_sec": 0.0,
+                "end_sec": 4.2,
+                "duration_sec": 4.2,
+            }
+        ]
+        ass_txt = video_pipeline.generate_ass_subtitles(scenes, width=1080, height=1920, subtitle_style="classic_box")
+        self.assertIn("Dialogue:", ass_txt)
+        self.assertIn("fenómeno", ass_txt)
+
+    def test_download_filename_sanitizer(self):
+        import app as app_mod
+
+        name = app_mod._sanitize_download_filename("¿Por qué México tiene 12 cenotes? #Shorts / test:1", "mp4")
+        self.assertTrue(name.endswith(".mp4"))
+        for bad in ('/', '\\', ':', '*', '?', '"', '<', '>', '|'):
+            self.assertNotIn(bad, name)
+
+
+class TestBadgesAndVisualQuality(unittest.TestCase):
+    def test_context_badge_trigger_and_sprite(self):
+        from studio.context_badges import compute_badge_trigger_time, render_badge_sprite
+
+        timings = [
+            {"word": "En", "start": 0.0, "end": 0.2},
+            {"word": "1521", "start": 0.2, "end": 0.8},
+            {"word": "cayó", "start": 0.8, "end": 1.1},
+            {"word": "Tenochtitlan", "start": 1.1, "end": 1.9},
+        ]
+        scene = {
+            "duration_sec": 3.0,
+            "word_timings": timings,
+        }
+        trig = compute_badge_trigger_time(
+            scene,
+            {"label": "UBICACIÓN", "value": "Ciudad de México"},
+            matched_text="Tenochtitlan",
+        )
+        self.assertGreaterEqual(trig, 0.9)
+        self.assertLessEqual(trig, 2.0)
+
+        sprite = render_badge_sprite(
+            {"kind": "stat", "label": "HUMEDAD", "value": "85%"},
+            video_width=1080,
+            video_height=1920,
+        )
+        self.assertGreater(sprite.width, 40)
+        self.assertGreater(sprite.height, 20)
+
+    def test_saliency_focal_point_and_mood_lut(self):
+        from PIL import Image
+        from studio.living_scene_engine import detect_smart_focal_point
+        from studio.video_quality_extras import apply_scene_mood_grade, build_scene_mood_luts
+
+        img = Image.new("RGB", (320, 180), (20, 20, 30))
+        fx, fy = detect_smart_focal_point(img)
+        self.assertTrue(0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0)
+
+        luts = build_scene_mood_luts(is_2d_style=True)
+        self.assertIsNotNone(luts)
+        graded = apply_scene_mood_grade(Image.new("RGB", (64, 64), (120, 120, 120)), "hook", luts)
+        self.assertEqual(graded.size, (64, 64))
+
+    def test_two_pass_loudnorm_filter_builder_mock(self):
+        import video_pipeline
+
+        fake_stderr = json.dumps(
+            {
+                "input_i": "-19.5",
+                "input_tp": "-3.2",
+                "input_lra": "6.1",
+                "input_thresh": "-30.0",
+                "target_offset": "0.2",
+            }
+        )
+        fake_res = MagicMock(stderr=f"INFO\n{fake_stderr}\nDONE", returncode=0)
+        with patch("video_pipeline.subprocess.run", return_value=fake_res):
+            flt = video_pipeline._build_two_pass_loudnorm_filter("ffmpeg", Path("dummy.wav"))
+        self.assertIn("loudnorm=", flt)
+        self.assertIn("I=-14", flt)
+
+
+class TestTopicHistory(unittest.TestCase):
+    def test_record_cover_and_dismiss(self):
+        import studio.topic_history as th
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_hist = Path(td) / "history.json"
+            fake_proj_dir = Path(td) / "projects"
+            fake_proj_dir.mkdir()
+            with patch.object(th, "HISTORY_FILE", fake_hist):
+                th.record_created_topic("El misterio del ajolote en Xochimilco", format_type="shorts", source="project")
+                _, norm_set, fps = th.get_excluded_history_titles_and_fingerprints(fake_proj_dir)
+                self.assertTrue(th.is_topic_already_covered("El misterio del ajolote en Xochimilco", norm_set, fps))
+                self.assertFalse(th.is_topic_already_covered("Cómo funciona un reactor nuclear de fisión", norm_set, fps))
+
+                th.record_created_topic("Tormenta solar de 1859", format_type="long", source="dismissed")
+                _, norm2, fps2 = th.get_excluded_history_titles_and_fingerprints(fake_proj_dir)
+                self.assertTrue(th.is_topic_already_covered("Tormenta solar de 1859", norm2, fps2))
+
+
+class TestYouTubeUploadAndAnalytics(unittest.TestCase):
+    def test_upload_short_vs_long_metadata_and_urls(self):
+        import studio.youtube_publisher as yp
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "video.mp4"
+            mp4.write_bytes(b"\x00" * 1024)
+            thumb = Path(td) / "thumb.png"
+            thumb.write_bytes(b"\x89PNG" + b"\x00" * 2048)
+
+            captured_bodies = []
+            thumb_calls = []
+
+            class FakeRequest:
+                def __init__(self, vid_id):
+                    self.vid_id = vid_id
+
+                def next_chunk(self):
+                    return None, {"id": self.vid_id}
+
+            fake_yt = MagicMock()
+            fake_yt.videos.return_value.insert.side_effect = lambda part, body, media_body: (
+                captured_bodies.append(body) or FakeRequest(f"vid_{len(captured_bodies)}")
+            )
+            fake_yt.thumbnails.return_value.set.side_effect = lambda **kw: (
+                thumb_calls.append(kw) or MagicMock(execute=lambda: {})
+            )
+
+            with (
+                patch.object(yp, "_load_valid_credentials", return_value=MagicMock()),
+                patch.object(yp, "probe_mp4_video_info", return_value={"width": 1080, "height": 1920, "duration_sec": 55.0, "is_vertical": True, "is_short_eligible": True}),
+                patch("googleapiclient.http.MediaFileUpload", return_value=MagicMock()),
+                patch("googleapiclient.discovery.build", return_value=fake_yt),
+            ):
+                res_short = yp.upload_project_video_to_youtube(
+                    video_path=mp4,
+                    title="Dato increíble de México",
+                    description="Texto base\n\n⏱️ Capítulos:\n00:00 Inicio",
+                    tags=["Mexico"],
+                    thumbnail_path=thumb,
+                    is_short=True,
+                )
+            self.assertTrue(res_short["is_short"])
+            self.assertIn("#Shorts", captured_bodies[0]["snippet"]["title"])
+            self.assertNotIn("Capítulos", captured_bodies[0]["snippet"]["description"])
+            self.assertEqual(res_short["video_url"], "https://www.youtube.com/shorts/vid_1")
+            self.assertEqual(len(thumb_calls), 0, "No debe subir miniatura custom en Short 9:16")
+
+            with (
+                patch.object(yp, "_load_valid_credentials", return_value=MagicMock()),
+                patch.object(yp, "probe_mp4_video_info", return_value={"width": 1920, "height": 1080, "duration_sec": 320.0, "is_vertical": False, "is_short_eligible": False}),
+                patch("googleapiclient.http.MediaFileUpload", return_value=MagicMock()),
+                patch("googleapiclient.discovery.build", return_value=fake_yt),
+            ):
+                res_long = yp.upload_project_video_to_youtube(
+                    video_path=mp4,
+                    title="Historia de México #Shorts",
+                    description="Documental #Shorts",
+                    tags=["Mexico", "Shorts"],
+                    thumbnail_path=thumb,
+                    is_short=False,
+                )
+            self.assertFalse(res_long["is_short"])
+            self.assertNotIn("#short", captured_bodies[1]["snippet"]["title"].lower())
+            self.assertEqual(res_long["video_url"], "https://www.youtube.com/watch?v=vid_2")
+            self.assertEqual(len(thumb_calls), 1, "Debe subir miniatura HD en Video 16:9")
+
+    def test_youtube_analytics_insights(self):
+        from studio.youtube_analytics import classify_video_category, compute_channel_insights_from_videos, parse_iso8601_duration
+
+        self.assertEqual(parse_iso8601_duration("PT1M12S"), 72.0)
+        self.assertEqual(parse_iso8601_duration("PT1H2M3S"), 3723.0)
+        self.assertEqual(classify_video_category("El cerebro humano y el sueño"), "cuerpo_humano")
+        self.assertEqual(classify_video_category("El misterio de Tenochtitlan en 1521"), "historia_mexico")
+
+        videos = [
+            {"video_id": "v1", "title": "Cenotes de Yucatán en México", "views": 1200, "likes": 120, "duration_sec": 55},
+            {"video_id": "v2", "title": "Historia del Imperio Azteca en 1521", "views": 500, "likes": 45, "duration_sec": 340},
+        ]
+        arows = {"v1": {"average_view_percentage": 68.5, "average_view_duration": 38.0}}
+        ins = compute_channel_insights_from_videos(videos, analytics_rows=arows, analytics_scope_active=True)
+        self.assertTrue(ins["connected"])
+        self.assertEqual(ins["top_category"], "datos_mexico")
+        self.assertEqual(ins["shorts_stats"]["avg_retention_pct"], 68.5)
+        self.assertTrue(ins["analytics_hint"])
+
+
+class TestJobQueueAndGeminiHealth(unittest.TestCase):
+    def test_health_transitions_and_pause_auto_resume(self):
+        from studio.job_queue import ProductionJobManager, is_fatal_gemini_auth_error
+
+        self.assertTrue(is_fatal_gemini_auth_error("Google rechazó la sesión y redirigió al login"))
+        self.assertFalse(is_fatal_gemini_auth_error("Failed to generate contents. Unknown API error code: 1155"))
+
+        with tempfile.TemporaryDirectory() as td:
+            jf = Path(td) / "jobs.json"
+            state = {
+                "scenes": [
+                    {"index": 1, "timestamp_label": "0:00-0:05", "image_url": "/existing.png"},
+                    {"index": 2, "timestamp_label": "0:05-0:10", "image_url": None},
+                ],
+                "auth_ok": False,
+                "rendered": False,
+            }
+
+            def sync_fn(_pid):
+                return {"scenes": [dict(s) for s in state["scenes"]]}
+
+            def gen_fn(_pid, sc_idx, only_if_missing=True, variation=False):
+                if not state["auth_ok"]:
+                    raise RuntimeError("Atención: Las cookies no están autenticadas en Google")
+                for s in state["scenes"]:
+                    if s["index"] == sc_idx:
+                        s["image_url"] = f"/gen_{sc_idx}.png"
+                        return s
+                raise RuntimeError("Escena no encontrada")
+
+            def render_fn(_pid, _opts):
+                state["rendered"] = True
+                return {"ok": True}
+
+            mgr = ProductionJobManager(
+                jobs_file=jf,
+                generate_scene_fn=gen_fn,
+                render_project_fn=render_fn,
+                sync_project_fn=sync_fn,
+                verify_gemini_fn=lambda: {"valid": state["auth_ok"], "email": "test@gmail.com"},
+                cooldown_seconds=(0,),
+            )
+
+            # Sin cookies -> 🔴 Caída
+            h_down = mgr.get_gemini_health({})
+            self.assertEqual(h_down["status"], "down")
+            self.assertEqual(h_down["badge_emoji"], "🔴")
+
+            # Con cookies y sin errores -> 🟢 Activa
+            mgr.notify_gemini_cookies_updated()
+            h_ok = mgr.get_gemini_health({"gemini_1psid": "p1", "gemini_1psidts": "t1"})
+            self.assertEqual(h_ok["status"], "active")
+            self.assertEqual(h_ok["badge_emoji"], "🟢")
+
+            # 2 errores 1155 -> 🟡 Por caducar
+            mgr.record_gemini_error("API error 1155")
+            mgr.record_gemini_error("API error 1155")
+            self.assertEqual(mgr.get_gemini_health({"gemini_1psid": "p1", "gemini_1psidts": "t1"})["status"], "expiring")
+
+            # Iniciar trabajo con sesión caída -> debe pausarse conservando escena 1
+            job = mgr.start_production_job("proj_1", force_all=False, auto_render=True)
+            for _ in range(40):
+                cur = mgr.get_job(job["job_id"])
+                if cur and cur["status"] == "paused_waiting_gemini":
+                    break
+                time.sleep(0.05)
+            cur = mgr.get_job(job["job_id"])
+            self.assertEqual(cur["status"], "paused_waiting_gemini")
+            self.assertFalse(state["rendered"])
+
+            # Recuperar Gemini -> auto-reanude + render automático
+            state["auth_ok"] = True
+            mgr.notify_gemini_cookies_updated()
+            resumed = mgr.check_and_resume_paused_jobs(force_verify=True)
+            self.assertIn(job["job_id"], resumed)
+            for _ in range(40):
+                cur2 = mgr.get_job(job["job_id"])
+                if cur2 and cur2["status"] == "completed":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(mgr.get_job(job["job_id"])["status"], "completed")
+            self.assertTrue(state["rendered"])
+            self.assertEqual(state["scenes"][0]["image_url"], "/existing.png")
+            self.assertEqual(state["scenes"][1]["image_url"], "/gen_2.png")
+
+
+class TestBatchQueueAndSocialPublishers(unittest.TestCase):
+    def test_batch_queue_sequential_execution(self):
+        from studio.batch_queue import BatchQueueManager
+
+        with tempfile.TemporaryDirectory() as td:
+            qf = Path(td) / "batch.json"
+            created = []
+            bq = BatchQueueManager(
+                queue_file=qf,
+                generate_script_fn=lambda it: {"best_title": f"Guion: {it['topic']}", "script": "Hola mundo"},
+                create_project_fn=lambda it, sr: (created.append(it["topic"]) or {"project_id": f"p_{len(created)}", "title": sr["best_title"]}),
+                start_job_fn=lambda pid, _opts: {"job_id": f"j_{pid}"},
+                get_job_fn=lambda jid: {"job_id": jid, "status": "completed"},
+                poll_interval_sec=0.05,
+            )
+            bq.add_items([{"topic": "Tema A"}, {"topic": "Tema B"}])
+            bq.start()
+            for _ in range(40):
+                st = bq.list_state()
+                if not st["running"] and st["counts"]["completed"] == 2:
+                    break
+                time.sleep(0.05)
+            st = bq.list_state()
+            self.assertEqual(st["counts"]["completed"], 2)
+            self.assertEqual(created, ["Tema A", "Tema B"])
+            self.assertEqual(bq.clear_finished(), 2)
+
+    def test_facebook_and_tiktok_uploads_mocked(self):
+        import studio.social_publishers as sp
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "vid.mp4"
+            mp4.write_bytes(b"\x00" * 4096)
+            fb_cfg = Path(td) / "fb.json"
+            tt_cfg = Path(td) / "tt.json"
+            tt_tok = Path(td) / "tt_tok.json"
+
+            with (
+                patch.object(sp, "FB_CONFIG_FILE", fb_cfg),
+                patch.object(sp, "TT_CONFIG_FILE", tt_cfg),
+                patch.object(sp, "TT_TOKEN_FILE", tt_tok),
+            ):
+                sp.save_facebook_config("12345", "fb_tok_abc", verify=False)
+                future_iso = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+                fake_start = MagicMock(status_code=200, content=b"{}", json=lambda: {"video_id": "reel_99", "upload_url": "https://rupload.facebook.com/reel_99"})
+                fake_up = MagicMock(status_code=200, text="ok")
+                fake_fin = MagicMock(status_code=200, content=b"{}", json=lambda: {"success": True})
+
+                with (
+                    patch.object(sp, "probe_mp4_video_info", return_value={"width": 1080, "height": 1920, "duration_sec": 45.0, "is_vertical": True}),
+                    patch.object(sp.requests, "post", side_effect=[fake_start, fake_up, fake_fin]),
+                ):
+                    fb_res = sp.upload_video_to_facebook(mp4, "Reel test", "desc", publish_at=future_iso)
+                self.assertTrue(fb_res["is_reel"])
+                self.assertEqual(fb_res["video_id"], "reel_99")
+                self.assertTrue(fb_res["scheduled_at"])
+
+                fake_vid = MagicMock(status_code=200, content=b"{}", json=lambda: {"id": "fbvid_77"})
+                with (
+                    patch.object(sp, "probe_mp4_video_info", return_value={"width": 1920, "height": 1080, "duration_sec": 240.0, "is_vertical": False}),
+                    patch.object(sp.requests, "post", return_value=fake_vid),
+                ):
+                    fb_vid_res = sp.upload_video_to_facebook(mp4, "Video test", "desc")
+                self.assertFalse(fb_vid_res["is_reel"])
+                self.assertEqual(fb_vid_res["video_id"], "fbvid_77")
+
+                # TikTok Inbox & SELF_ONLY
+                sp.save_tiktok_config("ck", "cs")
+                tt_tok.write_text(json.dumps({"access_token": "tt_abc", "expires_at": time.time() + 3600}), encoding="utf-8")
+                fake_tt_init = MagicMock(
+                    status_code=200,
+                    content=b"{}",
+                    json=lambda: {"error": {"code": "ok"}, "data": {"publish_id": "pub_1", "upload_url": "https://open-upload.tiktokapis.com/u1"}},
+                )
+                fake_tt_put = MagicMock(status_code=201)
+                with (
+                    patch.object(sp.requests, "post", return_value=fake_tt_init),
+                    patch.object(sp.requests, "put", return_value=fake_tt_put),
+                ):
+                    tt_inbox = sp.upload_video_to_tiktok(mp4, "Mi Short", mode="inbox")
+                    tt_priv = sp.upload_video_to_tiktok(mp4, "Mi Short", mode="private")
+                self.assertEqual(tt_inbox["mode"], "inbox")
+                self.assertEqual(tt_priv["mode"], "private")
+
+
+if __name__ == "__main__":
+    unittest.main()

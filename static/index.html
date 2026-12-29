@@ -211,6 +211,8 @@
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-xs font-bold text-indigo-200">1. ⭐ Sesión de Gemini Pro (Guiones + Imágenes + Portadas)</span>
                 <span id="geminiProStatusBadge" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Gemini Pro: sin conectar</span>
+                <span id="geminiHealthBadge" class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold" title="Estado de salud en vivo de tu sesión de Gemini Pro">⚪ Verificando...</span>
+                <span id="geminiPausedJobsBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold"></span>
                 <span id="geminiSessionBadge" class="hidden text-[10px] px-2 py-0.5 rounded-full font-medium"></span>
               </div>
               <div class="flex items-center gap-2">
@@ -625,6 +627,59 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <option value="">📂 Cargando lista de proyectos guardados...</option>
               </select>
             </div>
+
+            <!-- 📊 PUNTO 3: YouTube Analytics + Ideas Guiadas por Rendimiento Real -->
+            <details id="ytAnalyticsDetails" class="rounded-xl bg-slate-950/75 border border-sky-500/30 p-3 text-xs space-y-2.5">
+              <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sky-300">📊 Rendimiento del Canal (YouTube Analytics)</span>
+                  <span id="ytAnalyticsSummaryBadge" class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold">Sin analizar</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="btnRefreshYtAnalytics" onclick="event.preventDefault(); event.stopPropagation(); loadYouTubeAnalyticsInsights(true);" class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-[10px] font-bold transition">
+                    🔄 Actualizar Métricas
+                  </button>
+                  <span class="text-[10px] text-slate-400">▼</span>
+                </div>
+              </summary>
+              <div id="ytAnalyticsBody" class="pt-2 border-t border-slate-800 text-[11px] text-slate-300">
+                Pulsa "Actualizar Métricas" para analizar tus vistas, retención y categorías líderes. Estas métricas guían automáticamente tus guiones e ideas nuevas.
+              </div>
+            </details>
+
+            <!-- 🗂️ PUNTO 4: Cola Programada Multi-Tema (Producción Secuencial en Lote) -->
+            <details id="ytBatchQueueDetails" class="rounded-xl bg-slate-950/75 border border-violet-500/35 p-3 text-xs space-y-2.5">
+              <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-violet-300">🗂️ Cola Automática de Temas (Producción en Lote)</span>
+                  <span id="ytBatchQueueBadge" class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold">0 en cola</span>
+                </div>
+                <span class="text-[10px] text-slate-400">▼</span>
+              </summary>
+              <div class="pt-2 border-t border-slate-800 space-y-2.5">
+                <p class="text-[11px] text-slate-400">Escribe 1 tema por línea. El servidor redactará guiones, sintetizará voz, generará imágenes con Gemini Pro y renderizará cada video uno tras otro aunque cierres el navegador.</p>
+                <textarea id="ytBatchTopicsInput" rows="3" placeholder="Por qué el ajolote nunca envejece&#10;El misterio de los cenotes sagrados de Yucatán&#10;Por qué sentimos escalofríos al escuchar música" class="w-full rounded-lg bg-slate-900 border border-violet-500/35 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-violet-400"></textarea>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select id="ytBatchCategorySelect" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100">
+                    <option value="datos_mexico">🇲🇽 Datos de México</option>
+                    <option value="historia_mexico">🏛️ Historia de México</option>
+                    <option value="cuerpo_humano">🧠 Cuerpo Humano</option>
+                    <option value="curiosidades">✨ Curiosidades</option>
+                  </select>
+                  <select id="ytBatchDurationSelect" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100">
+                    <option value="shorts" selected>📱 Short (9:16)</option>
+                    <option value="youtube_2_3m">🎬 Video 2–3 min (16:9)</option>
+                    <option value="youtube_4_6m">🎬 Video 4–6 min (16:9)</option>
+                    <option value="youtube_8_10m">📽️ Documental 8–10 min (16:9)</option>
+                  </select>
+                  <button type="button" onclick="addBatchQueueTopics()" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition">➕ Agregar</button>
+                  <button type="button" id="btnBatchStart" onclick="startBatchQueue()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">▶ Iniciar Cola</button>
+                  <button type="button" id="btnBatchStop" onclick="stopBatchQueue()" class="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-white text-xs font-bold transition">⏹ Pausar</button>
+                  <button type="button" onclick="clearDoneBatchQueue()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-xs transition">🧹 Limpiar</button>
+                </div>
+                <div id="ytBatchQueueList" class="space-y-1.5 max-h-56 overflow-y-auto"></div>
+              </div>
+            </details>
 
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1119,9 +1174,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
           <!-- Barra de Progreso del Automatizador -->
           <div id="ytProgressBox" class="hidden p-4 rounded-xl bg-slate-900/90 border border-indigo-500/30 space-y-2">
-            <div class="flex items-center justify-between text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span id="ytProgressText" class="text-indigo-200 font-medium">Procesando...</span>
-              <span id="ytProgressPct" class="mono text-indigo-300">0%</span>
+              <div class="flex items-center gap-2">
+                <span id="ytProgressPct" class="mono text-indigo-300">0%</span>
+                <button type="button" id="btnCancelServerJob" onclick="cancelActiveServerJob()" class="hidden px-2 py-0.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[10px] font-bold transition">⏹ Cancelar</button>
+              </div>
             </div>
             <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
               <div id="ytProgressBar" class="h-full bg-gradient-to-r from-indigo-500 to-pink-500 transition-all duration-300" style="width: 5%"></div>
@@ -1150,6 +1208,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <a id="ytSrtLink" href="#" download="subtitulos_timestamps.srt" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
                   💬 Timestamps (.SRT)
                 </a>
+                <button type="button" id="btnCreateShortSpinoff" onclick="createShortSpinOffFromCurrent()" class="hidden px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-xs font-bold text-sky-200 transition" title="Extrae el momento más viral de este video 16:9 y genera un Short 9:16 automático">
+                  📱 Crear Short Automático (9:16)
+                </button>
                 <button type="button" id="btnCopyPublishKit" onclick="copyCurrentProjectPublishKit()" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-xs font-semibold text-amber-200 transition" title="Copia Título, Descripción SEO, Capítulos 00:00, Tags y Comentario Fijado">
                   📦 Copiar Kit YouTube Studio
                 </button>
@@ -1411,6 +1472,70 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
 
                 <div id="ytUploadSuccessBox" class="hidden p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-200 space-y-1"></div>
               </div>
+
+              <!-- 📘 Facebook Page & 🎵 TikTok Direct Upload Panels (Punto 5) -->
+              <details id="socialDirectUploadDetails" class="rounded-xl bg-slate-950/90 border border-indigo-500/35 p-3.5 text-xs space-y-3">
+                <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-bold text-indigo-200">📘 Facebook Page (Reels / Videos) &amp; 🎵 TikTok (Borradores / Privado)</span>
+                    <span id="fbStatusBadge" class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold">FB: Sin conectar</span>
+                    <span id="ttStatusBadge" class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold">TikTok: Sin conectar</span>
+                  </div>
+                  <span class="text-[10px] text-slate-400">▼</span>
+                </summary>
+                <div class="pt-3 border-t border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <!-- Facebook -->
+                  <div class="p-3 rounded-lg bg-slate-900/75 border border-blue-500/30 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-bold text-blue-300">📘 Facebook Page (Meta Graph API)</span>
+                      <button type="button" id="btnDisconnectFb" onclick="disconnectFacebook()" class="hidden px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Desconectar</button>
+                    </div>
+                    <details class="text-[11px] text-slate-300 bg-slate-950/60 border border-slate-800 rounded-lg p-2">
+                      <summary class="cursor-pointer text-blue-300 font-semibold">⚙️ Configurar Page ID &amp; Access Token</summary>
+                      <div class="pt-2 space-y-1.5">
+                        <input id="fbPageIdInput" type="text" placeholder="Facebook Page ID (ej. 123456789012345)" class="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                        <input id="fbPageTokenInput" type="password" placeholder="Page Access Token (pages_manage_posts, pages_show_list)" class="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                        <button type="button" onclick="saveFacebookConfig()" class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">💾 Guardar Facebook</button>
+                      </div>
+                    </details>
+                    <input id="fbUploadTitleInput" type="text" placeholder="Título para Facebook..." class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                    <textarea id="fbUploadDescInput" rows="2" placeholder="Descripción y hashtags..." class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200"></textarea>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <input id="fbScheduleInput" type="datetime-local" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200" title="Opcional: programar (mín. 10 min en el futuro)" />
+                      <button type="button" id="btnUploadFacebook" onclick="uploadCurrentProjectToFacebook()" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition">🚀 Subir a Facebook</button>
+                    </div>
+                    <div id="fbUploadResultBox" class="hidden p-2 rounded bg-emerald-500/15 border border-emerald-500/40 text-[11px] text-emerald-200"></div>
+                  </div>
+                  <!-- TikTok -->
+                  <div class="p-3 rounded-lg bg-slate-900/75 border border-fuchsia-500/30 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-bold text-fuchsia-300">🎵 TikTok (Content Posting API v2)</span>
+                      <div class="flex items-center gap-1.5">
+                        <button type="button" id="btnConnectTikTok" onclick="connectTikTokOAuth()" class="px-2.5 py-1 rounded bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[10px] font-bold">🔐 Conectar TikTok</button>
+                        <button type="button" id="btnDisconnectTikTok" onclick="disconnectTikTok()" class="hidden px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">Desconectar</button>
+                      </div>
+                    </div>
+                    <details class="text-[11px] text-slate-300 bg-slate-950/60 border border-slate-800 rounded-lg p-2">
+                      <summary class="cursor-pointer text-fuchsia-300 font-semibold">⚙️ Configurar Client Key &amp; Client Secret</summary>
+                      <div class="pt-2 space-y-1.5">
+                        <div class="text-[10px] text-slate-400">Redirect URI: <code id="ttCallbackCode" class="text-amber-300 select-all">http://127.0.0.1:7860/api/tiktok/oauth/callback</code></div>
+                        <input id="ttClientKeyInput" type="text" placeholder="TikTok Client Key" class="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                        <input id="ttClientSecretInput" type="password" placeholder="TikTok Client Secret" class="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                        <button type="button" onclick="saveTikTokConfig()" class="px-3 py-1 rounded bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold">💾 Guardar TikTok</button>
+                      </div>
+                    </details>
+                    <input id="ttUploadTitleInput" type="text" maxlength="150" placeholder="Título / descripción breve para TikTok..." class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                    <div class="flex flex-wrap items-center gap-2">
+                      <select id="ttUploadModeSelect" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-200">
+                        <option value="inbox" selected>📥 Borrador en TikTok Inbox (Recomendado)</option>
+                        <option value="private">🔒 Privado (SELF_ONLY)</option>
+                      </select>
+                      <button type="button" id="btnUploadTikTok" onclick="uploadCurrentProjectToTikTok()" class="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold transition">🚀 Subir a TikTok</button>
+                    </div>
+                    <div id="ttUploadResultBox" class="hidden p-2 rounded bg-emerald-500/15 border border-emerald-500/40 text-[11px] text-emerald-200"></div>
+                  </div>
+                </div>
+              </details>
             </div>
 
             <!-- 🎨 Estudio Automático de Portada IA (Gemini Pro) y Miniatura Viral HD -->
@@ -3090,6 +3215,16 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       if (document.getElementById("btnUpdateVoiceExisting")) {
         document.getElementById("btnUpdateVoiceExisting").classList.remove("hidden");
       }
+      const spinoffBtn = document.getElementById("btnCreateShortSpinoff");
+      if (spinoffBtn) {
+        spinoffBtn.classList.toggle("hidden", currentProject.aspect_ratio !== "16:9");
+      }
+      const fbT = document.getElementById("fbUploadTitleInput");
+      if (fbT && !fbT.value) fbT.value = currentProject.title || "";
+      const fbD = document.getElementById("fbUploadDescInput");
+      if (fbD && !fbD.value) fbD.value = currentProject.seo_description || "";
+      const ttT = document.getElementById("ttUploadTitleInput");
+      if (ttT && !ttT.value) ttT.value = (currentProject.title || "").slice(0, 150);
       document.getElementById("ytTotalDurationBadge").textContent = `${currentProject.scenes.length} escenas · ${currentProject.total_duration_sec}s totales`;
       const freshAudioUrl = currentProject.master_audio_url.includes("?")
         ? `${currentProject.master_audio_url}&r=${Date.now()}`
@@ -3703,130 +3838,179 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       }
     }
 
-    async function generateAllMissingImages(forceAll = false, autoRenderWhenComplete = true) {
-      if (!currentProject) return;
-      if (isGeneratingYTImages) {
-        return;
+    function _collectCurrentRenderOptions() {
+      const burnSubs = document.getElementById("ytBurnSubs")?.checked ?? true;
+      const showContextBadges = document.getElementById("ytShowContextBadges")?.checked ?? true;
+      const cinemaMastering = document.getElementById("ytCinemaMastering")?.checked ?? true;
+      const showProgressBar = document.getElementById("ytShowProgressBar")?.checked ?? true;
+      const enableSfx = document.getElementById("ytEnableSfx")?.checked ?? true;
+      const showChapterBanners = document.getElementById("ytShowChapterBanners")?.checked ?? true;
+      const includeEndScreen = document.getElementById("ytIncludeEndScreen")?.checked ?? true;
+      const showIntroHook = document.getElementById("ytShowIntroHook")?.checked ?? true;
+      const enableParallax25d = document.getElementById("ytEnableParallax25d")?.checked ?? true;
+      const enableKeywordPunch = document.getElementById("ytEnableKeywordPunch")?.checked ?? true;
+      const normalizeSceneColor = document.getElementById("ytNormalizeSceneColor")?.checked ?? true;
+      const hookBadgeTxt = (document.getElementById("ytThumbHookBadge")?.textContent || "").trim();
+      const introHookText = (currentProject?.thumbnail_hook || hookBadgeTxt || "").trim() || null;
+      const fpsEl = document.getElementById("ytRenderFps");
+      const transEl = document.getElementById("ytRenderTransition");
+      const durEl = document.getElementById("ytRenderDuration");
+      const subStyleEl = document.getElementById("ytRenderSubtitleStyle") || document.getElementById("ytSubtitleStyle");
+      const camEffectEl = document.getElementById("ytRenderCameraEffect") || document.getElementById("ytCameraEffect");
+      const bgMusicEl = document.getElementById("ytRenderBgMusic") || document.getElementById("ytBgMusic");
+      const bgVolEl = document.getElementById("ytBgMusicVol");
+      return {
+        burn_subtitles: burnSubs,
+        show_context_badges: showContextBadges,
+        cinema_mastering: cinemaMastering,
+        show_progress_bar: showProgressBar,
+        enable_sfx: enableSfx,
+        show_chapter_banners: showChapterBanners,
+        include_end_screen: includeEndScreen,
+        show_intro_hook: showIntroHook,
+        intro_hook_text: introHookText,
+        normalize_scene_color: normalizeSceneColor,
+        enable_parallax_25d: enableParallax25d,
+        enable_keyword_punch: enableKeywordPunch,
+        fps: fpsEl ? parseInt(fpsEl.value, 10) : (currentProject?.fps || 60),
+        transition: transEl ? transEl.value : (currentProject?.transition || "smart_mix"),
+        transition_duration: durEl ? parseFloat(durEl.value) : (currentProject?.transition_duration || 0.5),
+        subtitle_style: subStyleEl ? subStyleEl.value : (currentProject?.subtitle_style || "hormozi_yellow"),
+        camera_effect: camEffectEl ? camEffectEl.value : (currentProject?.camera_effect || "living_ai_motion"),
+        bg_music: bgMusicEl ? bgMusicEl.value : (currentProject?.bg_music || "auto"),
+        bg_music_volume: bgVolEl ? parseFloat(bgVolEl.value) : (currentProject?.bg_music_volume || 0.14),
+      };
+    }
+
+    let _activeJobPollTimer = null;
+    let _activeServerJobId = null;
+
+    function _stopActiveJobPolling() {
+      if (_activeJobPollTimer) {
+        clearInterval(_activeJobPollTimer);
+        _activeJobPollTimer = null;
       }
+      const cBtn = document.getElementById("btnCancelServerJob");
+      if (cBtn) cBtn.classList.add("hidden");
+    }
 
-      const errBox = document.getElementById("ytErrorAlert");
-      if (errBox) errBox.classList.add("hidden");
-
-      isGeneratingYTImages = true;
-      _setBatchImageButtonsDisabled(true);
-      let shouldAutoRender = false;
-
+    async function cancelActiveServerJob() {
+      if (!_activeServerJobId) return;
       try {
-        // Primero sincronizar con el servidor para recuperar cualquier imagen que ya exista en disco
-        await syncCurrentProjectImagesFromServer();
+        await fetch(`/api/jobs/${encodeURIComponent(_activeServerJobId)}/cancel`, { method: "POST" });
+      } catch (e) { /* noop */ }
+    }
 
-        let targets = forceAll
-          ? [...currentProject.scenes]
-          : currentProject.scenes.filter((s) => !s.image_url);
-
-        if (targets.length === 0) {
-          if (!forceAll && autoRenderWhenComplete && !currentProject.video_url) {
-            shouldAutoRender = true;
+    async function pollActiveProjectJob(projectId) {
+      _stopActiveJobPolling();
+      const cancelBtn = document.getElementById("btnCancelServerJob");
+      const errBox = document.getElementById("ytErrorAlert");
+      const tick = async () => {
+        if (!currentProject || currentProject.project_id !== projectId) {
+          _stopActiveJobPolling();
+          return;
+        }
+        try {
+          const r = await fetch(`/api/project/${encodeURIComponent(projectId)}/jobs/active`);
+          if (!r.ok) return;
+          const data = await r.json();
+          const job = data.job;
+          if (!job) {
+            _stopActiveJobPolling();
+            isGeneratingYTImages = false;
+            _setBatchImageButtonsDisabled(false);
+            return;
+          }
+          _activeServerJobId = job.job_id;
+          const st = job.status;
+          if (st === "queued" || st === "running_images" || st === "rendering") {
+            isGeneratingYTImages = true;
+            _setBatchImageButtonsDisabled(true);
+            if (cancelBtn) cancelBtn.classList.remove("hidden");
+            setYTProgress(true, job.message || "Procesando en el servidor...", Number(job.progress_pct || 10));
+            await syncCurrentProjectImagesFromServer();
+          } else if (st === "paused_waiting_gemini") {
+            isGeneratingYTImages = false;
+            _setBatchImageButtonsDisabled(false);
+            if (cancelBtn) cancelBtn.classList.remove("hidden");
+            setYTProgress(true, job.message || "⏸️ Pausado esperando recuperación de Gemini Pro...", Number(job.progress_pct || 15));
+            if (errBox) {
+              errBox.textContent = job.message || "Sesión de Gemini pausada. Se reanudará automáticamente al reconectar cookies.";
+              errBox.classList.remove("hidden");
+            }
+            const topGeminiBox = document.getElementById("geminiProTopBox");
+            if (topGeminiBox) topGeminiBox.open = true;
+            loadGeminiHealthStatus();
+          } else if (st === "completed") {
+            _stopActiveJobPolling();
+            isGeneratingYTImages = false;
+            _setBatchImageButtonsDisabled(false);
+            if (errBox) errBox.classList.add("hidden");
+            setYTProgress(true, job.message || "✅ ¡Producción completada!", 100);
+            const pr = await fetch(`/api/project/${encodeURIComponent(projectId)}`);
+            if (pr.ok) {
+              currentProject = await pr.json();
+              renderProjectUI();
+            }
+            loadProjectsList();
+            setTimeout(() => setYTProgress(false), 2200);
           } else {
+            _stopActiveJobPolling();
+            isGeneratingYTImages = false;
+            _setBatchImageButtonsDisabled(false);
             setYTProgress(false);
-            if (!forceAll && errBox) {
-              errBox.textContent = "✅ Todas las escenas ya tienen su imagen generada. Si deseas reemplazarlas todas, usa '⭐ Regenerar Todas las Escenas'.";
+            if (st === "failed" && errBox) {
+              errBox.textContent = job.message || job.error || "Error en la cola de producción.";
               errBox.classList.remove("hidden");
             }
           }
-          return;
+        } catch (e) { /* noop */ }
+      };
+      await tick();
+      _activeJobPollTimer = setInterval(tick, 2200);
+    }
+
+    async function checkAndAttachActiveProjectJob(projectId) {
+      try {
+        const r = await fetch(`/api/project/${encodeURIComponent(projectId)}/jobs/active`);
+        if (!r.ok) return;
+        const data = await r.json();
+        const job = data.job;
+        if (job && ["queued", "running_images", "rendering", "paused_waiting_gemini"].includes(job.status)) {
+          pollActiveProjectJob(projectId);
         }
+      } catch (e) { /* noop */ }
+    }
 
-        const provLabel = _getActiveProviderLabel();
-        const maxPasses = 3; // 1 pasada principal + hasta 2 rondas automáticas con enfriamiento para errores temporales 1155
-        let fatalAuthStop = false;
+    async function generateAllMissingImages(forceAll = false, autoRenderWhenComplete = true) {
+      if (!currentProject) return;
+      const errBox = document.getElementById("ytErrorAlert");
+      if (errBox) errBox.classList.add("hidden");
 
-        for (let pass = 1; pass <= maxPasses; pass++) {
-          if (pass > 1) {
-            await syncCurrentProjectImagesFromServer();
-            targets = currentProject.scenes.filter((s) => !s.image_url);
-            if (targets.length === 0) {
-              if (errBox) errBox.classList.add("hidden");
-              break;
-            }
-            const waitSecs = pass === 2 ? 5 : 8;
-            for (let s = waitSecs; s >= 1; s--) {
-              setYTProgress(
-                true,
-                `⏳ Enfriamiento anti-1155 (${s}s) antes de reintentar automáticamente ${targets.length} escena(s) pendiente(s) [Ronda ${pass}/${maxPasses}]...`,
-                15
-              );
-              await new Promise((r) => setTimeout(r, 1000));
-            }
-          }
-
-          let done = 0;
-          const onlyMissingFlag = pass > 1 ? true : !forceAll;
-
-          for (const sc of targets) {
-            const liveSc = currentProject.scenes.find((s) => s.index === sc.index);
-            if (onlyMissingFlag && liveSc && liveSc.image_url) {
-              done++;
-              continue;
-            }
-
-            done++;
-            const pct = 10 + (done / targets.length) * 85;
-            const passTag = pass > 1 ? ` [Reintento ${pass - 1}/2]` : "";
-            setYTProgress(
-              true,
-              `Generando con ${provLabel}${passTag}: imagen ${done} de ${targets.length} (Escena #${sc.index} [${sc.timestamp_label}])...`,
-              pct
-            );
-            const ok = await generateSceneImage(sc.index, false, onlyMissingFlag);
-            if (!ok) {
-              const curErr = errBox ? errBox.textContent : "";
-              if (_isFatalAuthCookieError(curErr)) {
-                fatalAuthStop = true;
-                break;
-              }
-              // Si fue error temporal 1155 o timeout, NO frenamos el lote: continuamos con la siguiente escena y la retomamos en la ronda de enfriamiento
-            }
-          }
-
-          if (fatalAuthStop) break;
-          await syncCurrentProjectImagesFromServer();
-          const stillMissing = currentProject.scenes.filter((s) => !s.image_url);
-          if (stillMissing.length === 0) {
-            if (errBox) errBox.classList.add("hidden");
-            break;
-          }
+      try {
+        setYTProgress(true, "🚀 Iniciando cola de producción en el servidor (puedes cerrar o recargar la pestaña)...", 5);
+        const res = await fetch(`/api/project/${encodeURIComponent(currentProject.project_id)}/jobs/produce`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            force_all: Boolean(forceAll),
+            auto_render: Boolean(autoRenderWhenComplete),
+            render_options: _collectCurrentRenderOptions()
+          })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(parseErrorDetail(errData, res.status));
         }
-
-        // #11 Verificar si quedaron todas las imágenes completas para disparar renderizado automático
-        await syncCurrentProjectImagesFromServer();
-        const totalScenesFinal = currentProject.scenes.length;
-        const stillMissingFinal = currentProject.scenes.filter((s) => !s.image_url);
-        if (!fatalAuthStop && totalScenesFinal > 0 && stillMissingFinal.length === 0) {
-          if (errBox) errBox.classList.add("hidden");
-          if (autoRenderWhenComplete) {
-            shouldAutoRender = true;
-          }
-        } else if (stillMissingFinal.length > 0 && errBox) {
-          const existingMsg = (errBox.textContent || "").trim();
-          const statusTail = `Se conservaron ${totalScenesFinal - stillMissingFinal.length} de ${totalScenesFinal} imágenes. Reconecta Gemini si se cortó la sesión y vuelve a pulsar '🎨 Generar Imágenes Faltantes' para completar las ${stillMissingFinal.length} pendientes y renderizar automáticamente.`;
-          if (!existingMsg.includes("Generar Imágenes Faltantes")) {
-            errBox.textContent = existingMsg ? `${existingMsg} · ${statusTail}` : statusTail;
-          }
-          errBox.classList.remove("hidden");
-        }
-      } finally {
+        await pollActiveProjectJob(currentProject.project_id);
+      } catch (err) {
+        setYTProgress(false);
         isGeneratingYTImages = false;
         _setBatchImageButtonsDisabled(false);
-        if (!shouldAutoRender) {
-          setYTProgress(false);
+        if (errBox) {
+          errBox.textContent = "Error iniciando cola del servidor: " + err.message;
+          errBox.classList.remove("hidden");
         }
-      }
-
-      if (shouldAutoRender) {
-        setYTProgress(true, "✅ ¡Todas las imágenes completas! Iniciando renderizado automático del video Full HD (.MP4)...", 88);
-        await renderCurrentProjectVideo(true);
-        setYTProgress(false);
       }
     }
 
@@ -4366,12 +4550,298 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     window.addEventListener("message", (ev) => {
       if (ev && ev.data && ev.data.type === "yt_oauth_complete") {
         loadYouTubeAuthStatus();
+        loadYouTubeAnalyticsInsights(false);
         if (!ev.data.ok && ev.data.error) {
           alert("Aviso OAuth YouTube: " + ev.data.error);
         }
       }
+      if (ev && ev.data && ev.data.type === "tiktok_oauth_complete") {
+        loadSocialStatuses();
+        if (!ev.data.ok && ev.data.error) {
+          alert("Aviso OAuth TikTok: " + ev.data.error);
+        }
+      }
     });
-    setTimeout(() => { loadYouTubeAuthStatus(); }, 300);
+    setTimeout(() => { loadYouTubeAuthStatus(); loadSocialStatuses(); loadGeminiHealthStatus(); loadBatchQueue(); }, 300);
+    setInterval(() => { loadGeminiHealthStatus(); }, 60000);
+
+    // ---- Punto 2: Indicador de Salud de Sesión Gemini Pro ----
+    async function loadGeminiHealthStatus() {
+      const badge = document.getElementById("geminiHealthBadge");
+      const pBadge = document.getElementById("geminiPausedJobsBadge");
+      if (!badge) return;
+      try {
+        const res = await fetch("/api/gemini/health");
+        if (!res.ok) return;
+        const h = await res.json();
+        badge.textContent = `${h.badge_emoji || "⚪"} ${h.badge_label || "Desconocido"}`;
+        badge.title = h.message || "";
+        if (h.status === "active") {
+          badge.className = "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[10px] font-bold";
+        } else if (h.status === "expiring") {
+          badge.className = "px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-200 text-[10px] font-bold";
+        } else {
+          badge.className = "px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/45 text-rose-200 text-[10px] font-bold";
+        }
+        if (pBadge) {
+          const pc = Number(h.paused_jobs_count || 0);
+          if (pc > 0) {
+            pBadge.textContent = `⏸️ ${pc} cola(s) en auto-reanude`;
+            pBadge.classList.remove("hidden");
+          } else {
+            pBadge.classList.add("hidden");
+          }
+        }
+      } catch (e) { /* noop */ }
+    }
+
+    // ---- Punto 3: YouTube Analytics ----
+    async function loadYouTubeAnalyticsInsights(forceRefresh = false) {
+      const body = document.getElementById("ytAnalyticsBody");
+      const badge = document.getElementById("ytAnalyticsSummaryBadge");
+      const btn = document.getElementById("btnRefreshYtAnalytics");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Analizando..."; }
+      try {
+        const url = forceRefresh ? "/api/youtube/analytics/refresh" : "/api/youtube/analytics/insights";
+        const res = await fetch(url, { method: forceRefresh ? "POST" : "GET" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Error leyendo Analytics");
+        if (!data.connected) {
+          if (badge) badge.textContent = "Canal no conectado";
+          if (body) body.textContent = data.message || "Conecta tu canal de YouTube abajo para habilitar Analytics.";
+          return;
+        }
+        if (badge) {
+          badge.textContent = `${data.total_videos_analyzed || 0} videos · ${(data.total_views || 0).toLocaleString()} vistas`;
+          badge.className = "px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-bold";
+        }
+        const sh = data.shorts_stats || {};
+        const lg = data.long_stats || {};
+        const catsHtml = (data.top_categories || []).slice(0, 4).map((c, i) =>
+          `<span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px]">${i === 0 ? "🏆 " : ""}${c.label}: <strong>${Math.round(c.avg_views)}</strong> v/vid${c.avg_retention_pct ? ` · ${c.avg_retention_pct}% ret` : ""}</span>`
+        ).join(" ");
+        const vidsHtml = (data.top_videos || []).slice(0, 3).map((v) =>
+          `<div class="flex items-center justify-between gap-2 py-0.5"><span class="truncate">${v.is_short ? "📱" : "🎬"} ${v.title}</span><span class="mono text-sky-300 shrink-0">${v.views.toLocaleString()} vistas${v.avg_view_pct ? ` · ${v.avg_view_pct}%` : ""}</span></div>`
+        ).join("");
+        const recsHtml = (data.recommendations || []).map((r) => `<li>• ${r}</li>`).join("");
+        if (body) {
+          body.innerHTML = `
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800"><div class="text-[10px] text-slate-400">Vistas promedio</div><div class="text-sm font-bold text-white">${Math.round(data.avg_views || 0)}</div></div>
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800"><div class="text-[10px] text-slate-400">Shorts (${sh.count || 0})</div><div class="text-sm font-bold text-sky-300">${Math.round(sh.avg_views || 0)} v/vid</div></div>
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800"><div class="text-[10px] text-slate-400">Largos (${lg.count || 0})</div><div class="text-sm font-bold text-emerald-300">${Math.round(lg.avg_views || 0)} v/vid</div></div>
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800"><div class="text-[10px] text-slate-400">Curvas Retención</div><div class="text-sm font-bold ${data.analytics_scope_active ? "text-emerald-300" : "text-amber-300"}">${data.analytics_scope_active ? "Activas ✓" : "Re-autorizar"}</div></div>
+            </div>
+            <div class="flex flex-wrap gap-1.5 mb-2">${catsHtml}</div>
+            ${vidsHtml ? `<div class="p-2 rounded-lg bg-slate-900/70 border border-slate-800 mb-2 space-y-0.5"><div class="text-[10px] font-bold text-slate-400 uppercase">Top 3 del canal</div>${vidsHtml}</div>` : ""}
+            <ul class="space-y-0.5 text-[11px] text-amber-200/90">${recsHtml}</ul>`;
+        }
+      } catch (err) {
+        if (body) body.textContent = "Error: " + err.message;
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "🔄 Actualizar Métricas"; }
+      }
+    }
+
+    // ---- Punto 4A: Auto Short Spin-Off (16:9 -> 9:16) ----
+    async function createShortSpinOffFromCurrent() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnCreateShortSpinoff");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Creando Short 9:16..."; }
+      try {
+        const res = await fetch(`/api/project/${encodeURIComponent(currentProject.project_id)}/create-short-spin-off`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auto_produce: true, render_options: _collectCurrentRenderOptions() })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        if (data.short_project && data.short_project.project_id) {
+          currentProject = data.short_project;
+          renderProjectUI();
+          loadProjectsList();
+          pollActiveProjectJob(data.short_project.project_id);
+        }
+      } catch (err) {
+        alert("Error creando Short automático: " + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "📱 Crear Short Automático (9:16)"; }
+      }
+    }
+
+    // ---- Punto 4B: Cola Multi-Tema en Lote ----
+    let _batchPollTimer = null;
+    async function loadBatchQueue() {
+      const listEl = document.getElementById("ytBatchQueueList");
+      const badge = document.getElementById("ytBatchQueueBadge");
+      if (!listEl) return;
+      try {
+        const res = await fetch("/api/batch-queue");
+        if (!res.ok) return;
+        const st = await res.json();
+        const c = st.counts || {};
+        if (badge) {
+          const total = (st.items || []).length;
+          badge.textContent = st.running ? `⚡ Activa · ${c.active || 0} proc / ${c.pending || 0} esp` : `${total} en cola`;
+          badge.className = st.running
+            ? "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold"
+            : "px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold";
+        }
+        const statusIcon = { pending: "⏳", scripting: "✍️", creating_project: "🎙️", producing: "🎨", paused_waiting_gemini: "⏸️", completed: "✅", failed: "❌", cancelled: "🚫" };
+        listEl.innerHTML = (st.items || []).map((it) => `
+          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px]">
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold text-white truncate">${statusIcon[it.status] || "•"} ${it.title || it.topic}</div>
+              <div class="text-[10px] text-slate-400 truncate">${it.duration_mode === "shorts" ? "Short 9:16" : "Video 16:9"} · ${it.message || it.status}</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${it.project_id ? `<button type="button" onclick="loadProjectById('${it.project_id}')" class="px-2 py-0.5 rounded bg-indigo-500/30 hover:bg-indigo-500/50 text-indigo-100 text-[10px]">Abrir</button>` : ""}
+              ${["pending", "completed", "failed", "cancelled", "paused_waiting_gemini"].includes(it.status) ? `<button type="button" onclick="deleteBatchQueueItem('${it.item_id}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600/60 text-slate-300 text-[10px]">✕</button>` : ""}
+            </div>
+          </div>
+        `).join("") || `<div class="text-[11px] text-slate-500 italic">No hay temas en la cola todavía.</div>`;
+        if (st.running && !_batchPollTimer) {
+          _batchPollTimer = setInterval(loadBatchQueue, 4000);
+        } else if (!st.running && _batchPollTimer) {
+          clearInterval(_batchPollTimer);
+          _batchPollTimer = null;
+        }
+      } catch (e) { /* noop */ }
+    }
+
+    async function addBatchQueueTopics() {
+      const ta = document.getElementById("ytBatchTopicsInput");
+      const raw = (ta?.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
+      if (!raw.length) { alert("Escribe al menos un tema (uno por línea)."); return; }
+      const category = document.getElementById("ytBatchCategorySelect")?.value || "datos_mexico";
+      const duration_mode = document.getElementById("ytBatchDurationSelect")?.value || "shorts";
+      const voice_config = {
+        engine: document.getElementById("ytEngineSelect")?.value || "edge",
+        voice: document.getElementById("ytVoiceSelect")?.value || "es-VE-SebastianNeural",
+        pitch_hz: parseInt(document.getElementById("ytPitchSelect")?.value || "1", 10),
+        voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural",
+        custom_style_prompt: document.getElementById("ytCustomStylePrompt")?.value || "",
+      };
+      const res = await fetch("/api/batch-queue/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topics: raw, category, duration_mode, auto_produce: true, voice_config, render_options: _collectCurrentRenderOptions() })
+      });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); alert(parseErrorDetail(d, res.status)); return; }
+      if (ta) ta.value = "";
+      loadBatchQueue();
+    }
+
+    async function startBatchQueue() { await fetch("/api/batch-queue/start", { method: "POST" }); loadBatchQueue(); }
+    async function stopBatchQueue() { await fetch("/api/batch-queue/stop", { method: "POST" }); loadBatchQueue(); }
+    async function deleteBatchQueueItem(id) { await fetch(`/api/batch-queue/${encodeURIComponent(id)}`, { method: "DELETE" }); loadBatchQueue(); }
+    async function clearDoneBatchQueue() { await fetch("/api/batch-queue/clear-done", { method: "POST" }); loadBatchQueue(); }
+
+    // ---- Punto 5: Facebook Page & TikTok ----
+    async function loadSocialStatuses() {
+      try {
+        const [fbR, ttR] = await Promise.all([fetch("/api/facebook/status"), fetch("/api/tiktok/auth/status")]);
+        if (fbR.ok) {
+          const fb = await fbR.json();
+          const b = document.getElementById("fbStatusBadge");
+          const d = document.getElementById("btnDisconnectFb");
+          if (b) {
+            b.textContent = fb.connected ? `FB: ${fb.page_name || fb.page_id}` : "FB: Sin conectar";
+            b.className = fb.connected ? "px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/40 text-blue-200 text-[10px] font-bold" : "px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold";
+          }
+          if (d) d.classList.toggle("hidden", !fb.connected);
+        }
+        if (ttR.ok) {
+          const tt = await ttR.json();
+          const b = document.getElementById("ttStatusBadge");
+          const d = document.getElementById("btnDisconnectTikTok");
+          const cb = document.getElementById("ttCallbackCode");
+          if (cb && tt.callback_url) cb.textContent = tt.callback_url;
+          if (b) {
+            b.textContent = tt.connected ? `TikTok: ${tt.display_name || "Conectado"}` : "TikTok: Sin conectar";
+            b.className = tt.connected ? "px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 text-[10px] font-bold" : "px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold";
+          }
+          if (d) d.classList.toggle("hidden", !tt.connected);
+        }
+      } catch (e) { /* noop */ }
+    }
+
+    async function saveFacebookConfig() {
+      const page_id = document.getElementById("fbPageIdInput")?.value.trim() || "";
+      const page_access_token = document.getElementById("fbPageTokenInput")?.value.trim() || "";
+      const res = await fetch("/api/facebook/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page_id, page_access_token, verify: true }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert("Error Facebook: " + parseErrorDetail(data, res.status)); return; }
+      alert("✅ Facebook Page conectada: " + (data.page_name || data.page_id));
+      loadSocialStatuses();
+    }
+    async function disconnectFacebook() { await fetch("/api/facebook/disconnect", { method: "POST" }); loadSocialStatuses(); }
+    async function uploadCurrentProjectToFacebook() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnUploadFacebook");
+      const box = document.getElementById("fbUploadResultBox");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Subiendo..."; }
+      try {
+        const res = await fetch(`/api/project/${encodeURIComponent(currentProject.project_id)}/facebook/upload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: (document.getElementById("fbUploadTitleInput")?.value || currentProject.title || "HistorIAndo").trim(),
+            description: (document.getElementById("fbUploadDescInput")?.value || "").trim(),
+            publish_at: (document.getElementById("fbScheduleInput")?.value || "").trim() || null,
+            tz_offset_minutes: new Date().getTimezoneOffset()
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        if (box) {
+          box.innerHTML = `✅ Subido como <strong>${data.format_label}</strong>${data.scheduled_at ? ` · Programado UTC: ${data.scheduled_at}` : ""} ${data.post_url ? `· <a href="${data.post_url}" target="_blank" class="underline">Ver publicación</a>` : ""}`;
+          box.classList.remove("hidden");
+        }
+      } catch (err) {
+        alert("Error subiendo a Facebook: " + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "🚀 Subir a Facebook"; }
+      }
+    }
+
+    async function saveTikTokConfig() {
+      const client_key = document.getElementById("ttClientKeyInput")?.value.trim() || "";
+      const client_secret = document.getElementById("ttClientSecretInput")?.value.trim() || "";
+      const res = await fetch("/api/tiktok/auth/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_key, client_secret }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert("Error TikTok: " + parseErrorDetail(data, res.status)); return; }
+      alert("✅ Credenciales de TikTok guardadas. Ahora pulsa '🔐 Conectar TikTok'.");
+      loadSocialStatuses();
+    }
+    function connectTikTokOAuth() { window.open("/api/tiktok/auth/start", "tiktok_oauth", "width=540,height=680"); }
+    async function disconnectTikTok() { await fetch("/api/tiktok/auth/disconnect", { method: "POST" }); loadSocialStatuses(); }
+    async function uploadCurrentProjectToTikTok() {
+      if (!currentProject) return;
+      const btn = document.getElementById("btnUploadTikTok");
+      const box = document.getElementById("ttUploadResultBox");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Subiendo..."; }
+      try {
+        const res = await fetch(`/api/project/${encodeURIComponent(currentProject.project_id)}/tiktok/upload`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: (document.getElementById("ttUploadTitleInput")?.value || currentProject.title || "HistorIAndo").trim(),
+            mode: document.getElementById("ttUploadModeSelect")?.value || "inbox"
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        if (box) {
+          box.innerHTML = `✅ <strong>${data.status_label}</strong><br/><span class="text-slate-300">${data.note || ""}</span>`;
+          box.classList.remove("hidden");
+        }
+      } catch (err) {
+        alert("Error subiendo a TikTok: " + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "🚀 Subir a TikTok"; }
+      }
+    }
 
     function setupVisualizer(audioEl) {
       document.getElementById("visualizerPlaceholder").classList.add("hidden");
@@ -4678,6 +5148,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             if (topGeminiBox) topGeminiBox.open = true;
           }
         }
+        loadGeminiHealthStatus();
       } catch (err) {
         if (alertBox) {
           alertBox.className = "p-2.5 rounded-xl text-xs bg-rose-500/15 border border-rose-500/40 text-rose-200";
@@ -4767,6 +5238,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           }
           renderProjectUI();
           loadProjectsList();
+          checkAndAttachActiveProjectJob(proj.project_id);
         }
       } catch (e) { /* ignorar */ }
     }
