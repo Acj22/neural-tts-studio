@@ -136,8 +136,10 @@ def upload_video_to_facebook(
     is_reel: Optional[bool] = None,
     publish_at: Optional[str] = None,
     tz_offset_minutes: int = 0,
+    draft: bool = False,
 ) -> dict[str, Any]:
-    """Sube un video .MP4 a la Página de Facebook como Reel (9:16 <=90s) o Video estándar."""
+    """Sube un video .MP4 a la Página de Facebook como Reel (9:16 <=90s) o Video estándar.
+    Si draft=True, lo guarda como Borrador (video_state='DRAFT' para Reels o published=false + unpublished_content_type='DRAFT' para Videos)."""
     if not video_path.exists():
         raise FileNotFoundError("Primero renderiza el video (.MP4) antes de subirlo a Facebook.")
     cfg = _read_json(FB_CONFIG_FILE)
@@ -150,7 +152,7 @@ def upload_video_to_facebook(
     resolved_reel = bool(mp4_info["is_vertical"] and 0 < mp4_info["duration_sec"] <= 90.0) if is_reel is None else bool(is_reel)
 
     scheduled_ts: Optional[int] = None
-    if publish_at and publish_at.strip():
+    if (not draft) and publish_at and publish_at.strip():
         scheduled_ts = normalize_facebook_schedule_timestamp(publish_at, tz_offset_minutes=tz_offset_minutes)
 
     clean_title = (title or "HistorIAndo").strip()[:255]
@@ -187,14 +189,16 @@ def upload_video_to_facebook(
         if up_resp.status_code >= 400:
             raise RuntimeError(f"Error subiendo archivo de Reel a Facebook: HTTP {up_resp.status_code} {up_resp.text[:250]}")
 
-        # Paso 3: publicar o programar
+        # Paso 3: publicar, programar o guardar borrador
         finish_payload: dict[str, Any] = {
             "upload_phase": "finish",
             "video_id": video_id,
             "description": f"{clean_title}\n\n{clean_desc}".strip()[:2200],
             "access_token": token,
         }
-        if scheduled_ts is not None:
+        if draft:
+            finish_payload["video_state"] = "DRAFT"
+        elif scheduled_ts is not None:
             finish_payload["video_state"] = "SCHEDULED"
             finish_payload["scheduled_publish_time"] = str(scheduled_ts)
         else:
@@ -208,8 +212,9 @@ def upload_video_to_facebook(
         return {
             "video_id": video_id,
             "is_reel": True,
-            "format_label": "📘 Facebook Reel (9:16)",
-            "post_url": f"https://www.facebook.com/reel/{video_id}",
+            "is_draft": bool(draft),
+            "format_label": "📘 Borrador Facebook Reel (9:16)" if draft else "📘 Facebook Reel (9:16)",
+            "post_url": "" if draft else f"https://www.facebook.com/reel/{video_id}",
             "scheduled_at": datetime.fromtimestamp(scheduled_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if scheduled_ts else "",
         }
 
@@ -219,7 +224,10 @@ def upload_video_to_facebook(
         "description": clean_desc,
         "access_token": token,
     }
-    if scheduled_ts is not None:
+    if draft:
+        form_data["published"] = "false"
+        form_data["unpublished_content_type"] = "DRAFT"
+    elif scheduled_ts is not None:
         form_data["published"] = "false"
         form_data["scheduled_publish_time"] = str(scheduled_ts)
     else:
@@ -240,8 +248,9 @@ def upload_video_to_facebook(
     return {
         "video_id": video_id,
         "is_reel": False,
-        "format_label": "📘 Video de Facebook (16:9)",
-        "post_url": f"https://www.facebook.com/{page_id}/videos/{video_id}" if video_id else "",
+        "is_draft": bool(draft),
+        "format_label": "📘 Borrador Video Facebook (16:9)" if draft else "📘 Video de Facebook (16:9)",
+        "post_url": "" if draft else (f"https://www.facebook.com/{page_id}/videos/{video_id}" if video_id else ""),
         "scheduled_at": datetime.fromtimestamp(scheduled_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if scheduled_ts else "",
     }
 

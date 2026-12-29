@@ -658,8 +658,35 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                 <span class="text-[10px] text-slate-400">▼</span>
               </summary>
               <div class="pt-2 border-t border-slate-800 space-y-2.5">
-                <p class="text-[11px] text-slate-400">Escribe 1 tema por línea. El servidor redactará guiones, sintetizará voz, generará imágenes con Gemini Pro y renderizará cada video uno tras otro aunque cierres el navegador.</p>
-                <textarea id="ytBatchTopicsInput" rows="3" placeholder="Por qué el ajolote nunca envejece&#10;El misterio de los cenotes sagrados de Yucatán&#10;Por qué sentimos escalofríos al escuchar música" class="w-full rounded-lg bg-slate-900 border border-violet-500/35 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-violet-400"></textarea>
+                <div id="ytBatchPausedBanner" class="hidden p-2.5 rounded-lg bg-amber-500/15 border border-amber-400/50 text-amber-200 text-[11px] font-semibold">
+                  ⏸️ Lote pausado esperando cookies frescas de Gemini Pro. Actualiza tus cookies arriba (🌐 Conectar en 1 clic o ⚡ cURL) y la producción continuará automáticamente desde donde se quedó.
+                </div>
+
+                <!-- ✨ Generación automática de temas variados + auto-borradores -->
+                <div class="p-2.5 rounded-lg bg-gradient-to-r from-violet-950/60 to-indigo-950/50 border border-violet-500/40 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold text-violet-200">✨ Lote 100% Automático (Temas variados inéditos + Auto-borradores)</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <select id="ytBatchAutoCountSelect" class="rounded-lg bg-slate-900 border border-violet-500/40 px-2 py-1 text-xs text-white" title="Cantidad de videos a generar">
+                        <option value="3">3 videos</option>
+                        <option value="5" selected>5 videos</option>
+                        <option value="8">8 videos</option>
+                        <option value="10">10 videos</option>
+                      </select>
+                      <button type="button" id="btnBatchAutoStart" onclick="startAutoDiverseBatchQueue()" class="px-3 py-1.5 rounded-lg bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:brightness-110 text-white text-xs font-bold shadow transition">
+                        ✨ Generar Temas Automáticos e Iniciar Lote
+                      </button>
+                    </div>
+                  </div>
+                  <label class="flex items-center gap-2 text-[11px] text-emerald-200/95 cursor-pointer">
+                    <input id="ytBatchAutoDraftsChk" type="checkbox" checked class="accent-emerald-400 rounded" />
+                    <span>📤 Auto-subir borradores al terminar cada video (<strong>YouTube Privado</strong> + <strong>Facebook Borrador</strong>; omite TikTok)</span>
+                  </label>
+                  <p class="text-[10px] text-slate-400">Mezcla temas nuevos de Datos de México, Historia de México, Cuerpo Humano y Curiosidades. Si caducan tus cookies de Gemini, la cola se pausa sola y continúa en cuanto las actualices.</p>
+                </div>
+
+                <p class="text-[11px] text-slate-400">O escribe temas manuales (1 por línea). El servidor redacta guiones, genera imágenes con Gemini Pro y renderiza uno tras otro aunque cierres el navegador.</p>
+                <textarea id="ytBatchTopicsInput" rows="2" placeholder="Por qué el ajolote nunca envejece&#10;El misterio de los cenotes sagrados de Yucatán&#10;Por qué sentimos escalofríos al escuchar música" class="w-full rounded-lg bg-slate-900 border border-violet-500/35 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-violet-400"></textarea>
                 <div class="flex flex-wrap items-center gap-2">
                   <select id="ytBatchCategorySelect" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100">
                     <option value="datos_mexico">🇲🇽 Datos de México</option>
@@ -668,8 +695,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                     <option value="curiosidades">✨ Curiosidades</option>
                   </select>
                   <select id="ytBatchDurationSelect" class="rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100">
-                    <option value="shorts_58s">⚡ Short ≤ 58s (9:16 · API rápida)</option>
-                    <option value="shorts" selected>📱 Short (9:16)</option>
+                    <option value="shorts_58s" selected>⚡ Short ≤ 58s (9:16 · API rápida)</option>
+                    <option value="shorts">📱 Short 70–95s (9:16)</option>
                     <option value="youtube_2_3m">🎬 Video 2–3 min (16:9)</option>
                     <option value="youtube_4_6m">🎬 Video 4–6 min (16:9)</option>
                     <option value="youtube_8_10m">📽️ Documental 8–10 min (16:9)</option>
@@ -4709,16 +4736,25 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
         if (!res.ok) return;
         const st = await res.json();
         const c = st.counts || {};
+        const pausedBanner = document.getElementById("ytBatchPausedBanner");
+        if (pausedBanner) {
+          pausedBanner.classList.toggle("hidden", !(Number(c.paused || 0) > 0));
+        }
         if (badge) {
           const total = (st.items || []).length;
-          badge.textContent = st.running ? `⚡ Activa · ${c.active || 0} proc / ${c.pending || 0} esp` : `${total} en cola`;
-          badge.className = st.running
-            ? "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold"
-            : "px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold";
+          if (Number(c.paused || 0) > 0) {
+            badge.textContent = `⏸️ Pausada · ${c.paused} esperando cookies`;
+            badge.className = "px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold";
+          } else {
+            badge.textContent = st.running ? `⚡ Activa · ${c.active || 0} proc / ${c.pending || 0} esp` : `${total} en cola`;
+            badge.className = st.running
+              ? "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold"
+              : "px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold";
+          }
         }
-        const statusIcon = { pending: "⏳", scripting: "✍️", creating_project: "🎙️", producing: "🎨", paused_waiting_gemini: "⏸️", completed: "✅", failed: "❌", cancelled: "🚫" };
+        const statusIcon = { pending: "⏳", scripting: "✍️", creating_project: "🎙️", producing: "🎨", publishing: "📤", paused_waiting_gemini: "⏸️", completed: "✅", failed: "❌", cancelled: "🚫" };
         listEl.innerHTML = (st.items || []).map((it) => `
-          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/80 border ${it.status === "paused_waiting_gemini" ? "border-amber-500/50" : "border-slate-800"} text-[11px]">
             <div class="min-w-0 flex-1">
               <div class="font-semibold text-white truncate">${statusIcon[it.status] || "•"} ${it.title || it.topic}</div>
               <div class="text-[10px] text-slate-400 truncate">${["shorts", "shorts_58s"].includes(it.duration_mode) ? (it.duration_mode === "shorts_58s" ? "Short ≤58s 9:16" : "Short 9:16") : "Video 16:9"} · ${it.message || it.status}</div>
@@ -4729,13 +4765,58 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             </div>
           </div>
         `).join("") || `<div class="text-[11px] text-slate-500 italic">No hay temas en la cola todavía.</div>`;
-        if (st.running && !_batchPollTimer) {
+        const shouldPoll = st.running || Number(c.paused || 0) > 0;
+        if (shouldPoll && !_batchPollTimer) {
           _batchPollTimer = setInterval(loadBatchQueue, 4000);
-        } else if (!st.running && _batchPollTimer) {
+        } else if (!shouldPoll && _batchPollTimer) {
           clearInterval(_batchPollTimer);
           _batchPollTimer = null;
         }
       } catch (e) { /* noop */ }
+    }
+
+    function _collectBatchVoiceConfig() {
+      return {
+        engine: document.getElementById("ytEngineSelect")?.value || "edge",
+        voice: document.getElementById("ytVoiceSelect")?.value || "es-VE-SebastianNeural",
+        pitch_hz: parseInt(document.getElementById("ytPitchSelect")?.value || "1", 10),
+        voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural",
+        custom_style_prompt: document.getElementById("ytCustomStylePrompt")?.value || "",
+      };
+    }
+
+    async function startAutoDiverseBatchQueue() {
+      const btn = document.getElementById("btnBatchAutoStart");
+      const count = parseInt(document.getElementById("ytBatchAutoCountSelect")?.value || "5", 10);
+      const duration_mode = document.getElementById("ytBatchDurationSelect")?.value || "shorts_58s";
+      const auto_publish_drafts = document.getElementById("ytBatchAutoDraftsChk")?.checked ?? true;
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Generando temas variados..."; }
+      try {
+        const res = await fetch("/api/batch-queue/add-auto", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            count,
+            categories: ["datos_mexico", "historia_mexico", "cuerpo_humano", "curiosidades"],
+            duration_mode,
+            auto_produce: true,
+            auto_publish_drafts,
+            include_tiktok_inbox: false,
+            auto_start: true,
+            voice_config: _collectBatchVoiceConfig(),
+            render_options: _collectCurrentRenderOptions(),
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(parseErrorDetail(data, res.status));
+        const d = document.getElementById("ytBatchQueueDetails");
+        if (d) d.open = true;
+        loadBatchQueue();
+      } catch (err) {
+        alert("Error iniciando lote automático: " + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "✨ Generar Temas Automáticos e Iniciar Lote"; }
+      }
     }
 
     async function addBatchQueueTopics() {
@@ -4743,18 +4824,21 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const raw = (ta?.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
       if (!raw.length) { alert("Escribe al menos un tema (uno por línea)."); return; }
       const category = document.getElementById("ytBatchCategorySelect")?.value || "datos_mexico";
-      const duration_mode = document.getElementById("ytBatchDurationSelect")?.value || "shorts";
-      const voice_config = {
-        engine: document.getElementById("ytEngineSelect")?.value || "edge",
-        voice: document.getElementById("ytVoiceSelect")?.value || "es-VE-SebastianNeural",
-        pitch_hz: parseInt(document.getElementById("ytPitchSelect")?.value || "1", 10),
-        voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural",
-        custom_style_prompt: document.getElementById("ytCustomStylePrompt")?.value || "",
-      };
+      const duration_mode = document.getElementById("ytBatchDurationSelect")?.value || "shorts_58s";
+      const auto_publish_drafts = document.getElementById("ytBatchAutoDraftsChk")?.checked ?? true;
       const res = await fetch("/api/batch-queue/add", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topics: raw, category, duration_mode, auto_produce: true, voice_config, render_options: _collectCurrentRenderOptions() })
+        body: JSON.stringify({
+          topics: raw,
+          category,
+          duration_mode,
+          auto_produce: true,
+          auto_publish_drafts,
+          include_tiktok_inbox: false,
+          voice_config: _collectBatchVoiceConfig(),
+          render_options: _collectCurrentRenderOptions()
+        })
       });
       if (!res.ok) { const d = await res.json().catch(() => ({})); alert(parseErrorDetail(d, res.status)); return; }
       if (ta) ta.value = "";

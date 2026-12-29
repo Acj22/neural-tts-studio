@@ -65,6 +65,7 @@ class ProductionJobManager:
         sync_project_fn: Optional[Callable[[str], dict[str, Any]]] = None,
         verify_gemini_fn: Optional[Callable[[], dict[str, Any]]] = None,
         on_gemini_recovered_fn: Optional[Callable[[], None]] = None,
+        has_external_paused_fn: Optional[Callable[[], bool]] = None,
         cooldown_seconds: tuple[int, ...] = (5, 8),
         watcher_interval_sec: float = 60.0,
     ) -> None:
@@ -81,6 +82,7 @@ class ProductionJobManager:
         self.sync_project_fn = sync_project_fn
         self.verify_gemini_fn = verify_gemini_fn
         self.on_gemini_recovered_fn = on_gemini_recovered_fn
+        self.has_external_paused_fn = has_external_paused_fn
         self.cooldown_seconds = cooldown_seconds
         self.watcher_interval_sec = watcher_interval_sec
 
@@ -104,6 +106,7 @@ class ProductionJobManager:
         sync_project_fn: Optional[Callable[[str], dict[str, Any]]] = None,
         verify_gemini_fn: Optional[Callable[[], dict[str, Any]]] = None,
         on_gemini_recovered_fn: Optional[Callable[[], None]] = None,
+        has_external_paused_fn: Optional[Callable[[], bool]] = None,
     ) -> None:
         with self._lock:
             if generate_scene_fn is not None:
@@ -116,6 +119,8 @@ class ProductionJobManager:
                 self.verify_gemini_fn = verify_gemini_fn
             if on_gemini_recovered_fn is not None:
                 self.on_gemini_recovered_fn = on_gemini_recovered_fn
+            if has_external_paused_fn is not None:
+                self.has_external_paused_fn = has_external_paused_fn
 
     def _load_state(self) -> None:
         if not self.jobs_file.exists():
@@ -213,6 +218,11 @@ class ProductionJobManager:
             h = dict(self._gemini_health)
             paused_count = sum(1 for j in self._jobs.values() if j.get("status") == "paused_waiting_gemini")
             active_count = sum(1 for j in self._jobs.values() if j.get("status") in ACTIVE_STATUSES)
+        try:
+            if self.has_external_paused_fn and self.has_external_paused_fn():
+                paused_count = max(paused_count, 1)
+        except Exception:
+            pass
 
         cookies_updated_at = float(h.get("cookies_updated_at") or 0.0)
         last_ok_at = float(h.get("last_ok_at") or 0.0)
@@ -583,7 +593,13 @@ class ProductionJobManager:
                 if j.get("status") == "paused_waiting_gemini"
                 and (force_verify or (float(j.get("retry_after") or 0.0) > 0 and now >= float(j.get("retry_after") or 0.0)))
             ]
-        if not paused:
+        ext_paused = False
+        try:
+            ext_paused = bool(self.has_external_paused_fn and self.has_external_paused_fn())
+        except Exception:
+            ext_paused = False
+
+        if not paused and not ext_paused:
             return []
 
         if self.verify_gemini_fn:
@@ -609,7 +625,7 @@ class ProductionJobManager:
             )
             resumed_ids.append(j["job_id"])
 
-        if resumed_ids and self.on_gemini_recovered_fn:
+        if (resumed_ids or ext_paused) and self.on_gemini_recovered_fn:
             try:
                 self.on_gemini_recovered_fn()
             except Exception:

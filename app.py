@@ -97,12 +97,70 @@ def _job_verify_gemini() -> dict[str, Any]:
 
 def _batch_generate_script(item: dict[str, Any]) -> dict[str, Any]:
     from studio.youtube_script_searcher import search_and_generate_youtube_script
-    return search_and_generate_youtube_script(
+
+    # Si Gemini Pro está caído o sin cookies, pausar de inmediato el lote en vez de generar un guion offline básico
+    health = JOB_MANAGER.get_gemini_health(video_pipeline.IMAGE_SETTINGS)
+    if health.get("status") == "down":
+        raise RuntimeError(
+            f"Sesión de Gemini Pro caída: {health.get('message') or 'actualiza tus cookies para continuar.'}"
+        )
+
+    res = search_and_generate_youtube_script(
         category=str(item.get("category") or "datos_mexico"),
         query=str(item.get("topic") or ""),
         duration_mode=str(item.get("duration_mode") or "shorts"),
         seamless_loop=str(item.get("duration_mode") or "shorts") in ("shorts", "shorts_58s"),
     )
+
+    # Detectar si Gemini Pro falló silenciosamente por cookies expiradas y cayó a respaldo local
+    has_cookies = bool(
+        (video_pipeline.IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
+        and (video_pipeline.IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
+    )
+    if has_cookies and res.get("llm_engine_used") in ("fallback_local", "none", ""):
+        vr = _job_verify_gemini()
+        if not vr or not vr.get("valid"):
+            raise RuntimeError(
+                f"Cookies de Gemini Pro expiradas al redactar guion: {(vr or {}).get('message') or 'actualiza tus cookies.'}"
+            )
+    return res
+
+
+def _batch_publish_drafts(project_id: str, item: dict[str, Any]) -> dict[str, Any]:
+    """Sube automáticamente el video terminado como borrador a las plataformas conectadas
+    (YouTube = private, Facebook Page = DRAFT; omite TikTok salvo que include_tiktok_inbox=True)."""
+    from studio.social_publishers import get_facebook_status, get_tiktok_status
+    from studio.youtube_publisher import get_connection_status as get_yt_status
+
+    yt_conn = bool(get_yt_status().get("connected"))
+    fb_conn = bool(get_facebook_status().get("connected"))
+    tt_enabled = bool(item.get("include_tiktok_inbox", False)) and bool(get_tiktok_status().get("connected"))
+
+    if not yt_conn and not fb_conn and not tt_enabled:
+        return {
+            "summary": {"succeeded": 0, "failed": 0, "skipped": 3},
+            "results": {
+                "youtube": {"ok": False, "skipped": True, "error": "No conectado"},
+                "facebook": {"ok": False, "skipped": True, "error": "No conectado"},
+                "tiktok": {"ok": False, "skipped": True, "error": "Omitido en lote"},
+            },
+        }
+
+    meta_file = PROJECTS_DIR / project_id / "project.json"
+    meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+    req = PublishAllPlatformsRequest(
+        youtube=yt_conn,
+        facebook=fb_conn,
+        tiktok=tt_enabled,
+        title=str(meta.get("title") or item.get("title") or item.get("topic") or "HistorIAndo")[:255],
+        description=str(meta.get("seo_description") or ""),
+        tags=list(meta.get("hashtags") or []),
+        yt_privacy_status="private",
+        yt_upload_thumbnail=True,
+        fb_draft=True,
+        tt_mode="inbox",
+    )
+    return publish_project_all_platforms_endpoint(project_id, req)
 
 
 def _batch_create_project(item: dict[str, Any], script_res: dict[str, Any]) -> dict[str, Any]:
@@ -153,12 +211,15 @@ JOB_MANAGER.configure_callbacks(
     sync_project_fn=_sync_project_meta_snapshot,
     verify_gemini_fn=_job_verify_gemini,
     on_gemini_recovered_fn=lambda: BATCH_QUEUE.resume_paused(),
+    has_external_paused_fn=BATCH_QUEUE.has_paused_items,
 )
 BATCH_QUEUE.configure_callbacks(
     generate_script_fn=_batch_generate_script,
     create_project_fn=_batch_create_project,
     start_job_fn=_batch_start_job,
     get_job_fn=JOB_MANAGER.get_job,
+    publish_drafts_fn=_batch_publish_drafts,
+    on_gemini_auth_error_fn=lambda msg: JOB_MANAGER.record_gemini_error(msg, is_fatal=True),
 )
 
 
@@ -4608,6 +4669,22 @@ class BatchQueueAddRequest(BaseModel):
     category: str = "datos_mexico"
     duration_mode: str = "shorts"
     auto_produce: bool = True
+    auto_publish_drafts: bool = True
+    include_tiktok_inbox: bool = False
+    voice_config: Optional[dict[str, Any]] = None
+    render_options: Optional[dict[str, Any]] = None
+
+
+class BatchQueueAutoAddRequest(BaseModel):
+    count: int = Field(5, ge=1, le=15)
+    categories: list[str] = Field(
+        default_factory=lambda: ["datos_mexico", "historia_mexico", "cuerpo_humano", "curiosidades"]
+    )
+    duration_mode: str = "shorts_58s"
+    auto_produce: bool = True
+    auto_publish_drafts: bool = True
+    include_tiktok_inbox: bool = False
+    auto_start: bool = True
     voice_config: Optional[dict[str, Any]] = None
     render_options: Optional[dict[str, Any]] = None
 
@@ -4624,6 +4701,7 @@ class FacebookUploadRequest(BaseModel):
     is_reel: Optional[bool] = None
     publish_at: Optional[str] = None
     tz_offset_minutes: int = 0
+    draft: bool = False
 
 
 class TikTokConfigRequest(BaseModel):
@@ -4776,6 +4854,8 @@ def add_batch_queue_endpoint(req: BatchQueueAddRequest):
             "duration_mode": req.duration_mode,
             "aspect_ratio": "9:16" if req.duration_mode in ("shorts", "shorts_58s") else "16:9",
             "auto_produce": req.auto_produce,
+            "auto_publish_drafts": req.auto_publish_drafts,
+            "include_tiktok_inbox": req.include_tiktok_inbox,
             "voice_config": req.voice_config or {},
             "render_options": req.render_options or {},
         }
@@ -4786,6 +4866,89 @@ def add_batch_queue_endpoint(req: BatchQueueAddRequest):
         raise HTTPException(status_code=400, detail="Agrega al menos un tema válido.")
     added = BATCH_QUEUE.add_items(payloads)
     return {"added": added, "state": BATCH_QUEUE.list_state()}
+
+
+@app.post("/api/batch-queue/add-auto")
+def add_auto_batch_queue_endpoint(req: BatchQueueAutoAddRequest):
+    """Genera automáticamente temas variados e inéditos de múltiples categorías y los encola en producción."""
+    from studio.dynamic_topic_service import get_more_fresh_topics
+    from studio.topic_history import get_excluded_history_titles_and_fingerprints, is_topic_already_covered
+
+    cats = [c.strip() for c in (req.categories or []) if c and c.strip()] or [
+        "datos_mexico",
+        "historia_mexico",
+        "cuerpo_humano",
+        "curiosidades",
+    ]
+    hist_titles, norm_set, fingerprints = get_excluded_history_titles_and_fingerprints(PROJECTS_DIR)
+    existing_q = [
+        str(it.get("topic") or "")
+        for it in (BATCH_QUEUE.list_state().get("items") or [])
+        if it.get("topic")
+    ]
+    exclude_pool = list(hist_titles) + existing_q
+    seen_low = {t.strip().lower() for t in existing_q if t}
+
+    per_cat_pools: dict[str, list[dict[str, Any]]] = {}
+    per_cat_need = max(2, (req.count + len(cats) - 1) // len(cats) + 1)
+    for cat in cats:
+        raw_list = get_more_fresh_topics(
+            category=cat,
+            count=per_cat_need + 4,
+            duration_mode=req.duration_mode,
+            exclude_titles=exclude_pool,
+            allow_ai=True,
+        )
+        valid_items = []
+        for item in raw_list:
+            t_str = str(item.get("title") if isinstance(item, dict) else item).strip()
+            if not t_str:
+                continue
+            if is_topic_already_covered(t_str, norm_set, fingerprints):
+                continue
+            if t_str.lower() in seen_low:
+                continue
+            valid_items.append({"topic": t_str, "category": cat})
+            exclude_pool.append(t_str)
+            seen_low.add(t_str.lower())
+        per_cat_pools[cat] = valid_items
+
+    # Intercalar round-robin entre categorías para máxima variedad
+    chosen: list[dict[str, Any]] = []
+    round_idx = 0
+    while len(chosen) < req.count:
+        added_this_round = False
+        for cat in cats:
+            pool = per_cat_pools.get(cat) or []
+            if round_idx < len(pool):
+                chosen.append(pool[round_idx])
+                added_this_round = True
+                if len(chosen) >= req.count:
+                    break
+        if not added_this_round:
+            break
+        round_idx += 1
+
+    if not chosen:
+        raise HTTPException(status_code=400, detail="No se encontraron temas nuevos disponibles en este momento.")
+
+    payloads = [
+        {
+            "topic": ch["topic"],
+            "category": ch["category"],
+            "duration_mode": req.duration_mode,
+            "aspect_ratio": "9:16" if req.duration_mode in ("shorts", "shorts_58s") else "16:9",
+            "auto_produce": req.auto_produce,
+            "auto_publish_drafts": req.auto_publish_drafts,
+            "include_tiktok_inbox": req.include_tiktok_inbox,
+            "voice_config": req.voice_config or {},
+            "render_options": req.render_options or {},
+        }
+        for ch in chosen
+    ]
+    added = BATCH_QUEUE.add_items(payloads)
+    state = BATCH_QUEUE.start() if req.auto_start else BATCH_QUEUE.list_state()
+    return {"added": added, "state": state}
 
 
 @app.post("/api/batch-queue/start")
@@ -4853,6 +5016,7 @@ def upload_project_to_facebook_endpoint(project_id: str, req: FacebookUploadRequ
             is_reel=req.is_reel,
             publish_at=req.publish_at,
             tz_offset_minutes=req.tz_offset_minutes,
+            draft=req.draft,
         )
         return res
     except (ValueError, PermissionError, FileNotFoundError) as exc:
@@ -4971,6 +5135,7 @@ class PublishAllPlatformsRequest(BaseModel):
     fb_title: str = ""
     fb_description: str = ""
     fb_publish_at: Optional[str] = None
+    fb_draft: bool = False
     tt_title: str = ""
     tt_mode: str = "public"
     tz_offset_minutes: int = 0
@@ -5047,6 +5212,7 @@ def publish_project_all_platforms_endpoint(project_id: str, req: PublishAllPlatf
             description=fb_d,
             publish_at=req.fb_publish_at,
             tz_offset_minutes=req.tz_offset_minutes,
+            draft=req.fb_draft,
         )
 
     def _run_tiktok() -> dict[str, Any]:

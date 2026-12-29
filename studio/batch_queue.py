@@ -28,6 +28,8 @@ class BatchQueueManager:
         create_project_fn: Optional[Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = None,
         start_job_fn: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
         get_job_fn: Optional[Callable[[str], Optional[dict[str, Any]]]] = None,
+        publish_drafts_fn: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
+        on_gemini_auth_error_fn: Optional[Callable[[str], None]] = None,
         poll_interval_sec: float = 1.5,
     ) -> None:
         self.queue_file = Path(queue_file) if queue_file else DEFAULT_BATCH_FILE
@@ -39,6 +41,8 @@ class BatchQueueManager:
         self.create_project_fn = create_project_fn
         self.start_job_fn = start_job_fn
         self.get_job_fn = get_job_fn
+        self.publish_drafts_fn = publish_drafts_fn
+        self.on_gemini_auth_error_fn = on_gemini_auth_error_fn
         self.poll_interval_sec = poll_interval_sec
 
         self._items: list[dict[str, Any]] = []
@@ -52,6 +56,8 @@ class BatchQueueManager:
         create_project_fn: Optional[Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = None,
         start_job_fn: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
         get_job_fn: Optional[Callable[[str], Optional[dict[str, Any]]]] = None,
+        publish_drafts_fn: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
+        on_gemini_auth_error_fn: Optional[Callable[[str], None]] = None,
     ) -> None:
         with self._lock:
             if generate_script_fn is not None:
@@ -62,6 +68,10 @@ class BatchQueueManager:
                 self.start_job_fn = start_job_fn
             if get_job_fn is not None:
                 self.get_job_fn = get_job_fn
+            if publish_drafts_fn is not None:
+                self.publish_drafts_fn = publish_drafts_fn
+            if on_gemini_auth_error_fn is not None:
+                self.on_gemini_auth_error_fn = on_gemini_auth_error_fn
 
     def _load(self) -> None:
         if not self.queue_file.exists():
@@ -70,7 +80,7 @@ class BatchQueueManager:
             data = json.loads(self.queue_file.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("items"), list):
                 for it in data["items"]:
-                    if isinstance(it, dict) and it.get("status") in ("scripting", "creating_project", "producing"):
+                    if isinstance(it, dict) and it.get("status") in ("scripting", "creating_project", "producing", "publishing"):
                         # Tras reinicio, dejar pendiente de reanudación si aún no completó
                         it["status"] = "paused_waiting_gemini" if it.get("project_id") else "pending"
                         it["message"] = "Pausado tras reinicio del servidor."
@@ -97,7 +107,7 @@ class BatchQueueManager:
                 if not topic:
                     continue
                 dur_mode = str(raw.get("duration_mode") or "shorts")
-                aspect = str(raw.get("aspect_ratio") or ("9:16" if dur_mode == "shorts" else "16:9"))
+                aspect = str(raw.get("aspect_ratio") or ("9:16" if dur_mode in ("shorts", "shorts_58s") else "16:9"))
                 entry = {
                     "item_id": f"bq_{int(now)}_{uuid.uuid4().hex[:6]}",
                     "topic": topic[:240],
@@ -105,6 +115,8 @@ class BatchQueueManager:
                     "duration_mode": dur_mode,
                     "aspect_ratio": aspect,
                     "auto_produce": bool(raw.get("auto_produce", True)),
+                    "auto_publish_drafts": bool(raw.get("auto_publish_drafts", True)),
+                    "include_tiktok_inbox": bool(raw.get("include_tiktok_inbox", False)),
                     "voice_config": dict(raw.get("voice_config") or {}),
                     "render_options": dict(raw.get("render_options") or {}),
                     "status": "pending",
@@ -112,6 +124,7 @@ class BatchQueueManager:
                     "project_id": "",
                     "job_id": "",
                     "title": "",
+                    "publish_summary": {},
                     "error": "",
                     "created_at": now,
                     "updated_at": now,
@@ -124,7 +137,7 @@ class BatchQueueManager:
     def remove_item(self, item_id: str) -> bool:
         with self._lock:
             before = len(self._items)
-            self._items = [it for it in self._items if it.get("item_id") != item_id or it.get("status") in ("scripting", "creating_project", "producing")]
+            self._items = [it for it in self._items if it.get("item_id") != item_id or it.get("status") in ("scripting", "creating_project", "producing", "publishing")]
             changed = len(self._items) != before
             if changed:
                 self._save()
@@ -146,7 +159,7 @@ class BatchQueueManager:
                 st = it.get("status")
                 if st == "pending":
                     counts["pending"] += 1
-                elif st in ("scripting", "creating_project", "producing"):
+                elif st in ("scripting", "creating_project", "producing", "publishing"):
                     counts["active"] += 1
                 elif st == "paused_waiting_gemini":
                     counts["paused"] += 1
@@ -177,6 +190,10 @@ class BatchQueueManager:
             self._running = False
             self._save()
             return self.list_state()
+
+    def has_paused_items(self) -> bool:
+        with self._lock:
+            return any(it.get("status") == "paused_waiting_gemini" for it in self._items)
 
     def resume_paused(self) -> bool:
         """Llamado automáticamente cuando Gemini Pro se recupera."""
@@ -222,7 +239,35 @@ class BatchQueueManager:
                         if not self.generate_script_fn or not self.create_project_fn:
                             raise RuntimeError("Callbacks de cola en lote no configurados.")
                         self._update_item(item_id, status="scripting", message=f"Redactando guion para '{next_item['topic'][:45]}'...")
-                        script_res = self.generate_script_fn(next_item)
+                        try:
+                            script_res = self.generate_script_fn(next_item)
+                        except Exception as sc_exc:
+                            from studio.job_queue import is_fatal_gemini_auth_error
+                            sc_err = str(sc_exc)
+                            if is_fatal_gemini_auth_error(sc_err):
+                                if self.on_gemini_auth_error_fn:
+                                    try:
+                                        self.on_gemini_auth_error_fn(sc_err)
+                                    except Exception:
+                                        pass
+                                self._update_item(
+                                    item_id,
+                                    status="paused_waiting_gemini",
+                                    error=sc_err[:250],
+                                    message="⏸️ Cookies de Gemini caducadas al redactar guion. Actualiza tus cookies arriba y la cola continuará automáticamente.",
+                                )
+                                self._stop_event.set()
+                                break
+                            raise
+                        if isinstance(script_res, dict) and script_res.get("_gemini_auth_expired"):
+                            self._update_item(
+                                item_id,
+                                status="paused_waiting_gemini",
+                                error="Cookies de Gemini Pro expiradas.",
+                                message="⏸️ Cookies de Gemini caducadas al redactar guion. Actualiza tus cookies arriba y la cola continuará automáticamente.",
+                            )
+                            self._stop_event.set()
+                            break
                         if self._stop_event.is_set():
                             self._update_item(item_id, status="pending", message="Pausado por el usuario.")
                             break
@@ -252,13 +297,43 @@ class BatchQueueManager:
                             break
                         jst = cur.get("status")
                         if jst == "completed":
-                            self._update_item(item_id, status="completed", message="✅ ¡Video MP4 listo!")
+                            if next_item.get("auto_publish_drafts", True) and self.publish_drafts_fn:
+                                self._update_item(
+                                    item_id,
+                                    status="publishing",
+                                    message="📤 Subiendo borradores (YouTube Privado + Facebook Borrador)...",
+                                )
+                                try:
+                                    pub_res = self.publish_drafts_fn(project_id, next_item) or {}
+                                    lbls = []
+                                    for p_key, p_tag in (("youtube", "YT"), ("facebook", "FB"), ("tiktok", "TT")):
+                                        p_obj = (pub_res.get("results") or {}).get(p_key) or {}
+                                        if p_obj.get("ok"):
+                                            lbls.append(f"{p_tag} ✓")
+                                        elif not p_obj.get("skipped") and p_obj.get("error"):
+                                            lbls.append(f"{p_tag} ✗")
+                                    tail = " · ".join(lbls) if lbls else "Sin plataformas conectadas"
+                                    self._update_item(
+                                        item_id,
+                                        status="completed",
+                                        publish_summary=pub_res,
+                                        message=f"✅ ¡Video listo! Borradores: {tail}",
+                                    )
+                                except Exception as pub_exc:
+                                    self._update_item(
+                                        item_id,
+                                        status="completed",
+                                        error=str(pub_exc)[:200],
+                                        message=f"✅ Video listo (aviso borradores: {str(pub_exc)[:80]})",
+                                    )
+                            else:
+                                self._update_item(item_id, status="completed", message="✅ ¡Video MP4 listo!")
                             break
                         if jst == "paused_waiting_gemini":
                             self._update_item(
                                 item_id,
                                 status="paused_waiting_gemini",
-                                message="⏸️ Pausado esperando recuperación de Gemini Pro.",
+                                message="⏸️ Cookies de Gemini caducadas (imágenes guardadas). Actualiza tus cookies arriba y continuará automáticamente.",
                                 error=str(cur.get("error") or ""),
                             )
                             self._stop_event.set()

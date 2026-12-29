@@ -661,6 +661,106 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
             self.assertIn("Token FB expirado", out2["results"]["facebook"]["error"])
             self.assertTrue(out2["results"]["tiktok"]["ok"])
 
+    def test_facebook_draft_and_batch_pause_resume_and_auto_topics(self):
+        import app as app_mod
+        import studio.social_publishers as sp
+        from studio.batch_queue import BatchQueueManager
+        from studio.job_queue import ProductionJobManager
+
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "draft_vid.mp4"
+            mp4.write_bytes(b"\x00" * 2048)
+            fb_cfg = Path(td) / "fb_draft.json"
+            with patch.object(sp, "FB_CONFIG_FILE", fb_cfg):
+                sp.save_facebook_config("999", "tok", verify=False)
+                fake_start = MagicMock(status_code=200, content=b"{}", json=lambda: {"video_id": "dr1", "upload_url": "https://rupload.facebook.com/dr1"})
+                fake_up = MagicMock(status_code=200, text="ok")
+                fake_fin = MagicMock(status_code=200, content=b"{}", json=lambda: {"success": True})
+                with (
+                    patch.object(sp, "probe_mp4_video_info", return_value={"width": 1080, "height": 1920, "duration_sec": 45.0, "is_vertical": True}),
+                    patch.object(sp.requests, "post", side_effect=[fake_start, fake_up, fake_fin]) as mp_reel,
+                ):
+                    r_draft = sp.upload_video_to_facebook(mp4, "Reel Draft", "desc", draft=True)
+                self.assertTrue(r_draft["is_draft"])
+                self.assertEqual(mp_reel.call_args_list[2].kwargs["data"]["video_state"], "DRAFT")
+
+                fake_vid = MagicMock(status_code=200, content=b"{}", json=lambda: {"id": "dv1"})
+                with (
+                    patch.object(sp, "probe_mp4_video_info", return_value={"width": 1920, "height": 1080, "duration_sec": 200.0, "is_vertical": False}),
+                    patch.object(sp.requests, "post", return_value=fake_vid) as mp_vid,
+                ):
+                    v_draft = sp.upload_video_to_facebook(mp4, "Video Draft", "desc", draft=True)
+                self.assertTrue(v_draft["is_draft"])
+                self.assertEqual(mp_vid.call_args.kwargs["data"]["published"], "false")
+                self.assertEqual(mp_vid.call_args.kwargs["data"]["unpublished_content_type"], "DRAFT")
+
+            # Batch queue pause on Gemini cookie expiry during scripting -> auto-resume -> auto-publish drafts
+            flag = {"auth_ok": False, "drafts_called": 0}
+            bq = BatchQueueManager(
+                queue_file=Path(td) / "bq_pause.json",
+                generate_script_fn=lambda it: (
+                    {"best_title": f"OK: {it['topic']}", "script": "Guion real"}
+                    if flag["auth_ok"]
+                    else (_ for _ in ()).throw(RuntimeError("Cookies de Gemini Pro expiradas"))
+                ),
+                create_project_fn=lambda it, sr: {"project_id": "p_auto_1", "title": sr["best_title"]},
+                start_job_fn=lambda pid, _o: {"job_id": f"j_{pid}"},
+                get_job_fn=lambda jid: {"job_id": jid, "status": "completed"},
+                publish_drafts_fn=lambda pid, _it: (
+                    flag.__setitem__("drafts_called", flag["drafts_called"] + 1)
+                    or {"results": {"youtube": {"ok": True}, "facebook": {"ok": True}, "tiktok": {"skipped": True}}}
+                ),
+                poll_interval_sec=0.05,
+            )
+            jm = ProductionJobManager(
+                jobs_file=Path(td) / "jm_ext.json",
+                verify_gemini_fn=lambda: {"valid": flag["auth_ok"], "email": "u@gmail.com"},
+                on_gemini_recovered_fn=bq.resume_paused,
+                has_external_paused_fn=bq.has_paused_items,
+            )
+            bq.add_items([{"topic": "El misterio de los cenotes", "duration_mode": "shorts_58s", "auto_publish_drafts": True}])
+            bq.start()
+            for _ in range(40):
+                if bq.has_paused_items() and not bq.list_state()["running"]:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(bq.has_paused_items())
+            self.assertEqual(jm.get_gemini_health({"gemini_1psid": "a", "gemini_1psidts": "b"})["paused_jobs_count"], 1)
+
+            flag["auth_ok"] = True
+            jm.notify_gemini_cookies_updated()
+            jm.check_and_resume_paused_jobs(force_verify=True)
+            for _ in range(40):
+                st_b = bq.list_state()
+                if not st_b["running"] and st_b["counts"]["completed"] == 1:
+                    break
+                time.sleep(0.05)
+            st_b = bq.list_state()
+            self.assertEqual(st_b["counts"]["completed"], 1)
+            self.assertEqual(flag["drafts_called"], 1)
+            self.assertIn("YT ✓", st_b["items"][0]["message"])
+            self.assertIn("FB ✓", st_b["items"][0]["message"])
+
+            # /api/batch-queue/add-auto round-robin diverse unseen topics
+            fake_bq = BatchQueueManager(queue_file=Path(td) / "bq_auto.json")
+            req_auto = app_mod.BatchQueueAutoAddRequest(
+                count=4,
+                categories=["datos_mexico", "cuerpo_humano"],
+                duration_mode="shorts_58s",
+                auto_start=False,
+            )
+            with (
+                patch.object(app_mod, "BATCH_QUEUE", fake_bq),
+                patch("studio.topic_history.get_excluded_history_titles_and_fingerprints", return_value=([], set(), [])),
+                patch(
+                    "studio.dynamic_topic_service.get_more_fresh_topics",
+                    side_effect=lambda category, **kw: [{"title": f"{category}_idea_{i}"} for i in range(1, 5)],
+                ),
+            ):
+                auto_out = app_mod.add_auto_batch_queue_endpoint(req_auto)
+            self.assertEqual(len(auto_out["added"]), 4)
+            self.assertEqual([x["category"] for x in auto_out["added"]], ["datos_mexico", "cuerpo_humano", "datos_mexico", "cuerpo_humano"])
+
 
 if __name__ == "__main__":
     unittest.main()
