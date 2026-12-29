@@ -553,22 +553,45 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
                 posted_data = mock_tok_post.call_args.kwargs.get("data") or {}
                 self.assertEqual(posted_data.get("code_verifier"), saved_verifier)
 
-                # TikTok Inbox & SELF_ONLY
+                # TikTok caption corta + hashtags + Inbox / SELF_ONLY / Public (+ fallback Sandbox)
+                cap = sp.build_short_tiktok_caption("Por qué brilla la laguna #Shorts", hashtags=["Mexico", "Shorts", "Ciencia"])
+                self.assertNotIn("#Shorts", cap)
+                self.assertIn("#Mexico", cap)
+                self.assertIn("#HistorIAndo", cap)
+                self.assertLessEqual(len(cap), 220)
+
                 tt_tok.write_text(json.dumps({"access_token": "tt_abc", "expires_at": time.time() + 3600}), encoding="utf-8")
                 fake_tt_init = MagicMock(
                     status_code=200,
                     content=b"{}",
                     json=lambda: {"error": {"code": "ok"}, "data": {"publish_id": "pub_1", "upload_url": "https://open-upload.tiktokapis.com/u1"}},
                 )
+                fake_tt_unaudited = MagicMock(
+                    status_code=403,
+                    content=b"{}",
+                    json=lambda: {"error": {"code": "unaudited_client_can_only_post_to_private_accounts", "message": "Sandbox"}},
+                )
                 fake_tt_put = MagicMock(status_code=201)
                 with (
                     patch.object(sp.requests, "post", return_value=fake_tt_init),
                     patch.object(sp.requests, "put", return_value=fake_tt_put),
                 ):
-                    tt_inbox = sp.upload_video_to_tiktok(mp4, "Mi Short", mode="inbox")
-                    tt_priv = sp.upload_video_to_tiktok(mp4, "Mi Short", mode="private")
+                    tt_inbox = sp.upload_video_to_tiktok(mp4, cap, mode="inbox")
+                    tt_priv = sp.upload_video_to_tiktok(mp4, cap, mode="private")
+                    tt_pub = sp.upload_video_to_tiktok(mp4, cap, mode="public")
                 self.assertEqual(tt_inbox["mode"], "inbox")
                 self.assertEqual(tt_priv["mode"], "private")
+                self.assertEqual(tt_pub["mode"], "public")
+                self.assertFalse(tt_pub["fallback_used"])
+
+                with (
+                    patch.object(sp.requests, "post", side_effect=[fake_tt_unaudited, fake_tt_init]),
+                    patch.object(sp.requests, "put", return_value=fake_tt_put),
+                ):
+                    tt_fb = sp.upload_video_to_tiktok(mp4, cap, mode="public")
+                self.assertEqual(tt_fb["mode"], "private")
+                self.assertTrue(tt_fb["fallback_used"])
+                self.assertEqual(tt_fb["caption_used"], cap)
 
 
 if __name__ == "__main__":

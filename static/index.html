@@ -1526,11 +1526,12 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                         <button type="button" onclick="saveTikTokConfig()" class="px-3 py-1 rounded bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold">💾 Guardar TikTok</button>
                       </div>
                     </details>
-                    <input id="ttUploadTitleInput" type="text" maxlength="150" placeholder="Título / descripción breve para TikTok..." class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                    <textarea id="ttUploadTitleInput" rows="2" maxlength="500" placeholder="Descripción corta + #hashtags automáticos para TikTok..." class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white"></textarea>
                     <div class="flex flex-wrap items-center gap-2">
                       <select id="ttUploadModeSelect" class="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-200">
-                        <option value="inbox" selected>📥 Borrador en TikTok Inbox (Recomendado)</option>
-                        <option value="private">🔒 Privado (SELF_ONLY)</option>
+                        <option value="public" selected>🌍 Publicar Directo (Público + descripción y #hashtags)</option>
+                        <option value="private">🔒 Privado (SELF_ONLY + descripción y #hashtags)</option>
+                        <option value="inbox">📥 Borrador en TikTok Inbox</option>
                       </select>
                       <button type="button" id="btnUploadTikTok" onclick="uploadCurrentProjectToTikTok()" class="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold transition">🚀 Subir a TikTok</button>
                     </div>
@@ -3228,7 +3229,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const fbD = document.getElementById("fbUploadDescInput");
       if (fbD && !fbD.value) fbD.value = currentProject.seo_description || "";
       const ttT = document.getElementById("ttUploadTitleInput");
-      if (ttT && !ttT.value) ttT.value = (currentProject.title || "").slice(0, 150);
+      if (ttT && (!ttT.value || ttT.dataset.projId !== currentProject.project_id)) {
+        ttT.value = buildShortTikTokCaptionJS(currentProject);
+        ttT.dataset.projId = currentProject.project_id;
+      }
       document.getElementById("ytTotalDurationBadge").textContent = `${currentProject.scenes.length} escenas · ${currentProject.total_duration_sec}s totales`;
       const freshAudioUrl = currentProject.master_audio_url.includes("?")
         ? `${currentProject.master_audio_url}&r=${Date.now()}`
@@ -4833,6 +4837,27 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       alert("✅ Credenciales de TikTok guardadas. Ahora pulsa '🔐 Conectar TikTok'.");
       loadSocialStatuses();
     }
+    function buildShortTikTokCaptionJS(proj) {
+      let rawTitle = String((proj && proj.title) || "Dato real de HistorIAndo")
+        .replace(/\s*#shorts?\b/gi, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (rawTitle.length > 115) rawTitle = rawTitle.slice(0, 112).trim() + "...";
+      const seen = new Set();
+      const tags = [];
+      const pushTag = (t) => {
+        const clean = String(t || "").replace(/^#/, "").replace(/[^A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ]/g, "");
+        if (!clean || /^shorts?$/i.test(clean)) return;
+        const low = clean.toLowerCase();
+        if (seen.has(low)) return;
+        seen.add(low);
+        tags.push("#" + clean);
+      };
+      if (proj && Array.isArray(proj.hashtags)) proj.hashtags.forEach(pushTag);
+      ["HistorIAndo", "Curiosidades", "AprendeEnTikTok"].forEach((d) => { if (tags.length < 5) pushTag(d); });
+      return `${rawTitle} ${tags.slice(0, 5).join(" ")}`.trim().slice(0, 220);
+    }
+
     function connectTikTokOAuth() { window.open("/api/tiktok/auth/start", "tiktok_oauth", "width=540,height=680"); }
     async function disconnectTikTok() { await fetch("/api/tiktok/auth/disconnect", { method: "POST" }); loadSocialStatuses(); }
     async function uploadCurrentProjectToTikTok() {
@@ -4845,8 +4870,8 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            title: (document.getElementById("ttUploadTitleInput")?.value || currentProject.title || "HistorIAndo").trim(),
-            mode: document.getElementById("ttUploadModeSelect")?.value || "inbox"
+            title: (document.getElementById("ttUploadTitleInput")?.value || buildShortTikTokCaptionJS(currentProject)).trim(),
+            mode: document.getElementById("ttUploadModeSelect")?.value || "public"
           })
         });
         const data = await res.json().catch(() => ({}));

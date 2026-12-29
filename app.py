@@ -4632,8 +4632,8 @@ class TikTokConfigRequest(BaseModel):
 
 
 class TikTokUploadRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=150)
-    mode: str = "inbox"
+    title: str = Field(..., min_length=1, max_length=2200)
+    mode: str = "public"
 
 
 @app.get("/api/gemini/health")
@@ -4931,13 +4931,25 @@ def tiktok_auth_disconnect_endpoint():
 
 @app.post("/api/project/{project_id}/tiktok/upload")
 def upload_project_to_tiktok_endpoint(project_id: str, req: TikTokUploadRequest):
-    from studio.social_publishers import upload_video_to_tiktok
+    from studio.social_publishers import build_short_tiktok_caption, upload_video_to_tiktok
     proj_dir = PROJECTS_DIR / project_id
     video_path = proj_dir / "video_youtube.mp4"
     if not video_path.exists():
         raise HTTPException(status_code=400, detail="Primero renderiza el video (.MP4).")
+    caption = (req.title or "").strip()
+    meta_file = proj_dir / "project.json"
+    if "#" not in caption and meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            caption = build_short_tiktok_caption(
+                title=caption or str(meta.get("title") or ""),
+                seo_description=str(meta.get("seo_description") or ""),
+                hashtags=list(meta.get("hashtags") or []),
+            )
+        except Exception:
+            pass
     try:
-        return upload_video_to_tiktok(video_path=video_path, title=req.title, mode=req.mode)
+        return upload_video_to_tiktok(video_path=video_path, title=caption, mode=req.mode)
     except (ValueError, PermissionError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

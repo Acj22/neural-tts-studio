@@ -386,13 +386,62 @@ def _ensure_valid_tiktok_token() -> str:
     return access
 
 
+def build_short_tiktok_caption(
+    title: str,
+    seo_description: str = "",
+    hashtags: Optional[list[str]] = None,
+    max_len: int = 220,
+) -> str:
+    """Construye una descripción corta y natural para TikTok (hook/título + 4–5 hashtags limpios, sin #Shorts)."""
+    import re
+
+    raw_title = re.sub(r"\s*#shorts?\b", "", str(title or ""), flags=re.IGNORECASE).strip()
+    raw_title = re.sub(r"\s+", " ", raw_title).strip()
+    if not raw_title and seo_description:
+        first_line = next((ln.strip() for ln in str(seo_description).splitlines() if ln.strip() and not ln.strip().startswith("#")), "")
+        raw_title = re.sub(r"\s*#shorts?\b", "", first_line, flags=re.IGNORECASE).strip()
+    if len(raw_title) > 115:
+        raw_title = raw_title[:112].rstrip(" ,.;:-") + "..."
+    if not raw_title:
+        raw_title = "Dato real de HistorIAndo"
+
+    tag_candidates: list[str] = []
+    for t in (hashtags or []):
+        clean = re.sub(r"[^A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ]", "", str(t or "").strip().lstrip("#"))
+        if not clean or clean.lower() in ("short", "shorts"):
+            continue
+        if clean.lower() not in {x.lower() for x in tag_candidates}:
+            tag_candidates.append(clean)
+    if not tag_candidates and seo_description:
+        for m in re.findall(r"#([A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ_]+)", str(seo_description)):
+            if m.lower() in ("short", "shorts"):
+                continue
+            if m.lower() not in {x.lower() for x in tag_candidates}:
+                tag_candidates.append(m)
+
+    for fallback_tag in ("HistorIAndo", "Curiosidades", "AprendeEnTikTok"):
+        if len(tag_candidates) >= 5:
+            break
+        if fallback_tag.lower() not in {x.lower() for x in tag_candidates}:
+            tag_candidates.append(fallback_tag)
+
+    tags_str = " ".join(f"#{t}" for t in tag_candidates[:5])
+    caption = f"{raw_title} {tags_str}".strip()
+    if len(caption) > max_len:
+        avail = max(40, max_len - len(tags_str) - 4)
+        caption = f"{raw_title[:avail].rstrip()}... {tags_str}".strip()
+    return caption[:max_len]
+
+
 def upload_video_to_tiktok(
     video_path: Path,
     title: str,
     *,
-    mode: str = "inbox",
+    mode: str = "public",
+    fallback_to_private_if_unaudited: bool = True,
 ) -> dict[str, Any]:
-    """Sube un video .MP4 a TikTok como Borrador en Inbox ('inbox') o Privado ('private' / SELF_ONLY)."""
+    """Sube un video .MP4 a TikTok como Público ('public' con fallback a SELF_ONLY si la app está en Sandbox/no auditada),
+    Privado ('private' / SELF_ONLY) o Borrador en Inbox ('inbox')."""
     if not video_path.exists():
         raise FileNotFoundError("Primero renderiza el video (.MP4) antes de subirlo a TikTok.")
     access_token = _ensure_valid_tiktok_token()
@@ -408,44 +457,72 @@ def upload_video_to_tiktok(
         chunk_size = 10 * 1024 * 1024
         total_chunks = math.ceil(file_size / chunk_size)
 
-    resolved_mode = "private" if str(mode or "").lower() in ("private", "self_only") else "inbox"
-    clean_title = (title or "HistorIAndo").strip()[:150]
+    raw_mode = str(mode or "public").strip().lower()
+    if raw_mode in ("public", "everyone", "public_to_everyone", "direct"):
+        resolved_mode = "public"
+    elif raw_mode in ("private", "self_only"):
+        resolved_mode = "private"
+    else:
+        resolved_mode = "inbox"
+
+    clean_caption = (title or "HistorIAndo #HistorIAndo").strip()[:2200]
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json; charset=UTF-8",
     }
 
-    if resolved_mode == "inbox":
-        endpoint = f"{TIKTOK_API_BASE}/post/publish/inbox/video/init/"
-        init_body: dict[str, Any] = {
-            "source_info": {
-                "source": "FILE_UPLOAD",
-                "video_size": file_size,
-                "chunk_size": chunk_size,
-                "total_chunk_count": total_chunks,
-            }
-        }
-    else:
-        endpoint = f"{TIKTOK_API_BASE}/post/publish/video/init/"
-        init_body = {
-            "post_info": {
-                "title": clean_title,
-                "privacy_level": "SELF_ONLY",
-                "disable_duet": False,
-                "disable_comment": False,
-                "disable_stitch": False,
+    def _build_init(target_mode: str) -> tuple[str, dict[str, Any]]:
+        if target_mode == "inbox":
+            return (
+                f"{TIKTOK_API_BASE}/post/publish/inbox/video/init/",
+                {
+                    "source_info": {
+                        "source": "FILE_UPLOAD",
+                        "video_size": file_size,
+                        "chunk_size": chunk_size,
+                        "total_chunk_count": total_chunks,
+                    }
+                },
+            )
+        privacy = "PUBLIC_TO_EVERYONE" if target_mode == "public" else "SELF_ONLY"
+        return (
+            f"{TIKTOK_API_BASE}/post/publish/video/init/",
+            {
+                "post_info": {
+                    "title": clean_caption,
+                    "privacy_level": privacy,
+                    "disable_duet": False,
+                    "disable_comment": False,
+                    "disable_stitch": False,
+                },
+                "source_info": {
+                    "source": "FILE_UPLOAD",
+                    "video_size": file_size,
+                    "chunk_size": chunk_size,
+                    "total_chunk_count": total_chunks,
+                },
             },
-            "source_info": {
-                "source": "FILE_UPLOAD",
-                "video_size": file_size,
-                "chunk_size": chunk_size,
-                "total_chunk_count": total_chunks,
-            },
-        }
+        )
 
+    fallback_used = False
+    endpoint, init_body = _build_init(resolved_mode)
     init_resp = requests.post(endpoint, headers=headers, json=init_body, timeout=30)
     init_data = init_resp.json() if init_resp.content else {}
     err_code = str(((init_data.get("error") or {}).get("code")) or "")
+
+    # TikTok bloquea PUBLIC_TO_EVERYONE en apps no auditadas / Sandbox -> reintentar en SELF_ONLY conservando descripción y hashtags
+    if (
+        resolved_mode == "public"
+        and fallback_to_private_if_unaudited
+        and err_code in ("unaudited_client_can_only_post_to_private_accounts", "privacy_level_option_mismatch")
+    ):
+        fallback_used = True
+        resolved_mode = "private"
+        endpoint, init_body = _build_init("private")
+        init_resp = requests.post(endpoint, headers=headers, json=init_body, timeout=30)
+        init_data = init_resp.json() if init_resp.content else {}
+        err_code = str(((init_data.get("error") or {}).get("code")) or "")
+
     if init_resp.status_code >= 400 or (err_code and err_code != "ok"):
         raise RuntimeError(f"TikTok rechazó iniciar la subida: {init_data.get('error') or init_resp.text}")
 
@@ -475,13 +552,27 @@ def upload_video_to_tiktok(
             if put_resp.status_code not in (200, 201, 206):
                 raise RuntimeError(f"Error subiendo chunk {idx + 1}/{total_chunks} a TikTok: HTTP {put_resp.status_code}")
 
+    if resolved_mode == "public":
+        status_label = "🌍 ¡Publicado directamente en TikTok (Público)!"
+        note = f"Descripción enviada: {clean_caption[:140]}"
+    elif resolved_mode == "inbox":
+        status_label = "📥 Enviado a Borradores / Inbox de TikTok"
+        note = "Abre la app de TikTok → Bandeja de entrada → revisa y publica en 1 toque."
+    elif fallback_used:
+        status_label = "🔒 Subido en Privado con descripción y hashtags (límite Sandbox de TikTok)"
+        note = (
+            "TikTok bloquea publicaciones públicas directas mientras la app está en Sandbox (sin auditoría de Producción). "
+            "Ya quedó en tu perfil como Privado con su descripción y #hashtags listos para cambiar a Público en 1 toque."
+        )
+    else:
+        status_label = "🔒 Subido en Privado (SELF_ONLY) con descripción y hashtags"
+        note = f"Descripción enviada: {clean_caption[:140]}"
+
     return {
         "publish_id": publish_id,
         "mode": resolved_mode,
-        "status_label": "📥 Enviado a Borradores / Inbox de TikTok" if resolved_mode == "inbox" else "🔒 Subido en Privado (SELF_ONLY)",
-        "note": (
-            "Abre la app de TikTok → Bandeja de entrada → para revisar portada, hashtags y publicar."
-            if resolved_mode == "inbox"
-            else "El video quedó guardado como Privado (SELF_ONLY) en tu perfil de TikTok."
-        ),
+        "fallback_used": fallback_used,
+        "caption_used": clean_caption,
+        "status_label": status_label,
+        "note": note,
     }
