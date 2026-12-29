@@ -4870,9 +4870,27 @@ def add_batch_queue_endpoint(req: BatchQueueAddRequest):
 
 @app.post("/api/batch-queue/add-auto")
 def add_auto_batch_queue_endpoint(req: BatchQueueAutoAddRequest):
-    """Genera automáticamente temas variados e inéditos de múltiples categorías y los encola en producción."""
+    """Genera automáticamente temas variados e inéditos de múltiples categorías y los encola sin repetir
+    ninguno ya generado (ni en disco, ni en historial Git, ni en el canal de YouTube, ni entre sí)."""
     from studio.dynamic_topic_service import get_more_fresh_topics
-    from studio.topic_history import get_excluded_history_titles_and_fingerprints, is_topic_already_covered
+    from studio.topic_history import (
+        _normalize_title,
+        extract_topic_stems,
+        get_excluded_history_titles_and_fingerprints,
+        is_topic_already_covered,
+        record_created_topic,
+    )
+
+    # Sincronizar primero los últimos videos del canal de YouTube si está conectado
+    try:
+        from studio.youtube_publisher import fetch_channel_video_titles
+        yt_vids = fetch_channel_video_titles(max_results=120)
+        for v in (yt_vids or []):
+            vt = str(v.get("title") or "").strip()
+            if vt:
+                record_created_topic(title=vt, format_type="unknown", source="youtube")
+    except Exception:
+        pass
 
     cats = [c.strip() for c in (req.categories or []) if c and c.strip()] or [
         "datos_mexico",
@@ -4888,46 +4906,72 @@ def add_auto_batch_queue_endpoint(req: BatchQueueAutoAddRequest):
     ]
     exclude_pool = list(hist_titles) + existing_q
     seen_low = {t.strip().lower() for t in existing_q if t}
+    for qt in existing_q:
+        nq = _normalize_title(qt)
+        if nq:
+            norm_set.add(nq)
+        qs = extract_topic_stems(qt)
+        if qs:
+            fingerprints.append(qs)
 
-    per_cat_pools: dict[str, list[dict[str, Any]]] = {}
-    per_cat_need = max(2, (req.count + len(cats) - 1) // len(cats) + 1)
-    for cat in cats:
+    chosen: list[dict[str, Any]] = []
+    per_cat_pools: dict[str, list[dict[str, Any]]] = {c: [] for c in cats}
+
+    def _fill_candidates(cat: str, ask_count: int) -> None:
         raw_list = get_more_fresh_topics(
             category=cat,
-            count=per_cat_need + 4,
+            count=ask_count,
             duration_mode=req.duration_mode,
             exclude_titles=exclude_pool,
             allow_ai=True,
         )
-        valid_items = []
         for item in raw_list:
             t_str = str(item.get("title") if isinstance(item, dict) else item).strip()
             if not t_str:
                 continue
-            if is_topic_already_covered(t_str, norm_set, fingerprints):
-                continue
             if t_str.lower() in seen_low:
                 continue
-            valid_items.append({"topic": t_str, "category": cat})
+            if is_topic_already_covered(t_str, norm_set, fingerprints):
+                continue
+            # Registrar inmediatamente para que ningún otro tema del mismo lote se repita o solape
+            nt = _normalize_title(t_str)
+            if nt:
+                norm_set.add(nt)
+            st = extract_topic_stems(t_str)
+            if st:
+                fingerprints.append(st)
             exclude_pool.append(t_str)
             seen_low.add(t_str.lower())
-        per_cat_pools[cat] = valid_items
+            per_cat_pools[cat].append({"topic": t_str, "category": cat})
 
-    # Intercalar round-robin entre categorías para máxima variedad
-    chosen: list[dict[str, Any]] = []
-    round_idx = 0
-    while len(chosen) < req.count:
-        added_this_round = False
+    per_cat_need = max(3, (req.count + len(cats) - 1) // len(cats) + 2)
+    for cat in cats:
+        _fill_candidates(cat, max(8, per_cat_need * 2))
+
+    def _drain_round_robin() -> None:
+        round_idx = 0
+        while len(chosen) < req.count:
+            added_this_round = False
+            for cat in cats:
+                pool = per_cat_pools.get(cat) or []
+                if round_idx < len(pool):
+                    chosen.append(pool[round_idx])
+                    added_this_round = True
+                    if len(chosen) >= req.count:
+                        break
+            if not added_this_round:
+                break
+            round_idx += 1
+
+    _drain_round_robin()
+
+    # Segunda pasada con IA si el filtrado estricto dejó menos de req.count temas
+    if len(chosen) < req.count:
+        already_chosen = {c["topic"] for c in chosen}
         for cat in cats:
-            pool = per_cat_pools.get(cat) or []
-            if round_idx < len(pool):
-                chosen.append(pool[round_idx])
-                added_this_round = True
-                if len(chosen) >= req.count:
-                    break
-        if not added_this_round:
-            break
-        round_idx += 1
+            per_cat_pools[cat] = [x for x in per_cat_pools[cat] if x["topic"] not in already_chosen]
+            _fill_candidates(cat, max(4, req.count - len(chosen) + 2))
+        _drain_round_robin()
 
     if not chosen:
         raise HTTPException(status_code=400, detail="No se encontraron temas nuevos disponibles en este momento.")

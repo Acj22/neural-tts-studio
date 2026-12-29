@@ -24,8 +24,103 @@ _STOP_WORDS = {
     "existe", "existen", "parece", "parecen", "mexico", "méxico", "cuerpo", "humano",
     "historia", "real", "reales", "dato", "datos", "curioso", "curiosos", "shorts", "short",
     "video", "youtube", "sabias", "nunca", "siempre", "toda", "todo", "todos", "todas",
-    "puede", "pueden", "solo", "casi", "hace", "anos", "años", "gran", "mundo", "vida",
+    "puede", "pueden", "solo", "casi", "hace", "hacen", "anos", "años", "gran", "grandes",
+    "mundo", "vida", "durante", "siglos", "siglo", "dentro", "personas", "persona", "parte",
+    "partes", "contra", "lugar", "lugares", "unico", "unica", "mayor", "menor", "tiene",
+    "tienen", "forma", "veces", "tiempo", "secreto", "secretos", "misterio", "misteriosa",
+    "misterioso", "fenomeno", "fenomenos", "ciencia", "cientificos", "cientifico", "naturaleza",
+    "mexicano", "mexicana", "mexicanos", "mexicanas", "humanos", "humana", "bajo", "cerca",
+    "junto", "tras", "hacia", "algo", "nada", "quien", "cual", "realmente", "verdad", "noche",
+    "dias", "tierra", "agua", "ciudad", "pais", "estado", "zona", "gigante", "gigantes",
+    "enorme", "pequeno", "pequena", "llama", "llamado", "llamada", "llamaba", "oculto",
+    "oculta", "escondido", "escondida", "increible", "sorprendente", "rarisimas", "cosas",
+    "pasa", "ocurre", "funciona", "explica", "conoces", "imagina", "alguna", "algunas",
+    "algunos", "incluso", "tambien", "mismo", "misma", "antes", "despues", "primera",
+    "primero", "segundo", "cuatro", "cinco", "tres", "cien", "cientos", "miles", "millones",
+    "estar", "esta", "estaba", "esto", "esos", "esas", "aqui", "alli", "hoy", "ayer",
+    "cada", "otros", "otras", "otro", "otra", "mucho", "mucha", "muchos", "muchas",
+    "menos", "mejor", "peor", "tanto", "tanta", "tantos", "tantas", "habia", "habian",
+    "fueron", "sido", "siendo", "sera", "seria", "tener", "tengo", "tienes", "poder",
+    "hacer", "dicen", "dice", "vieron", "llegar", "llego", "salio", "empezo", "convertir",
+    "creyeron", "preguntado", "descubres", "descubrio", "descubrieron", "construido",
+    "construida", "oficiales", "sistema", "color", "brillante", "rapido", "lento",
 }
+
+_GENERIC_GEO_TOKENS = {
+    "oaxaca", "yucatan", "chihuahua", "hidalgo", "puebla", "chiapas", "veracruz", "jalisco",
+    "tabasco", "nayarit", "sonora", "cdmx", "guerrero", "michoacan", "sinaloa", "guanajuato",
+    "campeche", "quintana", "tamaulipas", "coahuila", "durango", "zacatecas", "queretaro",
+    "morelos", "tlaxcala", "colima", "aguascalientes", "nuevo", "leon", "california", "baja",
+    "potosi", "luis", "mexico", "norte", "sur", "este", "oeste", "centro", "america",
+    "americano", "europa", "asia", "africa", "pacifico", "atlantico", "caribe", "golfo",
+    "desierto", "selva", "oceano", "mar", "rio", "lago", "montana", "isla", "islas",
+    "cueva", "playa", "valle", "ciudad", "pueblo", "castillo", "templo", "piramide",
+    "cascada", "volcan", "canon", "parque", "nacional", "historico", "calle",
+}
+
+_DISTINCTIVE_SUBJECT_STEMS = {
+    "chapultepec", "tolantongo", "socotra", "chetumal", "golondrin", "xochimilc",
+    "teotihuacan", "tenochtitlan", "paricutin", "popocatepetl", "cholul", "mariet",
+    "mpemb", "bermej", "huasc", "patzcuar", "manialtepec", "mackinac", "cacahuamilp",
+    "chichen", "ajolot", "vaquit", "tardigrad", "colibr", "meniqu", "bostez", "estornud",
+    "parpade", "monarc", "bioluminesc", "hierv", "tul", "pulp", "achoo", "naic",
+    "alacran", "escorpion", "gil", "huastec", "orizab", "calakmul", "palenqu", "uxmal",
+    "mitl", "monte", "alban", "tzintzuntzan", "catemac", "cuatrocieneg", "realdelmont",
+    "bacalar", "sian", "kaan", "sumider", "barranc", "cobr", "pinacat", "iztaccihuatl",
+    "malinch", "tajin", "tula", "cuicuilc", "tlatelolc", "coyoacan", "chalc",
+    "taxc", "guanajuat", "sanmiguel", "tepotztlan", "tepoztlan", "bernal", "pena",
+}
+
+
+def _stem_es_token(tok: str) -> str:
+    """Stemmer español determinista y ligero para detectar variantes (ej. bostezar/bostezas/bostezo -> bostez)."""
+    w = (tok or "").strip().lower()
+    if len(w) < 5 or w.isdigit():
+        return w
+    for suf in (
+        "amientos", "amiento", "aciones", "acion", "iciones", "icion",
+        "idades", "idad", "adores", "adoras", "mente", "iendo", "ando",
+        "aron", "ieron", "aban", "adas", "idos", "ados", "idas", "anza",
+        "encia", "ancia",
+    ):
+        if w.endswith(suf) and len(w) - len(suf) >= 4:
+            return w[: -len(suf)]
+    if w.endswith("es") and len(w) >= 6:
+        w = w[:-2]
+    elif w.endswith("s") and len(w) >= 5:
+        w = w[:-1]
+    for suf in ("ar", "er", "ir", "an", "en", "as", "os", "ia"):
+        if w.endswith(suf) and len(w) - len(suf) >= 4:
+            return w[: -len(suf)]
+    if w[-1] in ("a", "e", "o") and len(w) >= 6:
+        return w[:-1]
+    return w
+
+
+def extract_topic_stems(text: str) -> set[str]:
+    """Devuelve raíces semánticas únicas del tema excluyendo palabras vacías."""
+    norm = _normalize_title(text)
+    stems: set[str] = set()
+    for t in norm.split():
+        if t in _STOP_WORDS:
+            continue
+        if len(t) >= 4 or (t.isdigit() and len(t) == 4):
+            st = _stem_es_token(t)
+            if st and st not in _STOP_WORDS and len(st) >= 4:
+                stems.add(st)
+    return stems
+
+
+def _extract_distinctive_stems(raw_title: str, stems: set[str]) -> set[str]:
+    """Extrae entidades propias o términos muy específicos que bastan por sí solos para detectar un tema repetido."""
+    out: set[str] = set()
+    geo_stems = {_stem_es_token(g) for g in _GENERIC_GEO_TOKENS}
+    for st in stems:
+        if st in geo_stems or st in _GENERIC_GEO_TOKENS:
+            continue
+        if st in _DISTINCTIVE_SUBJECT_STEMS or len(st) >= 9:
+            out.add(st)
+    return out
 
 
 def _utc_now_iso() -> str:
@@ -173,10 +268,12 @@ def get_excluded_history_titles_and_fingerprints(
         if nt:
             norm_set.add(nt)
         kws = {str(k) for k in (it.get("keywords") or []) if k}
-        if not kws and t:
-            kws = set(extract_topic_keywords(t))
-        if len(kws) >= 2:
-            fingerprints.append(kws)
+        title_stems = extract_topic_stems(t) if t else set()
+        if title_stems:
+            fingerprints.append(title_stems)
+        kw_stems = {_stem_es_token(k) for k in kws if k not in _STOP_WORDS and len(k) >= 4}
+        if len(kw_stems) >= 2:
+            fingerprints.append(kw_stems)
 
     if projects_dir and projects_dir.exists():
         for pdir in projects_dir.iterdir():
@@ -194,8 +291,11 @@ def get_excluded_history_titles_and_fingerprints(
                     if nt and nt not in norm_set:
                         norm_set.add(nt)
                         titles.append(t_val)
+                    ts = extract_topic_stems(t_val)
+                    if ts:
+                        fingerprints.append(ts)
                 sample_txt = f"{t_val} " + " ".join((s.get("text") or "") for s in scenes[:4])
-                fp = set(extract_topic_keywords(sample_txt))
+                fp = extract_topic_stems(sample_txt)
                 if len(fp) >= 3:
                     fingerprints.append(fp)
             except Exception:
@@ -209,18 +309,30 @@ def is_topic_already_covered(
     norm_titles_set: set[str],
     fingerprints: list[set[str]],
 ) -> bool:
-    """Devuelve True si el tema ya existe en el historial (exacto o por coincidencia alta de palabras clave)."""
+    """Devuelve True si el tema ya existe en el historial (exacto, por raíces compartidas o entidad distintiva)."""
     if not topic_title:
         return False
     nt = _normalize_title(topic_title)
     if nt and nt in norm_titles_set:
         return True
-    t_kws = set(extract_topic_keywords(topic_title))
-    if len(t_kws) < 2:
+    t_stems = extract_topic_stems(topic_title)
+    if not t_stems:
         return False
-    threshold = 2 if len(t_kws) <= 4 else 3
+    distinctive = _extract_distinctive_stems(topic_title, t_stems)
+    geo_stems = {_stem_es_token(g) for g in _GENERIC_GEO_TOKENS}
+    non_geo_stems = {s for s in t_stems if s not in geo_stems and s not in _GENERIC_GEO_TOKENS}
+
     for fp in fingerprints:
-        overlap = len(t_kws & fp)
-        if overlap >= threshold or (overlap >= 2 and (overlap / float(len(t_kws))) >= 0.65):
+        fp_stems = fp if all(len(x) <= 18 for x in fp) else {_stem_es_token(x) for x in fp}
+        # Normalizar también por si un llamador externo pasó keywords sin stemmer
+        norm_fp = {_stem_es_token(x) for x in fp_stems if x and x not in _STOP_WORDS}
+        if distinctive and (distinctive & norm_fp):
             return True
+        overlap_all = len(t_stems & norm_fp)
+        overlap_non_geo = len(non_geo_stems & norm_fp)
+        if overlap_all >= 2 and overlap_non_geo >= 1:
+            return True
+        if len(non_geo_stems) <= 2 and overlap_non_geo >= 1 and (overlap_non_geo / float(max(1, len(non_geo_stems)))) >= 0.5:
+            if len(norm_fp) <= 16:
+                return True
     return False

@@ -237,6 +237,17 @@ class TestTopicHistory(unittest.TestCase):
                 _, norm2, fps2 = th.get_excluded_history_titles_and_fingerprints(fake_proj_dir)
                 self.assertTrue(th.is_topic_already_covered("Tormenta solar de 1859", norm2, fps2))
 
+                # Detección semántica por raíz (stem) y entidad distintiva + no falso positivo por estado
+                th.record_created_topic("De casa de descanso en 1785 a bastión en 1847: así es Chapultepec", format_type="shorts", source="youtube")
+                th.record_created_topic("Por qué bostezas con solo leer esta palabra", format_type="shorts", source="youtube")
+                th.record_created_topic("Cristales gigantes bajo el desierto de Chihuahua", format_type="shorts", source="youtube")
+                th.record_created_topic("Una cascada en la selva de Oaxaca", format_type="shorts", source="youtube")
+                _, norm3, fps3 = th.get_excluded_history_titles_and_fingerprints(fake_proj_dir)
+                self.assertTrue(th.is_topic_already_covered("El Castillo de Chapultepec: el único castillo monárquico en América", norm3, fps3))
+                self.assertTrue(th.is_topic_already_covered("Por qué bostezar es tan contagioso incluso al leer", norm3, fps3))
+                self.assertTrue(th.is_topic_already_covered("La Cueva de los Cristales de Naica en Chihuahua", norm3, fps3))
+                self.assertFalse(th.is_topic_already_covered("La Guelaguetza tradicional en Oaxaca", norm3, fps3))
+
 
 class TestYouTubeUploadAndAnalytics(unittest.TestCase):
     def test_upload_short_vs_long_metadata_and_urls(self):
@@ -741,7 +752,7 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
             self.assertIn("YT ✓", st_b["items"][0]["message"])
             self.assertIn("FB ✓", st_b["items"][0]["message"])
 
-            # /api/batch-queue/add-auto round-robin diverse unseen topics
+            # /api/batch-queue/add-auto round-robin diverse unseen topics (incl. anti-duplicado intra-lote)
             fake_bq = BatchQueueManager(queue_file=Path(td) / "bq_auto.json")
             req_auto = app_mod.BatchQueueAutoAddRequest(
                 count=4,
@@ -749,17 +760,31 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
                 duration_mode="shorts_58s",
                 auto_start=False,
             )
+            fake_candidates = {
+                "datos_mexico": [
+                    {"title": "Los Prismas Basálticos de Huasca en Hidalgo"},
+                    {"title": "Prismas Basálticos de Huasca: geometría volcánica"},  # duplicado intra-lote
+                    {"title": "La misteriosa Isla Bermeja en el Golfo"},
+                ],
+                "cuerpo_humano": [
+                    {"title": "Por qué el efecto Mpemba congela el agua caliente"},
+                    {"title": "Cómo funciona la ecolocalización en los murciélagos"},
+                ],
+            }
             with (
                 patch.object(app_mod, "BATCH_QUEUE", fake_bq),
+                patch("studio.youtube_publisher.fetch_channel_video_titles", return_value=[]),
                 patch("studio.topic_history.get_excluded_history_titles_and_fingerprints", return_value=([], set(), [])),
                 patch(
                     "studio.dynamic_topic_service.get_more_fresh_topics",
-                    side_effect=lambda category, **kw: [{"title": f"{category}_idea_{i}"} for i in range(1, 5)],
+                    side_effect=lambda category, **kw: fake_candidates.get(category, []),
                 ),
             ):
                 auto_out = app_mod.add_auto_batch_queue_endpoint(req_auto)
             self.assertEqual(len(auto_out["added"]), 4)
             self.assertEqual([x["category"] for x in auto_out["added"]], ["datos_mexico", "cuerpo_humano", "datos_mexico", "cuerpo_humano"])
+            picked_titles = [x["topic"] for x in auto_out["added"]]
+            self.assertNotIn("Prismas Basálticos de Huasca: geometría volcánica", picked_titles)
 
 
 if __name__ == "__main__":
