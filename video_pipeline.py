@@ -198,11 +198,12 @@ def _split_long_sentence_into_visual_beats(sentence: str, max_beat_chars: int = 
     if len(sentence) <= max_beat_chars:
         return [sentence]
 
-    # 1. Dividir primero por punto y coma, dos puntos o conectores narrativos y de cláusula
+    # 1. Dividir primero por punto y coma, dos puntos o conectores narrativos y de cláusula (incl. doble acción #3)
     parts = re.split(
         r"(?<=[;:])\s+|,\s+(?=pero\b|aunque\b|mientras\b|donde\b|cuando\b|sin embargo\b|hasta que\b|porque\b|ya que\b|"
         r"y\s+(?:está|se|en|además|allí|ahí|luego|después|al|con|su|sus|el|la|los|las|hace|esconde|divide|mantiene)\b|"
-        r"aquí\b|allí\b|lo que\b|provocando\b|dejando\b|creando\b|formando\b)",
+        r"aquí\b|allí\b|lo que\b|provocando\b|dejando\b|creando\b|formando\b)|"
+        r"\s+(?=y además\b|pero al mismo tiempo\b|mientras tanto\b|así que\b|por eso\b|lo que provocó\b|lo que permitió\b|y luego\b|y después\b|hasta convertirse\b)",
         sentence,
         flags=re.IGNORECASE,
     )
@@ -292,7 +293,7 @@ def split_script_into_scenes(script: str, mode: str = "sentence") -> list[str]:
         for p in paragraphs:
             sents = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", p) if s.strip()]
             for s in sents:
-                raw_beats.extend(_split_long_sentence_into_visual_beats(s, max_beat_chars=108))
+                raw_beats.extend(_split_long_sentence_into_visual_beats(s, max_beat_chars=96))
 
         # Unir fragmentos demasiado breves (<30 caracteres) con el siguiente para evitar timestamps de <1.5s
         merged_beats: list[str] = []
@@ -2646,9 +2647,56 @@ def _escape_ass_text(text: str) -> str:
     )
 
 
+_INSEPARABLE_END_WORDS = {
+    "de", "del", "en", "con", "por", "a", "al", "sin", "sobre", "tras", "hacia", "desde",
+    "un", "una", "unos", "unas", "el", "la", "los", "las", "su", "sus", "mi", "mis", "tu", "tus",
+    "y", "e", "o", "u", "ni", "que", "no", "más", "muy", "tan", "casi", "siglo", "año", "anos",
+}
+
+_UNIT_FOLLOWERS = {
+    "metros", "metro", "km", "kilómetros", "kilometros", "km²", "km/h", "años", "anos",
+    "toneladas", "grados", "mil", "millones", "veces", "horas", "minutos", "segundos",
+    "milisegundos", "litros", "decibelios", "días", "dias", "por", "ciento",
+}
+
+
+def _is_number_before_unit(curr_tok: str, next_tok: str) -> bool:
+    c_clean = curr_tok.strip(".,;:!?()\"'¿¡")
+    n_clean = next_tok.lower().strip(".,;:!?()\"'¿¡")
+    return any(ch.isdigit() for ch in c_clean) and (n_clean in _UNIT_FOLLOWERS or n_clean.startswith("%"))
+
+
+def _choose_balanced_ass_break_index(words: list[str], is_vertical: bool) -> Optional[int]:
+    """Calcula un salto de línea sintácticamente balanceado (2 líneas equilibradas) en español,
+    evitando separar artículos/preposiciones de su sustantivo o números de su unidad."""
+    if len(words) < 4:
+        return None
+    total_chars = sum(len(w) for w in words) + max(0, len(words) - 1)
+    if total_chars <= (18 if is_vertical else 28):
+        return None
+
+    best_k: Optional[int] = None
+    best_score = 1e9
+    for k in range(1, len(words)):
+        left_len = sum(len(w) for w in words[:k]) + max(0, k - 1)
+        right_len = sum(len(w) for w in words[k:]) + max(0, len(words) - k - 1)
+        score = abs(left_len - right_len)
+        end_w = words[k - 1].lower().strip(".,;:!?()\"'¿¡")
+        if end_w in _INSEPARABLE_END_WORDS:
+            score += 18
+        if _is_number_before_unit(words[k - 1], words[k]):
+            score += 24
+        if words[k - 1].endswith((",", ";", ":")):
+            score -= 8
+        if score < best_score:
+            best_score = score
+            best_k = k
+    return best_k
+
+
 def _group_words_for_dynamic_subs(words: list[str], max_words: int = 5, max_chars: int = 32) -> list[list[str]]:
     """Agrupa las palabras de una escena en cláusulas sintácticas completas (4 a 6 palabras)
-    con sentido gramatical natural para lectura cómoda en pantalla sin cortes bruscos."""
+    con sentido gramatical natural, sin separar artículos/preposiciones ni cifras de su unidad."""
     if not words:
         return []
     groups: list[list[Any]] = []
@@ -2656,13 +2704,15 @@ def _group_words_for_dynamic_subs(words: list[str], max_words: int = 5, max_char
     curr_len = 0
 
     BREAK_AFTER_PUNCT = (",", ";", ":", ".", "!", "?", "…")
-    INSEPARABLE_PREPOSITIONS = {"de", "del", "en", "con", "por", "a", "al", "sin", "sobre", "tras", "hacia", "desde", "un", "una", "unos", "unas", "el", "la", "los", "las", "su", "sus", "mi", "mis", "tu", "tus"}
 
     for idx, item in enumerate(words):
         w = item if isinstance(item, str) else (item.get("word") or "")
+        next_item = words[idx + 1] if idx + 1 < len(words) else None
+        next_w = (next_item if isinstance(next_item, str) else (next_item.get("word") or "")) if next_item is not None else ""
         w_len = len(w)
-        low_w = w.lower().strip(".,;:!?()\"'")
+        low_w = w.lower().strip(".,;:!?()\"'¿¡")
         is_punct = any(w.endswith(p) for p in BREAK_AFTER_PUNCT)
+        glued_to_next = bool(next_w) and (low_w in _INSEPARABLE_END_WORDS or _is_number_before_unit(w, next_w))
 
         current.append(item)
         curr_len += (1 + w_len) if curr_len > 0 else w_len
@@ -2671,10 +2721,10 @@ def _group_words_for_dynamic_subs(words: list[str], max_words: int = 5, max_char
         if is_punct and len(current) >= 2:
             should_split = True
         elif len(current) >= max_words:
-            if low_w not in INSEPARABLE_PREPOSITIONS or len(current) >= max_words + 2:
+            if not glued_to_next or len(current) >= max_words + 2:
                 should_split = True
         elif curr_len >= max_chars and len(current) >= 3:
-            if low_w not in INSEPARABLE_PREPOSITIONS:
+            if not glued_to_next:
                 should_split = True
 
         if should_split and idx < len(words) - 1:
@@ -2877,7 +2927,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             grp_start = float(grp[0]["start"])
             grp_end = max(grp_start + 0.08, float(grp[-1]["end"]))
             plain_words = [str(item["word"]) for item in grp]
-            phrase_str = " ".join(plain_words)
+            break_idx = _choose_balanced_ass_break_index(plain_words, is_vertical=is_vertical)
+            if break_idx is not None:
+                phrase_str = " ".join(plain_words[:break_idx]) + r"\N" + " ".join(plain_words[break_idx:])
+            else:
+                phrase_str = " ".join(plain_words)
 
             # Capa 0: Halo difuminado suave de fondo (despega el texto de fondos blancos o complejos)
             glow_tag = r"{\blur7\fad(45,45)}"
@@ -2923,7 +2977,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             rendered_tokens.append(token)
 
                     line_prefix = r"{\fscx93\fscy93\t(0,80,\fscx100\fscy100)}" if j == 0 else ""
-                    line_text = line_prefix + " ".join(rendered_tokens)
+                    if break_idx is not None:
+                        line_text = line_prefix + " ".join(rendered_tokens[:break_idx]) + r"\N" + " ".join(rendered_tokens[break_idx:])
+                    else:
+                        line_text = line_prefix + " ".join(rendered_tokens)
                     events.append(
                         f"Dialogue: 1,{_format_ass_time(w_start)},{_format_ass_time(w_end)},ViralSub,,0,0,0,,{line_text}"
                     )
@@ -3242,7 +3299,49 @@ def _build_three_act_music_envelope(scenes: Optional[list[dict[str, Any]]], n_sa
         if drop_swell_end < n_samples:
             env[drop_swell_end:] = 1.16
 
+    # #6 Micro-caída sutil de música (220ms) justo antes de cifras/datos clave ('key_fact')
+    if scenes:
+        dips_applied = 0
+        last_dip_idx = -4
+        for sc_i, sc in enumerate(scenes):
+            if sc_i < 1 or dips_applied >= 2 or (sc_i - last_dip_idx) < 3:
+                continue
+            role = sc.get("narrative_role") or ""
+            if role != "key_fact":
+                continue
+            kf_sec = float(sc.get("start_sec", 0.0))
+            if twist_sec is not None and abs(kf_sec - twist_sec) < 2.2:
+                continue
+            c_idx = int(kf_sec * sr)
+            pre_i = max(0, c_idx - int(sr * 0.06))
+            hold_i = min(n_samples, c_idx + int(sr * 0.20))
+            rec_i = min(n_samples, hold_i + int(sr * 0.28))
+            if hold_i > c_idx and c_idx > pre_i:
+                env[pre_i:c_idx] *= np.linspace(1.0, 0.58, c_idx - pre_i, dtype=np.float32)
+                env[c_idx:hold_i] *= 0.58
+                if rec_i > hold_i:
+                    env[hold_i:rec_i] *= np.linspace(0.58, 1.0, rec_i - hold_i, dtype=np.float32)
+                dips_applied += 1
+                last_dip_idx = sc_i
+
     return env
+
+
+def _split_vocal_pocket_band(audio: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
+    """Separa en dominio FFT la banda de inteligibilidad vocal (1.2 kHz – 3.8 kHz) del resto del espectro
+    con reconstrucción exacta (vocal_band + rest == audio) para Sidechain EQ Ducking (#4)."""
+    n = len(audio)
+    if n < 256:
+        return np.zeros(n, dtype=np.float32), audio.astype(np.float32)
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(max(1, sr)))
+    spec = np.fft.rfft(audio.astype(np.float32))
+    # Máscara suave tipo meseta en 1200–3800 Hz sin artefactos de fase
+    low_edge = np.clip((freqs - 850.0) / 450.0, 0.0, 1.0)
+    high_edge = np.clip((4500.0 - freqs) / 800.0, 0.0, 1.0)
+    mask = (low_edge * high_edge).astype(np.float32)
+    vocal_band = np.fft.irfft(spec * mask, n=n).astype(np.float32)
+    rest_band = (audio.astype(np.float32) - vocal_band).astype(np.float32)
+    return vocal_band, rest_band
 
 
 def mix_narration_with_bg_music(
@@ -3291,7 +3390,9 @@ def mix_narration_with_bg_music(
         else:
             music_samples = music_samples[:n_samples]
 
-        # Auto-Ducking envolvente suave (ventana de 280ms)
+        # Auto-Ducking Espectral Inteligente (#4):
+        # La banda de la voz (1.2-3.8 kHz) se atenúa más que graves/brillo cuando habla Sebastián,
+        # manteniendo la música llena y envolvente sin competir nunca con la narración.
         win = max(64, int(sr * 0.28))
         kernel = np.ones(win, dtype=np.float32) / float(win)
         voice_env = np.convolve(np.abs(voice_samples), kernel, mode="same")
@@ -3299,8 +3400,10 @@ def mix_narration_with_bg_music(
 
         narrative_arc_env = _build_three_act_music_envelope(scenes, n_samples, sr)
         base_vol = float(np.clip(bg_music_volume, 0.0, 0.55))
-        ducking_gain = base_vol * (1.38 - 0.38 * speaking_mask) * narrative_arc_env
-        music_layer = music_samples * ducking_gain
+        music_vocal_band, music_rest_band = _split_vocal_pocket_band(music_samples, sr)
+        gain_rest = base_vol * (1.34 - 0.28 * speaking_mask) * narrative_arc_env
+        gain_vocal_pocket = base_vol * (1.28 - 0.62 * speaking_mask) * narrative_arc_env
+        music_layer = (music_rest_band * gain_rest) + (music_vocal_band * gain_vocal_pocket)
     else:
         music_layer = np.zeros(n_samples, dtype=np.float32)
 
@@ -3719,9 +3822,9 @@ def render_project_video(
     use_ass_subs = burn_subtitles and subtitle_style != "classic_box"
     burn_static_box = burn_subtitles and subtitle_style == "classic_box"
 
-    # 1. Cargar fotogramas en Lienzo Maestro 2K + Igualación de color + Paralaje 2.5D + Smart Focus + Punch-In
+    # 1. Cargar fotogramas en Lienzo Maestro 2K + Igualación de color + Paralaje 2.5D + Smart Focus + Punch-In + Mood LUT (#9)
     raw_scene_images: list[
-        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, float, tuple[float, float], list[float], Any]
+        tuple[Image.Image, Optional[Image.Image], float, str, str, Any, float, bool, str, tuple[float, float], list[float], Any]
     ] = []
     motion_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
 
@@ -3735,9 +3838,11 @@ def render_project_video(
 
     from studio.living_scene_engine import detect_smart_focal_point, prepare_25d_parallax_layers
     from studio.video_quality_extras import (
+        apply_scene_mood_grade,
         build_channel_watermark_sprite,
         build_closing_cta_sprite,
         build_intro_hook_banner_sprite,
+        build_scene_mood_luts,
         compute_punch_zoom_boost,
         compute_scene_tone_stats,
         derive_intro_hook_text,
@@ -3748,6 +3853,7 @@ def render_project_video(
         overlay_intro_hook_banner,
         resolve_smart_transitions,
     )
+    mood_luts = build_scene_mood_luts(is_2d_style=is_2d_style)
 
     ref_tone_stats: Optional[dict[str, Any]] = None
     for idx, sc in enumerate(scenes, start=1):
@@ -3797,15 +3903,18 @@ def render_project_video(
 
         badge_sprites = None
         badge_trigger_sec = 0.20
+        badge_loop_pulse = False
         if show_context_badges and (idx - 1) in badge_map:
             b_info = badge_map[idx - 1]
             badge_trigger_sec = float(b_info.get("trigger_sec", 0.20))
+            badge_loop_pulse = b_info.get("kind") in ("mexico_pin", "location")
             try:
                 from studio.context_badges import build_animated_badge_sprites
                 badge_sprites = build_animated_badge_sprites(b_info, width, height)
             except Exception:
                 badge_sprites = None
 
+        sc_role = str(sc.get("narrative_role") or ("hook" if idx == 1 else ("outro_loop" if idx == len(scenes) else "body")))
         impact_times = extract_scene_impact_timestamps(sc) if (enable_keyword_punch and camera_effect != "none") else []
         parallax_layers = None
         if enable_parallax_25d and camera_effect == "living_ai_motion" and m_type != "none" and not burn_static_box:
@@ -3815,7 +3924,7 @@ def render_project_video(
                 logger.debug(f"Aviso en parallax 2.5D escena {idx}: {exc_px}")
 
         raw_scene_images.append(
-            (base_img, closeup_img, duration, m_type, sc_text, badge_sprites, badge_trigger_sec, focal_pt, impact_times, parallax_layers)
+            (base_img, closeup_img, duration, m_type, sc_text, badge_sprites, badge_trigger_sec, badge_loop_pulse, sc_role, focal_pt, impact_times, parallax_layers)
         )
 
     vignette_strength = 0.20 if is_2d_style else 0.30
@@ -3984,6 +4093,8 @@ def render_project_video(
         text_s: str,
         badge_spr: Any = None,
         badge_trig_s: float = 0.20,
+        badge_loop_p: bool = False,
+        sc_role_s: str = "body",
         focal_pt: tuple[float, float] = (0.50, 0.45),
         chapter_spr: Any = None,
         impact_times: Optional[list[float]] = None,
@@ -4051,12 +4162,20 @@ def render_project_video(
 
         if cinema_lut is not None:
             out_frame = out_frame.point(cinema_lut)
+        out_frame = apply_scene_mood_grade(out_frame, sc_role_s, mood_luts)
 
         if badge_spr is not None:
             try:
                 from studio.context_badges import overlay_badge_on_frame
                 out_frame = overlay_badge_on_frame(
-                    out_frame, badge_spr, t_sec, dur_s, width, height, trigger_sec=badge_trig_s
+                    out_frame,
+                    badge_spr,
+                    t_sec,
+                    dur_s,
+                    width,
+                    height,
+                    trigger_sec=badge_trig_s,
+                    loop_pulse=badge_loop_p,
                 )
             except Exception:
                 pass
@@ -4104,7 +4223,7 @@ def render_project_video(
         try:
             last_emitted_frame: Optional[Image.Image] = None
             for i in range(num_scenes):
-                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_btrig, curr_focal, curr_impacts, curr_parallax = raw_scene_images[i]
+                curr_base, curr_closeup, dur, curr_motion, sc_text, curr_badge, curr_btrig, curr_bloop, curr_role, curr_focal, curr_impacts, curr_parallax = raw_scene_images[i]
                 curr_chapter_spr = chapter_sprites.get(i)
                 has_next = i < num_scenes - 1
                 scene_frames, trans_frames, t_dur, eff_trans = scene_frame_plan[i]
@@ -4118,7 +4237,7 @@ def render_project_video(
                     remaining_sec = total_narration_sec - global_t_sec
                     frame = _get_rendered_scene_frame(
                         curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text,
-                        curr_badge, curr_btrig, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
+                        curr_badge, curr_btrig, curr_bloop, curr_role, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
                     )
                     if intro_hook_sprite is not None and global_t_sec < 2.35:
                         frame = overlay_intro_hook_banner(frame, intro_hook_sprite, global_t_sec, width, height)
@@ -4134,7 +4253,7 @@ def render_project_video(
 
                 # Transición fluida con la siguiente escena
                 if trans_frames > 0 and has_next:
-                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_btrig, next_focal, next_impacts, next_parallax = raw_scene_images[i + 1]
+                    next_base, next_closeup, next_dur, next_motion, next_text, next_badge, next_btrig, next_bloop, next_role, next_focal, next_impacts, next_parallax = raw_scene_images[i + 1]
                     next_chapter_spr = chapter_sprites.get(i + 1)
                     for s in range(trans_frames):
                         f_cur = hold_frames + s
@@ -4144,14 +4263,14 @@ def render_project_video(
                         remaining_sec = total_narration_sec - global_t_sec
                         end_curr = _get_rendered_scene_frame(
                             curr_base, curr_closeup, t_sec_cur, p_cur, dur, curr_motion, sc_text,
-                            curr_badge, curr_btrig, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
+                            curr_badge, curr_btrig, curr_bloop, curr_role, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
                         )
 
                         t_sec_next = s / float(render_fps)
                         p_next = (s / float(max(1, trans_frames))) * (t_dur / max(0.5, next_dur))
                         start_next = _get_rendered_scene_frame(
                             next_base, next_closeup, t_sec_next, p_next, next_dur, next_motion, next_text,
-                            next_badge, next_btrig, next_focal, next_chapter_spr, next_impacts, next_parallax,
+                            next_badge, next_btrig, next_bloop, next_role, next_focal, next_chapter_spr, next_impacts, next_parallax,
                         )
 
                         raw_a = (s + 1) / float(trans_frames)

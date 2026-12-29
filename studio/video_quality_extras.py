@@ -1154,3 +1154,53 @@ def overlay_closing_cta(
     out = frame_rgb.copy()
     out.paste(spr, (pos_x, pos_y), mask=spr)
     return out
+
+
+# ==============================================================================
+# 9. MOOD GRADING POR ACTO NARRATIVO (LUT RGB ULTRA-RÁPIDA PROTEGIENDO 2D)
+# ==============================================================================
+
+def build_scene_mood_luts(is_2d_style: bool = True) -> dict[str, Optional[list[int]]]:
+    """Genera tablas LUT RGB (768 valores) sutiles por acto narrativo:
+    - hook: pop nítido y cálido en los primeros segundos.
+    - twist: mayor profundidad y contraste dramático en el giro.
+    - key_fact: claridad limpia para cifras y datos clave.
+    - outro_loop: tono cálido de resolución/cierre.
+    Protege negros puros (0..14) y blancos puros (245..255) cuando is_2d_style=True."""
+    def _make_lut(contrast: float = 1.0, r_gain: float = 1.0, g_gain: float = 1.0, b_gain: float = 1.0, mid_shift: float = 0.0) -> list[int]:
+        out: list[int] = []
+        for gain in (r_gain, g_gain, b_gain):
+            for i in range(256):
+                x = i / 255.0
+                # Peso 0 en extremos si es 2D para proteger líneas negras y Stickman blanco
+                if is_2d_style:
+                    w_low = max(0.0, min(1.0, (i - 14.0) / 26.0))
+                    w_high = max(0.0, min(1.0, (245.0 - i) / 26.0))
+                    w = w_low * w_high
+                else:
+                    w = 1.0
+                y = ((x - 0.5) * contrast + 0.5 + mid_shift) * gain
+                y = max(0.0, min(1.0, x + (y - x) * w))
+                out.append(int(round(y * 255.0)))
+        return out
+
+    return {
+        "hook": _make_lut(contrast=1.038, r_gain=1.015, g_gain=1.008, b_gain=0.992),
+        "twist": _make_lut(contrast=1.045, r_gain=0.985, g_gain=0.992, b_gain=1.022, mid_shift=-0.018),
+        "key_fact": _make_lut(contrast=1.028, r_gain=1.005, g_gain=1.008, b_gain=1.008),
+        "outro_loop": _make_lut(contrast=1.018, r_gain=1.022, g_gain=1.010, b_gain=0.986),
+        "body": None,
+    }
+
+
+def apply_scene_mood_grade(
+    frame_rgb: Image.Image,
+    narrative_role: str,
+    mood_luts: Optional[dict[str, Optional[list[int]]]],
+) -> Image.Image:
+    if not mood_luts:
+        return frame_rgb
+    lut = mood_luts.get(narrative_role or "body")
+    if lut is None:
+        return frame_rgb
+    return frame_rgb.point(lut)

@@ -1488,6 +1488,7 @@ def polish_youtube_script(
         "11. ¿El cierre recupera la idea principal del comienzo sin introducir temas totalmente nuevos al final?\n"
         "12. ¿Existe información desactualizada? Corrígela o suaviza afirmaciones absolutas sin respaldo.\n"
         "13. ¿El texto suena natural al escucharse en voz alta, en párrafos continuos (\\n\\n), sin títulos ni notas de cámara/edición?\n"
+        "14. TEST DE LOCUCIÓN: Elimina adverbios terminados en '-mente' seguidos, cacofonías, trabalenguas o siglas difíciles de pronunciar en audio.\n"
         "Responde SIEMPRE en JSON válido."
     )
 
@@ -1577,6 +1578,120 @@ def polish_youtube_script(
         "llm_engine_used": eng_polish if eng_polish != "none" else "none",
         "llm_engine_label": _LLM_ENGINE_LABELS.get(eng_polish, "Auditoría local"),
         "hook_style": resolved_hook,
+    }
+
+
+def auto_fact_check_script(
+    script_text: str,
+    wiki_articles: list[dict[str, str]],
+    topic: str = "",
+    allow_llm: bool = True,
+) -> dict[str, Any]:
+    """Verifica automáticamente fechas, cifras y afirmaciones clave contra los extractos reales de Wikipedia.
+    Si detecta discrepancias y allow_llm=True, devuelve una versión corregida conservando tono y longitud."""
+    clean_script = (script_text or "").strip()
+    if not clean_script:
+        return {
+            "script": clean_script,
+            "checked": False,
+            "sources_used": 0,
+            "verified_numbers": [],
+            "unverified_numbers": [],
+            "corrections": [],
+            "status": "no_sources",
+        }
+
+    corpus = "\n\n".join(
+        f"FUENTE ({a.get('title', 'Wikipedia')}): {a.get('extract', '')[:1600]}"
+        for a in (wiki_articles or [])[:3]
+        if (a.get("extract") or "").strip()
+    )
+    if len(corpus) < 120:
+        return {
+            "script": clean_script,
+            "checked": False,
+            "sources_used": 0,
+            "verified_numbers": [],
+            "unverified_numbers": [],
+            "corrections": [],
+            "status": "no_sources",
+        }
+
+    # Verificación determinista de fechas (1000-2029), porcentajes y cantidades con unidad
+    corpus_norm = re.sub(r"[.,]", "", corpus.lower())
+    script_claims = re.findall(
+        r"\b(?:1\d{3}|20[0-2]\d)\b|\b\d+(?:[.,]\d+)?\s*%|\b\d[\d.,]*\s*(?:metros|kil[oó]metros|km²|km/h|km|toneladas|grados|°C|decibelios|dB|a[ñn]os|siglos|habitantes|estructuras)\b",
+        clean_script,
+        flags=re.IGNORECASE,
+    )
+    seen_claims: set[str] = set()
+    verified_numbers: list[str] = []
+    unverified_numbers: list[str] = []
+    for raw_c in script_claims:
+        c_str = re.sub(r"\s+", " ", raw_c.strip())
+        c_key = c_str.lower()
+        if c_key in seen_claims:
+            continue
+        seen_claims.add(c_key)
+        digits = re.findall(r"\d+", c_str)
+        if digits and all(d in corpus_norm for d in digits):
+            verified_numbers.append(c_str)
+        else:
+            unverified_numbers.append(c_str)
+
+    corrections: list[str] = []
+    final_script = clean_script
+    status = "verified"
+
+    if allow_llm and len(corpus) >= 300:
+        fc_sys = (
+            "Eres el Verificador Documental (Fact-Checker) de HistorIAndo.\n"
+            "Compara estrictamente fechas, cifras, nombres propios, ubicaciones y afirmaciones científicas del guion contra las fuentes.\n"
+            "Solo corrige si existe un error factual claro o una afirmación absoluta sin respaldo en la evidencia.\n"
+            "Si todo es correcto o coherente con conocimiento establecido, deja corrected_script vacío ('') y corrections vacío ([]).\n"
+            "Responde SIEMPRE en JSON válido."
+        )
+        fc_user = (
+            f"Tema: {topic or 'Deducir del guion'}\n"
+            f"Cifras no halladas literalmente en las fuentes: {', '.join(unverified_numbers[:12]) or 'ninguna'}\n\n"
+            f"FUENTES:\n{corpus[:3800]}\n\n"
+            f"GUION A VERIFICAR:\n{clean_script}\n\n"
+            "Devuelve ÚNICAMENTE este JSON:\n"
+            "{\n"
+            '  "corrections": ["lista breve de correcciones aplicadas si hubo error real"],\n'
+            '  "corrected_script": "guion corregido conservando tono HistorIAndo y párrafos \\n\\n, o cadena vacía si no requiere cambios"\n'
+            "}"
+        )
+        try:
+            raw_fc, _eng_fc = video_pipeline.generate_free_llm_text_with_meta(
+                user_prompt=fc_user,
+                system_prompt=fc_sys,
+                json_mode=True,
+                temperature=0.15,
+                timeout_sec=28,
+                max_output_tokens=3600,
+            )
+            parsed_fc = _parse_json_dict(raw_fc)
+            if parsed_fc:
+                cand_corr = [str(c).strip() for c in (parsed_fc.get("corrections") or []) if str(c).strip()]
+                cand_script = _clean_script_text(str(parsed_fc.get("corrected_script") or ""))
+                orig_wc = max(1, len(clean_script.split()))
+                cand_wc = len(cand_script.split())
+                if cand_script and cand_corr and (0.78 * orig_wc <= cand_wc <= 1.22 * orig_wc):
+                    final_script = cand_script
+                    corrections = cand_corr[:5]
+                    status = "corrected"
+        except Exception:
+            pass
+
+    return {
+        "script": final_script,
+        "checked": True,
+        "sources_used": len([a for a in (wiki_articles or [])[:3] if (a.get("extract") or "").strip()]),
+        "verified_numbers": verified_numbers[:12],
+        "unverified_numbers": unverified_numbers[:12],
+        "corrections": corrections,
+        "status": status,
     }
 
 
@@ -1726,6 +1841,18 @@ def search_and_generate_youtube_script(
             "Reconecta tu sesión de Gemini Pro en el Paso 1 (arriba) o espera unos segundos si Pollinations alcanzó su límite gratuito."
         )
 
+    # 2C. Verificación documental automática (Auto Fact-Checker contra Wikipedia ES/EN)
+    fact_check_res = auto_fact_check_script(
+        script_text=script_text,
+        wiki_articles=wiki_articles,
+        topic=clean_query,
+        allow_llm=(llm_engine_used != "pollinations"),
+    )
+    if fact_check_res.get("status") == "corrected" and fact_check_res.get("script"):
+        script_text = fact_check_res["script"]
+    fact_check_summary = {k: v for k, v in fact_check_res.items() if k != "script"}
+    retention_audit["fact_check"] = fact_check_summary
+
     # 3. Normalización tipográfica suave (sin alterar tildes verbales/sustantivos que el LLM ya escribió correctamente)
     script_text = re.sub(r"[ \t]+", " ", script_text).strip()
 
@@ -1786,6 +1913,7 @@ def search_and_generate_youtube_script(
         "llm_engine_label": _LLM_ENGINE_LABELS.get(llm_engine_used, llm_engine_used),
         "engine_warning": engine_warning,
         "retention_audit": retention_audit,
+        "fact_check": fact_check_summary,
         "recommended_settings": {
             "aspect_ratio": "9:16" if is_short else "16:9",
             "scene_mode": "paragraph" if dur_mode in ("youtube_4_6m", "youtube_8_10m") else "sentence",

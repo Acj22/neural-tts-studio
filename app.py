@@ -937,9 +937,32 @@ def _insert_natural_clause_commas(text: str) -> str:
     return " ".join(out)
 
 
+_ROMAN_NUMERAL_MAP: dict[str, str] = {
+    "I": "uno", "II": "dos", "III": "tres", "IV": "cuatro", "V": "cinco",
+    "VI": "seis", "VII": "siete", "VIII": "ocho", "IX": "nueve", "X": "diez",
+    "XI": "once", "XII": "doce", "XIII": "trece", "XIV": "catorce", "XV": "quince",
+    "XVI": "dieciséis", "XVII": "diecisiete", "XVIII": "dieciocho", "XIX": "diecinueve",
+    "XX": "veinte", "XXI": "veintiuno",
+}
+
+_ROMAN_CONTEXT_RE = re.compile(
+    r"\b(siglo|siglos|cap[ií]tulo|rey|papa|carlos|felipe|luis|enrique|p[ií]o|juan\s+pablo)\s+(XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _expand_roman_numerals_for_speech(text: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        prefix = m.group(1)
+        roman = m.group(2).upper()
+        spoken = _ROMAN_NUMERAL_MAP.get(roman)
+        return f"{prefix} {spoken}" if spoken else m.group(0)
+    return _ROMAN_CONTEXT_RE.sub(_repl, text)
+
+
 def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False, expressive_mode: bool = True) -> str:
-    """Pre-procesa el guion en español para que las pausas respiratorias,
-    inflexiones, números, conectores y énfasis suenen con expresividad y cadencia humana."""
+    """Pre-procesa el guion en español únicamente para el motor TTS ('Test de Locución' fonético):
+    expande siglas, unidades y números romanos sin alterar los subtítulos originales."""
     t = text.strip()
     if not t:
         return t
@@ -948,6 +971,23 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
     t = re.sub(r"\s*–\s*", ", ", t)
     # Reemplazar puntos suspensivos internos por coma suave (mantiene cadencia fluida sin cortes robóticos)
     t = re.sub(r"\.\.\.(?=\s+\S)", ", ", t)
+    # Expansiones fonéticas naturales (#2)
+    t = _expand_roman_numerals_for_speech(t)
+    t = re.sub(r"\bkm²\b|km²", "kilómetros cuadrados", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bm²\b|m²", "metros cuadrados", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bkm/h\b", "kilómetros por hora", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bm/s\b", "metros por segundo", t, flags=re.IGNORECASE)
+    t = re.sub(r"°\s*C\b", " grados centígrados", t)
+    t = re.sub(r"\bdBA?\b", "decibelios", t)
+    t = re.sub(r"\bpH\b", "pe hache", t)
+    t = re.sub(r"\bCO[2₂]\b", "ce o dos", t)
+    t = re.sub(r"\bH2O\b", "hache dos o", t)
+    t = re.sub(r"\bADN\b", "a de ene", t)
+    t = re.sub(r"\bCDMX\b", "Ciudad de México", t)
+    t = re.sub(r"\bEE\.?\s*UU\.?(?=\s|$|[.,;:!?])", "Estados Unidos", t)
+    t = re.sub(r"\bINAH\b", "Ina", t)
+    t = re.sub(r"\bUNAM\b", "Unam", t)
+    t = re.sub(r"\bNASA\b", "Nasa", t)
     t = re.sub(r"(\d+)\s*%", r"\1 por ciento", t)
     t = re.sub(r"\bSr\.\s*", "Señor ", t)
     t = re.sub(r"\bSra\.\s*", "Señora ", t)
@@ -1060,50 +1100,102 @@ def _align_original_tokens_with_word_boundaries(
     original_text: str,
     raw_boundaries: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Empareja los tokens originales del guion (conservando ¿?, ¡!, comas y tildes)
-    con las marcas de tiempo exactas al milisegundo emitidas por WordBoundary de Edge Neural."""
+    """Empareja los tokens originales del guion (conservando ¿?, ¡!, comas, tildes, siglas y símbolos)
+    con las marcas de tiempo exactas emitidas por WordBoundary de Edge Neural, incluso cuando el TTS
+    expande un token en varias palabras (ej. 'CDMX' -> 'Ciudad de México', 'km/h' -> 'kilómetros por hora')."""
     orig_tokens = [tok for tok in (original_text or "").strip().split() if tok]
     if not orig_tokens or not raw_boundaries:
         return []
 
     def _norm(s: str) -> str:
-        return re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ]", "", s).lower()
+        return re.sub(r"[^\wáéíóúüñÁÉÍÓÚÜÑ0-9]", "", s).lower()
+
+    _MULTI_WORD_EXPANSIONS: dict[str, list[str]] = {
+        "cdmx": ["ciudad", "de", "mexico"],
+        "km2": ["kilometros", "cuadrados"],
+        "km²": ["kilometros", "cuadrados"],
+        "m2": ["metros", "cuadrados"],
+        "m²": ["metros", "cuadrados"],
+        "kmh": ["kilometros", "por", "hora"],
+        "ms": ["metros", "por", "segundo"],
+        "eeuu": ["estados", "unidos"],
+        "adn": ["a", "de", "ene"],
+        "co2": ["ce", "o", "dos"],
+        "h2o": ["hache", "dos", "o"],
+        "ph": ["pe", "hache"],
+        "c": ["grados", "centigrados"],
+        "inah": ["ina"],
+        "unam": ["unam"],
+        "nasa": ["nasa"],
+    }
+
+    def _strip_accents(s: str) -> str:
+        return (
+            s.replace("á", "a").replace("é", "e").replace("í", "i")
+            .replace("ó", "o").replace("ú", "u").replace("ü", "u")
+        )
 
     aligned: list[dict[str, Any]] = []
     b_idx = 0
     n_b = len(raw_boundaries)
 
-    for tok in orig_tokens:
+    for t_pos, tok in enumerate(orig_tokens):
         norm_tok = _norm(tok)
+        tok_low_clean = _strip_accents(tok.lower().strip(".,;:!?¿¡()\"'"))
         if b_idx >= n_b:
             last_end = aligned[-1]["end"] if aligned else 0.0
             aligned.append({"word": tok, "start": last_end, "end": last_end + 0.12})
             continue
 
-        # Buscar coincidencia exacta o prefijo en una ventana corta de WordBoundary
-        matched_i = None
-        for look in range(b_idx, min(n_b, b_idx + 4)):
-            nb = _norm(str(raw_boundaries[look].get("text", "")))
-            if nb and norm_tok and (nb == norm_tok or norm_tok.startswith(nb) or nb.startswith(norm_tok)):
-                matched_i = look
-                break
+        # Detectar si el token actual tiene expansión multi-palabra conocida (o es romano / % / °C)
+        is_multi = (
+            ("%" in tok)
+            or ("°" in tok)
+            or ("²" in tok)
+            or ("/" in tok)
+            or (norm_tok in _MULTI_WORD_EXPANSIONS)
+            or (tok.strip(".,;:!?¿¡").upper() in _ROMAN_NUMERAL_MAP and len(tok.strip(".,;:!?¿¡")) >= 1)
+        )
 
+        matched_i = None
+        if not is_multi:
+            for look in range(b_idx, min(n_b, b_idx + 4)):
+                nb = _norm(str(raw_boundaries[look].get("text", "")))
+                if nb and norm_tok and (nb == norm_tok or norm_tok.startswith(nb) or nb.startswith(norm_tok)):
+                    matched_i = look
+                    break
         if matched_i is None:
             matched_i = b_idx
 
         start_s = float(raw_boundaries[matched_i]["start"])
         end_s = float(raw_boundaries[matched_i]["end"])
+        consumed_end_i = matched_i
 
-        # Caso especial: "%" se pronuncia "por ciento" (2 eventos WordBoundary para 1 token "99%")
-        if "%" in tok and matched_i + 2 < n_b:
+        # Si el token se expandió a varias palabras en TTS, buscar dónde empieza el SIGUIENTE token original
+        if is_multi and t_pos + 1 < len(orig_tokens):
+            next_norm = _norm(orig_tokens[t_pos + 1])
+            next_found_i = None
+            for look in range(matched_i + 1, min(n_b, matched_i + 7)):
+                nb = _norm(str(raw_boundaries[look].get("text", "")))
+                if nb and next_norm and (nb == next_norm or next_norm.startswith(nb) or nb.startswith(next_norm)):
+                    next_found_i = look
+                    break
+            if next_found_i is not None and next_found_i > matched_i:
+                consumed_end_i = next_found_i - 1
+                end_s = float(raw_boundaries[consumed_end_i]["end"])
+        elif "%" in tok and matched_i + 2 < n_b:
             next1 = _norm(str(raw_boundaries[matched_i + 1].get("text", "")))
             next2 = _norm(str(raw_boundaries[matched_i + 2].get("text", "")))
             if next1 == "por" and next2.startswith("cient"):
-                end_s = float(raw_boundaries[matched_i + 2]["end"])
-                matched_i += 2
+                consumed_end_i = matched_i + 2
+                end_s = float(raw_boundaries[consumed_end_i]["end"])
+        elif tok_low_clean in _MULTI_WORD_EXPANSIONS:
+            exp_len = len(_MULTI_WORD_EXPANSIONS[tok_low_clean])
+            consumed_end_i = min(n_b - 1, matched_i + exp_len - 1)
+            end_s = float(raw_boundaries[consumed_end_i]["end"])
 
         aligned.append({"word": tok, "start": round(start_s, 4), "end": round(max(start_s + 0.04, end_s), 4)})
-        b_idx = matched_i + 1
+        b_idx = consumed_end_i + 1
 
     return aligned
 
@@ -1420,8 +1512,56 @@ def _write_music_library_index(items: list[dict[str, Any]]) -> None:
     MUSIC_LIBRARY_INDEX.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _resolve_music_selection(bg_music: str, fallback_custom_path: Optional[Path]) -> tuple[str, Optional[Path]]:
-    val = (bg_music or "doc_mystery").strip()
+def _detect_script_music_mood(scenes: Optional[list[dict[str, Any]]]) -> tuple[str, str]:
+    """Analiza automáticamente la emoción del guion para elegir la mejor música de la biblioteca local
+    o del sintetizador integrado: devuelve (mood_biblioteca, estilo_integrado)."""
+    text = " ".join(str(s.get("text") or "") for s in (scenes or [])).lower()
+    if not text.strip():
+        return "misterio_mexico", "doc_mystery"
+
+    scores: dict[str, tuple[int, str]] = {
+        "suspenso": (
+            sum(len(re.findall(p, text)) for p in (r"\bmisteri", r"\bpeligr", r"\bocult", r"\bsecret", r"\bdesaparec", r"\bmort", r"\bvenen", r"\bsilenci", r"\boscuro")),
+            "dark_suspense",
+        ),
+        "ciencia_dinamica": (
+            sum(len(re.findall(p, text)) for p in (r"\bcerebr", r"\bcoraz[oó]n", r"\bneurona", r"\bc[eé]lul", r"\b[aá]tom", r"\bf[ií]sic", r"\bqu[ií]mic", r"\bciencia", r"\badn\b", r"\bluz\b", r"\bespaci", r"\bgalax")),
+            "inspiring_science",
+        ),
+        "historia_epica": (
+            sum(len(re.findall(p, text)) for p in (r"\bimperi", r"\bguerra", r"\bconquist", r"\bsiglo", r"\btenochtitl", r"\bmexic", r"\bpir[aá]mid", r"\bmonument", r"\bhistoria", r"\bdique", r"\bingeni")),
+            "doc_mystery",
+        ),
+        "storytelling_calido": (
+            sum(len(re.findall(p, text)) for p in (r"\bcotid", r"\bcocina", r"\bmiel", r"\bmariposa", r"\b[aá]rbol", r"\bflor", r"\bm[uú]sic", r"\bcanci[oó]n", r"\baliment", r"\bcacao", r"\bdormir")),
+            "warm_story",
+        ),
+    }
+    best_mood = "misterio_mexico"
+    best_style = "doc_mystery"
+    best_score = 0
+    for mood_k, (sc_val, style_k) in scores.items():
+        if sc_val > best_score:
+            best_score = sc_val
+            best_mood = mood_k
+            best_style = style_k
+    return best_mood, best_style
+
+
+def _resolve_music_selection(
+    bg_music: str,
+    fallback_custom_path: Optional[Path],
+    scenes: Optional[list[dict[str, Any]]] = None,
+) -> tuple[str, Optional[Path]]:
+    val = (bg_music or "auto").strip()
+    if val == "auto":
+        lib_mood, builtin_style = _detect_script_music_mood(scenes)
+        for item in _read_music_library_index():
+            if str(item.get("mood") or "") == lib_mood:
+                fpath = MUSIC_LIBRARY_DIR / str(item.get("filename") or "")
+                if fpath.exists() and fpath.stat().st_size > 1024:
+                    return "custom", fpath
+        return builtin_style, None
     if val.startswith("lib:"):
         track_id = val[4:].strip()
         for item in _read_music_library_index():
@@ -1641,6 +1781,24 @@ def _compute_scene_dynamic_prosody(
             0.0,
             0.12,
             "outro_loop",
+        )
+
+    # #6 Micro-pausa adaptativa de suspenso antes de cifras o revelaciones clave
+    has_key_metric = bool(
+        re.search(
+            r"\b\d[\d.,]*\s*(?:%|metros|kil[oó]metros|km²|km/h|km|millones|mil|toneladas|a[ñn]os|grados|siglos|decibelios|dB)\b",
+            raw,
+            flags=re.IGNORECASE,
+        )
+    )
+    has_revelation_cue = bool(re.match(r"^(en realidad|de hecho|lo m[aá]s|el dato|la verdad|pero en realidad)", low))
+    if idx >= 2 and (has_key_metric or has_revelation_cue):
+        return (
+            max(0.80, min(1.38, round(base_speed * 0.99, 3))),
+            int(base_pitch_hz),
+            0.14,
+            max(base_pause, 0.21),
+            "key_fact",
         )
 
     # Micro-variación humana natural en escenas intermedias ('body')
@@ -3572,6 +3730,7 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
         eff_bg_music, eff_custom_music = _resolve_music_selection(
             req.bg_music,
             custom_music_file if custom_music_file.exists() else None,
+            scenes=meta.get("scenes"),
         )
 
         render_project_video(

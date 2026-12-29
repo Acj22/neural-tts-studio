@@ -220,8 +220,9 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                         found = {"kind": "date", "kicker": "AÑO DOCUMENTADO", "value": f"Año {m_yr.group(1)}"}
                         matched_span = m_yr.group(0)
 
-        # 3. Buscar Magnitud Científica, Acústica, Fisiológica o Física (ej. -20 dB, 300 km/h, 99%, 10 años, 512 metros)
+        # 3. Buscar Magnitud Científica, Acústica, Fisiológica, Porcentaje o Física (ej. 80%, -20 dB, 300 km/h, 512 metros)
         if found is None:
+            m_pct_only = re.search(r"(\d+(?:[.,]\d+)?\s*%)", text)
             m_num = re.search(
                 r"([+\-−]?\d[\d.,]*\s*(?:%|mil\s+|millones\s+de\s+)?(?:metros|kil[oó]metros|km/h|km²|km|decibelios|decibeles|dBA|dB|Hz|atm[oó]sferas|grados|°C|toneladas|litros|milisegundos|segundos|horas|a[ñn]os|estructuras|habitantes|neuronas|veces))\b",
                 text,
@@ -231,6 +232,10 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                 val = re.sub(r"\s+", " ", m_num.group(1).strip())
                 found = {"kind": "metric", "kicker": "CIFRA VERIFICADA", "value": val}
                 matched_span = m_num.group(0)
+            elif m_pct_only:
+                val = re.sub(r"\s+", "", m_pct_only.group(1).strip())
+                found = {"kind": "metric", "kicker": "PROPORCIÓN REAL", "value": val}
+                matched_span = m_pct_only.group(0)
             else:
                 for w_pat, w_label in _WORD_NUMBER_PATTERNS:
                     m_wn = re.search(w_pat, text, flags=re.IGNORECASE)
@@ -238,6 +243,13 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                         found = {"kind": "metric", "kicker": "ESCALA REAL", "value": w_label}
                         matched_span = m_wn.group(0)
                         break
+            if found and "%" in found.get("value", ""):
+                mp = re.search(r"(\d+(?:[.,]\d+)?)", found["value"])
+                if mp:
+                    try:
+                        found["pct_value"] = round(min(100.0, max(1.0, float(mp.group(1).replace(",", ".")))), 2)
+                    except Exception:
+                        pass
 
         # 4. Buscar Concepto de Cuerpo Humano / Anatomía / Ciencia Curiosa
         if found is None:
@@ -257,10 +269,18 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
     return badges
 
 
-def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: int) -> Image.Image:
-    """Pre-renderiza en supersampling 2x la tarjeta gráfica RGBA para superponerla a 30 FPS sin costo CPU."""
+def render_badge_sprite(
+    badge: dict[str, Any],
+    video_width: int,
+    video_height: int,
+    anim_progress: float = 1.0,
+) -> Image.Image:
+    """Pre-renderiza en supersampling 2x la tarjeta gráfica RGBA con barra animada de porcentaje
+    o pin/radar de ubicación cuando corresponde."""
     is_vertical = video_height > video_width
     scale = 2  # Supersampling 2x para bordes redondeados y letras ultra nítidas
+    p = max(0.0, min(1.0, float(anim_progress)))
+    ease_p = 1.0 - (1.0 - p) ** 3
 
     accent_map = {
         "mexico_pin": (34, 197, 94),    # Verde México vibrante
@@ -271,6 +291,9 @@ def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: i
     }
     kind_key = badge.get("kind", "location")
     accent_rgb = accent_map.get(kind_key, (251, 191, 36))
+    is_pin_radar = kind_key in ("mexico_pin", "location")
+    pct_val = badge.get("pct_value")
+    has_pct_bar = isinstance(pct_val, (int, float)) and float(pct_val) > 0.0
 
     kicker_size = (19 if is_vertical else 18) * scale
     value_size = (31 if is_vertical else 30) * scale
@@ -290,9 +313,11 @@ def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: i
     pad_y = 16 * scale
     bar_w = 6 * scale
     gap_y = 6 * scale
+    radar_slot = (46 * scale) if is_pin_radar else 0
+    pct_extra_h = (16 * scale) if has_pct_bar else 0
 
-    card_w = max(kw, vw) + pad_x * 2 + bar_w + (10 * scale)
-    card_h = kh + vh + gap_y + pad_y * 2 + (4 * scale)
+    card_w = max(kw, vw) + pad_x * 2 + bar_w + (10 * scale) + radar_slot
+    card_h = kh + vh + gap_y + pad_y * 2 + (4 * scale) + pct_extra_h
     radius = 18 * scale
 
     canvas = Image.new("RGBA", (card_w + 12 * scale, card_h + 12 * scale), (0, 0, 0, 0))
@@ -338,6 +363,47 @@ def render_badge_sprite(badge: dict[str, str], video_width: int, video_height: i
     draw.text((text_x, kicker_y), kicker_txt, font=font_kicker, fill=(*accent_rgb, 245))
     draw.text((text_x, value_y), value_txt, font=font_value, fill=(248, 250, 252, 255))
 
+    # #7 Barra horizontal animada de porcentaje / escala
+    if has_pct_bar:
+        bx1 = text_x
+        bx2 = card_w - pad_x
+        by1 = card_h - pad_y - 7 * scale
+        by2 = by1 + 8 * scale
+        draw.rounded_rectangle([bx1, by1, bx2, by2], radius=4 * scale, fill=(255, 255, 255, 42))
+        fill_frac = max(0.03, min(1.0, (float(pct_val) / 100.0) * ease_p))
+        fx2 = int(round(bx1 + (bx2 - bx1) * fill_frac))
+        if fx2 > bx1 + 4:
+            draw.rounded_rectangle([bx1, by1, fx2, by2], radius=4 * scale, fill=(*accent_rgb, 255))
+
+    # #8 Pin minimalista de mapa con onda radar pulsante para lugares/estados de México
+    if is_pin_radar:
+        rcx = card_w - 28 * scale
+        rcy = card_h // 2
+        ring_r = int(round((7 + 14 * p) * scale))
+        ring_a = int(round(max(0, 195 * (1.0 - p))))
+        if ring_a > 8:
+            draw.ellipse(
+                [rcx - ring_r, rcy - ring_r, rcx + ring_r, rcy + ring_r],
+                outline=(*accent_rgb, ring_a),
+                width=max(2, 2 * scale),
+            )
+        pin_r = 7 * scale
+        draw.ellipse(
+            [rcx - pin_r, rcy - pin_r - 2 * scale, rcx + pin_r, rcy + pin_r - 2 * scale],
+            fill=(*accent_rgb, 255),
+            outline=(10, 15, 28, 230),
+            width=scale,
+        )
+        draw.polygon(
+            [(rcx - 5 * scale, rcy + 1 * scale), (rcx + 5 * scale, rcy + 1 * scale), (rcx, rcy + 11 * scale)],
+            fill=(*accent_rgb, 255),
+        )
+        dot_r = 2 * scale
+        draw.ellipse(
+            [rcx - dot_r, rcy - dot_r - 2 * scale, rcx + dot_r, rcy + dot_r - 2 * scale],
+            fill=(248, 250, 252, 255),
+        )
+
     final_w = canvas.width // scale
     final_h = canvas.height // scale
     return canvas.resize((final_w, final_h), Image.Resampling.LANCZOS)
@@ -381,33 +447,39 @@ def _interpolate_badge_number_text(value_txt: str, kind: str, progress: float) -
     return value_txt[: m.start()] + formatted + value_txt[m.end() :]
 
 
-def build_animated_badge_sprites(badge: dict[str, str], video_width: int, video_height: int, steps: int = 14) -> list[Image.Image]:
-    """Pre-renderiza una secuencia ligera de sprites para animar el conteo de cifras (Number Roll-Up)
-    a 30/60 FPS con cero costo durante el bucle de codificación de video."""
-    final_sprite = render_badge_sprite(badge, video_width, video_height)
+def build_animated_badge_sprites(
+    badge: dict[str, Any],
+    video_width: int,
+    video_height: int,
+    steps: int = 14,
+) -> list[Image.Image]:
+    """Pre-renderiza una secuencia ligera de sprites para animar:
+    - Conteo numérico (Number Roll-Up)
+    - Barra de porcentaje/escala (#7)
+    - Pulso radar/pin de ubicación (#8)"""
     val = badge.get("value", "")
-    if not re.search(r"\d", val):
+    kind = badge.get("kind", "metric")
+    has_digit = bool(re.search(r"\d", val))
+    is_pin_radar = kind in ("mexico_pin", "location")
+    has_pct_bar = isinstance(badge.get("pct_value"), (int, float)) and float(badge.get("pct_value", 0)) > 0.0
+
+    final_sprite = render_badge_sprite(badge, video_width, video_height, anim_progress=1.0)
+    if not has_digit and not is_pin_radar and not has_pct_bar:
         return [final_sprite]
 
-    kind = badge.get("kind", "metric")
     frames: list[Image.Image] = []
-    last_txt = None
-    last_img = final_sprite
     for s in range(steps):
         prog = s / float(max(1, steps - 1))
-        anim_txt = _interpolate_badge_number_text(val, kind, prog)
-        if anim_txt == val:
-            img_s = final_sprite
-        elif anim_txt == last_txt:
-            img_s = last_img
+        if is_pin_radar:
+            img_s = render_badge_sprite(badge, video_width, video_height, anim_progress=prog)
         else:
+            anim_txt = _interpolate_badge_number_text(val, kind, prog) if has_digit else val
             b_copy = dict(badge)
             b_copy["value"] = anim_txt
-            img_s = render_badge_sprite(b_copy, video_width, video_height)
-            last_txt = anim_txt
-            last_img = img_s
+            img_s = render_badge_sprite(b_copy, video_width, video_height, anim_progress=prog)
         frames.append(img_s)
-    frames[-1] = final_sprite
+    if not is_pin_radar:
+        frames[-1] = final_sprite
     return frames
 
 
@@ -419,9 +491,10 @@ def overlay_badge_on_frame(
     video_width: int,
     video_height: int,
     trigger_sec: float = 0.20,
+    loop_pulse: bool = False,
 ) -> Image.Image:
-    """Superpone la tarjeta con animación fluida de entrada (slide + fade-in), conteo numérico (Number Roll-Up)
-    y salida suave (fade-out), sincronizada al milisegundo con `trigger_sec`."""
+    """Superpone la tarjeta con animación fluida de entrada (slide + fade-in), conteo numérico (Number Roll-Up),
+    barra de porcentaje o pulso radar continuo, sincronizada al milisegundo con `trigger_sec`."""
     start_t = max(0.08, min(float(trigger_sec or 0.20), max(0.20, scene_dur - 1.50)))
     end_t = min(scene_dur - 0.12, max(start_t + 1.65, min(start_t + 3.05, scene_dur - 0.15)))
     if end_t <= start_t:
@@ -432,6 +505,10 @@ def overlay_badge_on_frame(
     if isinstance(sprite_rgba, list) and len(sprite_rgba) > 0:
         if len(sprite_rgba) == 1:
             active_sprite = sprite_rgba[0]
+        elif loop_pulse:
+            roll_p = ((t_sec - start_t) % 1.15) / 1.15
+            idx_s = min(len(sprite_rgba) - 1, int(round(roll_p * (len(sprite_rgba) - 1))))
+            active_sprite = sprite_rgba[idx_s]
         else:
             roll_dur = 0.64
             roll_p = max(0.0, min(1.0, (t_sec - start_t) / roll_dur))
