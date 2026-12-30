@@ -1541,6 +1541,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                       <div class="pt-2 space-y-1.5">
                         <input id="fbPageIdInput" type="text" placeholder="Facebook Page ID (ej. 123456789012345)" class="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
                         <input id="fbPageTokenInput" type="password" placeholder="Page Access Token (pages_manage_posts, pages_show_list)" class="w-full rounded bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-xs text-white" />
+                        <div class="grid grid-cols-2 gap-1.5">
+                          <input id="fbAppIdInput" type="text" placeholder="App ID (opcional · token permanente)" class="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 text-[11px] text-slate-200" />
+                          <input id="fbAppSecretInput" type="password" placeholder="App Secret (opcional · token permanente)" class="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 text-[11px] text-slate-200" />
+                        </div>
                         <button type="button" onclick="saveFacebookConfig()" class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">💾 Guardar Facebook</button>
                       </div>
                     </details>
@@ -4930,10 +4934,13 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     async function saveFacebookConfig() {
       const page_id = document.getElementById("fbPageIdInput")?.value.trim() || "";
       const page_access_token = document.getElementById("fbPageTokenInput")?.value.trim() || "";
-      const res = await fetch("/api/facebook/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page_id, page_access_token, verify: true }) });
+      const app_id = document.getElementById("fbAppIdInput")?.value.trim() || "";
+      const app_secret = document.getElementById("fbAppSecretInput")?.value.trim() || "";
+      const res = await fetch("/api/facebook/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ page_id, page_access_token, app_id, app_secret, verify: true }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { alert("Error Facebook: " + parseErrorDetail(data, res.status)); return; }
-      alert("✅ Facebook Page conectada: " + (data.page_name || data.page_id));
+      const permNote = data.is_long_lived ? " (Token permanente activo)" : "";
+      alert("✅ Facebook Page conectada: " + (data.page_name || data.page_id) + permNote);
       loadSocialStatuses();
     }
     async function disconnectFacebook() { await fetch("/api/facebook/disconnect", { method: "POST" }); loadSocialStatuses(); }

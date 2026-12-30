@@ -381,9 +381,10 @@ def _hf_headers(use_token: bool = True, rotate_ip: bool = False) -> dict[str, st
 
 
 FIXED_COMPOSITION = (
-    "Identical layout rules for every image in the series: one clear main subject, "
-    "full scene visible with the same camera distance and framing, uncluttered background, "
-    "same drawing/rendering technique and same character design in all images"
+    "Visual continuity rules across the series: keep the exact same character design, line weight, "
+    "and muted color palette in every scene, while actively varying camera distance and shot scale "
+    "(wide establishing shot, cross-section cutaway diagram, close-up reaction, side-by-side comparison) "
+    "to maintain high viewer retention"
 )
 
 
@@ -966,7 +967,12 @@ def _generate_storyboard_descriptions_with_gemini_llm(
             "CRITICAL FIDELITY RULES:\n"
             "1. FORMULA PER SCENE: [Intentional camera shot] + [Stickman character pose/facial emotion] + [Literal physical subject/analogy matching the spoken line] + [Background setting from the Visual Bible].\n"
             "2. RESOLVE ALL PRONOUNS & ABSTRACT IDEAS: Never write vague things like 'it', 'this', 'down there', or 'energy'. Replace them with the concrete physical subject (e.g., if line talks about saving energy, show a low glowing battery beside dark unlit eyes; if about sound/water vibrations, show concentric glowing ripples hitting sensory whiskers).\n"
-            "3. CHOOSE FRAMING BY LINE TYPE: Use cross-section cutaway diagram for internal biology/mechanisms; side-by-side scale comparison (WITHOUT written numbers) for stats/sizes; monumental wide shot with tiny stickman for landmarks/nature; dramatic close-up or expressive action shot for hooks/twists.\n"
+            "3. SHOT-SCALE CHOREOGRAPHY (CRITICAL — NEVER USE THE SAME FRAMING TWICE IN A ROW): "
+            "Scene 1 (Hook) must be an extreme contrast, macro close-up, or epic scale shot that stops scrolling. "
+            "Body scenes must alternate dynamically between: Monumental Wide Shot (tiny stickman next to huge subject) -> "
+            "Cross-Section Cutaway Diagram (for internal biology/mechanisms) -> Expressive Close-Up Reaction -> "
+            "Side-by-Side Scale Comparison (WITHOUT written numbers). "
+            "Twist/Climax scenes must use a dramatic low-angle or high-energy reveal shot.\n"
             "4. ZERO TEXT: NEVER request words, labels, letters, numbers, captions, red X marks, or checkmarks.\n"
             f'Return ONLY valid JSON: {{"scenes": [{{"index": 1, "visual": "..."}}, ... {{"index": {len(batch)}, "visual": "..."}}]}}\n\n'
             f"{numbered}"
@@ -2369,6 +2375,17 @@ def generate_viral_cover_with_gemini_pro(
     return im, full_prompt, err
 
 
+def _is_gemini_rate_limit_error(msg: str) -> bool:
+    """Detecta límites temporales anti-ráfaga / cuota de Gemini Pro Web (1095, 1100, 1060, 1037)."""
+    low = str(msg or "").lower()
+    if not low:
+        return False
+    return any(
+        m in low
+        for m in ("1095", "1100", "1060", "1037", "usage limit", "rate limit", "temporarily blocked")
+    )
+
+
 def generate_image_for_scene(
     prompt: str,
     width: int,
@@ -2400,14 +2417,33 @@ def generate_image_for_scene(
             "cookie",
             "1psid",
             "faltan",
-            "sesión",
-            "sesion",
             "expirad",
             "inicia sesión",
             "autenticadas",
             "1016",
+            "rechazó la sesión",
+            "modo invitado",
         )
-        if not any(m in err_low for m in auth_markers):
+        is_auth = any(m in err_low for m in auth_markers)
+        is_rate_limit = _is_gemini_rate_limit_error(err_low)
+
+        if is_rate_limit and reference_image_path is not None and reference_image_path.exists():
+            # Fallback 1x SIN archivo adjunto: muchas veces el error 1095/1100 surge por el límite de subida de imágenes
+            # de referencia; mantenemos el prompt Stickman 2D + Biblia Visual y el color-match local post-descarga.
+            logger.warning(
+                f"[GEMINI_PRO] Error {last_error} con imagen adjunta; reintentando 1 vez SIN adjunto (solo prompt 2D + Biblia Visual)..."
+            )
+            generated_img, last_error = _generate_with_gemini_pro_web(
+                prompt,
+                width,
+                height,
+                None,
+                narration_es=narration_es,
+                visual_bible_summary=visual_bible_summary,
+            )
+            err_low = str(last_error or "").lower()
+            is_rate_limit = _is_gemini_rate_limit_error(err_low)
+        elif (not is_auth) and (not is_rate_limit):
             logger.warning(f"[GEMINI_PRO] Error transitorio ({last_error}); reintentando una vez en 2.5s...")
             time.sleep(2.5)
             generated_img, last_error = _generate_with_gemini_pro_web(
@@ -3103,7 +3139,11 @@ def generate_royalty_free_music(style: str = "doc_mystery", duration_sec: float 
     chords = progressions.get(style, progressions["doc_mystery"])
     bar_sec = 4.0
     bar_n = int(sr * bar_sec)
-    loop_buf = np.zeros(loop_n, dtype=np.float32)
+    # 4 capas independientes para evolución musical real por actos (evita fatiga de loop plano)
+    pad_buf = np.zeros(loop_n, dtype=np.float32)
+    arp_buf = np.zeros(loop_n, dtype=np.float32)
+    pulse_buf = np.zeros(loop_n, dtype=np.float32)
+    shimmer_buf = np.zeros(loop_n, dtype=np.float32)
 
     for b_idx, notes in enumerate(chords):
         start_i = b_idx * bar_n
@@ -3111,21 +3151,28 @@ def generate_royalty_free_music(style: str = "doc_mystery", duration_sec: float 
         seg_n = end_i - start_i
         bt = np.linspace(0.0, bar_sec, seg_n, endpoint=False, dtype=np.float32)
 
-        # Envolvente suave de pad con fundido cruzado natural
+        # Capa 1: Pad armónico envolvente
         env_pad = np.sin(np.pi * (bt / bar_sec)) ** 0.65
         chord_sig = np.zeros(seg_n, dtype=np.float32)
-
         for n_i, freq in enumerate(notes):
-            # Ligero detune analógico (chorus cálido) para sonido rico y orgánico
             detune = 1.0 + (0.0018 if n_i % 2 == 0 else -0.0018)
             amp = 0.28 if n_i == 0 else (0.18 / (1.0 + 0.22 * n_i))
             sig = np.sin(2.0 * np.pi * freq * bt) + 0.45 * np.sin(2.0 * np.pi * (freq * detune) * bt + 0.4)
             if style in ("warm_story", "lofi_chill"):
-                # Segundo armónico suave tipo piano eléctrico Rhodes
                 sig += 0.18 * np.sin(2.0 * np.pi * (freq * 2.0) * bt) * np.exp(-bt * 0.9)
             chord_sig += amp * sig * env_pad
+        pad_buf[start_i:end_i] += chord_sig
 
-        # Arpegio / pulso melódico sutil según el estilo
+        # Capa 4: Shimmer sutil en octava superior (entra en el Giro / Clímax 65%–94%)
+        top_f = min(1400.0, notes[-1] * 2.0)
+        fifth_f = min(1400.0, notes[-2] * 2.0)
+        shimmer_sig = (
+            0.055 * np.sin(2.0 * np.pi * top_f * bt)
+            + 0.040 * np.sin(2.0 * np.pi * fifth_f * bt + 0.7)
+        ) * env_pad
+        shimmer_buf[start_i:end_i] += shimmer_sig
+
+        # Capa 2: Arpegio / pulso melódico
         arp_notes = notes[1:]
         steps = 8 if style in ("doc_mystery", "inspiring_science", "warm_story") else 4
         step_sec = bar_sec / float(steps)
@@ -3139,10 +3186,10 @@ def generate_royalty_free_music(style: str = "doc_mystery", duration_sec: float 
             note_f = arp_notes[(s_i + b_idx) % len(arp_notes)] * (2.0 if style == "inspiring_science" else 1.0)
             pluck_env = np.clip(st / 0.025, 0.0, 1.0) * np.exp(-st * (3.8 if style != "dark_suspense" else 2.2))
             pluck = np.sin(2.0 * np.pi * note_f * st) + 0.25 * np.sin(2.0 * np.pi * (note_f * 2.0) * st)
-            arp_gain = 0.09 if style != "dark_suspense" else 0.05
-            chord_sig[s_start:s_end] += arp_gain * pluck * pluck_env
+            arp_gain = 0.095 if style != "dark_suspense" else 0.055
+            arp_buf[start_i + s_start : start_i + s_end] += arp_gain * pluck * pluck_env
 
-        # Pulso sub-grave suave (heartbeat / lo-fi pulse)
+        # Capa 3: Pulso sub-grave suave (heartbeat / lo-fi pulse)
         if style in ("doc_mystery", "dark_suspense", "lofi_chill"):
             beats = 4 if style != "dark_suspense" else 2
             beat_n = seg_n // beats
@@ -3152,32 +3199,45 @@ def generate_royalty_free_music(style: str = "doc_mystery", duration_sec: float 
                 kt = np.linspace(0.0, (k_end - k_start) / float(sr), k_end - k_start, endpoint=False, dtype=np.float32)
                 sub_f = 55.0 * (1.0 + 0.6 * np.exp(-kt * 18.0))
                 sub_env = np.exp(-kt * 7.5)
-                chord_sig[k_start:k_end] += 0.16 * np.sin(2.0 * np.pi * sub_f * kt) * sub_env
+                pulse_buf[start_i + k_start : start_i + k_end] += 0.16 * np.sin(2.0 * np.pi * sub_f * kt) * sub_env
 
-        loop_buf[start_i:end_i] += chord_sig
-
-    # Reverberación ambiental multi-tap (delays primos para cola espacial sin resonancia metálica)
-    reverb = loop_buf.copy()
-    for delay_ms, decay in ((113, 0.36), (197, 0.26), (311, 0.18), (463, 0.12)):
-        shift = int(sr * (delay_ms / 1000.0))
-        reverb += decay * np.roll(loop_buf, shift)
-
-    # Filtro paso-bajo FFT (< 2400 Hz) para que la música sea cálida y deje libre la banda de la voz (2.5-5 kHz)
+    # Aplicar reverberación espacial y filtrado cálido a cada capa por separado
     freqs = np.fft.rfftfreq(loop_n, d=1.0 / float(sr))
-    spec = np.fft.rfft(reverb)
-    cutoff = 1600.0 if style in ("lofi_chill", "dark_suspense") else 2300.0
+    cutoff = 1600.0 if style in ("lofi_chill", "dark_suspense") else 2350.0
     lp_mask = 1.0 / (1.0 + (freqs / cutoff) ** 4)
-    # También atenuamos ligeramente 350-800 Hz para dar espacio al cuerpo del locutor
     voice_pocket = 1.0 - 0.22 * np.exp(-0.5 * ((freqs - 520.0) / 220.0) ** 2)
-    filtered_loop = np.fft.irfft(spec * lp_mask * voice_pocket, n=loop_n).astype(np.float32)
+    eq_mask = (lp_mask * voice_pocket).astype(np.float32)
 
-    peak = float(np.max(np.abs(filtered_loop)))
-    if peak > 1e-5:
-        filtered_loop = (filtered_loop / peak) * 0.85
+    def _polish_layer(layer: np.ndarray) -> np.ndarray:
+        if not np.any(layer != 0):
+            return layer
+        rev = layer.copy()
+        for delay_ms, decay in ((113, 0.34), (197, 0.24), (311, 0.16), (463, 0.10)):
+            rev += decay * np.roll(layer, int(sr * (delay_ms / 1000.0)))
+        return np.fft.irfft(np.fft.rfft(rev) * eq_mask, n=loop_n).astype(np.float32)
 
-    # Repetir el ciclo para cubrir toda la duración del video
+    pad_l = _polish_layer(pad_buf)
+    arp_l = _polish_layer(arp_buf)
+    pulse_l = _polish_layer(pulse_buf)
+    shimmer_l = _polish_layer(shimmer_buf)
+
+    # Envolventes evolutivas de arreglo musical a lo largo de la duración real del video
     repeats = (n_samples // loop_n) + 2
-    full_music = np.tile(filtered_loop, repeats)[:n_samples]
+    full_pad = np.tile(pad_l, repeats)[:n_samples]
+    full_arp = np.tile(arp_l, repeats)[:n_samples]
+    full_pulse = np.tile(pulse_l, repeats)[:n_samples]
+    full_shimmer = np.tile(shimmer_l, repeats)[:n_samples]
+
+    pos = np.linspace(0.0, 1.0, n_samples, dtype=np.float32)
+    # 0–18% Hook: pad limpio, pulso/arpegio sutiles; 18–65% Desarrollo: rampa; 65–94% Clímax: shimmer; 94–100%: resolución
+    arp_env = np.interp(pos, [0.0, 0.18, 0.45, 0.90, 1.0], [0.32, 0.38, 1.0, 0.95, 0.28]).astype(np.float32)
+    pulse_env = np.interp(pos, [0.0, 0.18, 0.38, 0.90, 1.0], [0.22, 0.25, 1.0, 0.85, 0.18]).astype(np.float32)
+    shimmer_env = np.interp(pos, [0.0, 0.60, 0.70, 0.92, 1.0], [0.0, 0.0, 0.92, 0.85, 0.12]).astype(np.float32)
+
+    full_music = full_pad + (full_arp * arp_env) + (full_pulse * pulse_env) + (full_shimmer * shimmer_env)
+    peak = float(np.max(np.abs(full_music)))
+    if peak > 1e-5:
+        full_music = (full_music / peak) * 0.85
 
     # Fade-in suave de 1.2s y fade-out de 2.2s al final
     fade_in = min(int(sr * 1.2), n_samples // 4)
@@ -3187,7 +3247,7 @@ def generate_royalty_free_music(style: str = "doc_mystery", duration_sec: float 
     if fade_out > 10:
         full_music[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
 
-    return full_music
+    return full_music.astype(np.float32)
 
 
 def _load_custom_music_resampled(custom_path: Path, target_n: int, sr: int = 24000) -> np.ndarray:
@@ -3456,17 +3516,25 @@ def mix_narration_with_bg_music(
     if tail_fade > 32 and np.any(music_layer != 0):
         music_layer[-tail_fade:] *= np.linspace(1.0, 0.0, tail_fade, dtype=np.float32)
 
-    mixed = voice_samples + ambient_bed + music_layer + sfx_layer
+    # Mezcla final en Estéreo Espacial Real (L/R):
+    # Voz firme y centrada (V, V) + música, ambiente y SFX con apertura estéreo natural mono-compatible.
     try:
-        from studio.audio_mastering import master_final_mix_samples
-        mixed = master_final_mix_samples(mixed, sample_rate=sr)
+        from studio.audio_mastering import master_final_mix_stereo, stereoize_background_bed
+
+        voice_st = np.stack([voice_samples, voice_samples], axis=1).astype(np.float32)
+        music_st = stereoize_background_bed(music_layer, sr=sr, width=0.58, delay_ms=11.0)
+        amb_st = stereoize_background_bed(ambient_bed, sr=sr, width=0.72, delay_ms=15.0)
+        sfx_st = stereoize_background_bed(sfx_layer, sr=sr, width=0.35, delay_ms=6.0)
+        mixed_st = voice_st + amb_st + music_st + sfx_st
+        mixed_st = master_final_mix_stereo(mixed_st, sample_rate=sr)
+        sf.write(output_wav_path, mixed_st.astype(np.float32), sr, format="WAV", subtype="PCM_16")
     except Exception as exc:
-        logger.debug(f"Mastering fallback: {exc}")
+        logger.debug(f"Stereo mastering fallback: {exc}")
+        mixed = voice_samples + ambient_bed + music_layer + sfx_layer
         peak = float(np.max(np.abs(mixed)))
         if peak > 0.96:
             mixed = (mixed / peak) * 0.95
-
-    sf.write(output_wav_path, mixed.astype(np.float32), sr, format="WAV", subtype="PCM_16")
+        sf.write(output_wav_path, mixed.astype(np.float32), sr, format="WAV", subtype="PCM_16")
     return output_wav_path
 
 
@@ -4000,6 +4068,27 @@ def render_project_video(
                 )
         except Exception as exc_ch:
             logger.debug(f"Aviso en banners de capítulo: {exc_ch}")
+
+    # Coordinación inteligente de capas en pantalla (#4): cero choques entre banner de gancho inicial,
+    # banners de capítulo 16:9 y tarjetas pop-up de datos/cifras.
+    coordinated_scene_items = []
+    for idx_c, item in enumerate(raw_scene_images):
+        base_i, closeup_i, dur_i, m_i, txt_i, b_spr, b_trig, b_loop, role_i, foc_i, imp_i, px_i = item
+        if b_spr is not None:
+            if idx_c == 0 and intro_hook_sprite is not None:
+                if dur_i < 3.9:
+                    b_spr = None
+                else:
+                    b_trig = max(float(b_trig), 2.45)
+            elif idx_c in chapter_sprites:
+                if dur_i < 4.9:
+                    b_spr = None
+                else:
+                    b_trig = max(float(b_trig), 3.60)
+        coordinated_scene_items.append(
+            (base_i, closeup_i, dur_i, m_i, txt_i, b_spr, b_trig, b_loop, role_i, foc_i, imp_i, px_i)
+        )
+    raw_scene_images = coordinated_scene_items
 
     if use_smart_mix:
         per_cut_transitions = resolve_smart_transitions(

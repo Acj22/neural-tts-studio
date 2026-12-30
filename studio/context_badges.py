@@ -220,7 +220,46 @@ def extract_scene_context_badges(scenes: list[dict[str, Any]]) -> dict[int, dict
                         found = {"kind": "date", "kicker": "AÑO DOCUMENTADO", "value": f"Año {m_yr.group(1)}"}
                         matched_span = m_yr.group(0)
 
-        # 3. Buscar Magnitud Científica, Acústica, Fisiológica, Porcentaje o Física (ej. 80%, -20 dB, 300 km/h, 512 metros)
+        # 3. Buscar Comparación de Escala (A vs B) o pH
+        if found is None:
+            m_mult = re.search(
+                r"\b(\d+(?:[.,]\d+)?)\s*(?:veces|×|x)\s+m[aá]s\s+(grande|profund[oa]|r[aá]pid[oa]|alt[oa]|fuert[ea]|pesad[oa]|potente|largo|cerca)\b",
+                text,
+                flags=re.IGNORECASE,
+            )
+            m_ph = re.search(r"\bpH\s*(\d+(?:[.,]\d+)?)\b", text, flags=re.IGNORECASE)
+            if m_mult:
+                raw_mult = m_mult.group(1).replace(",", ".")
+                adj = m_mult.group(2).lower()
+                try:
+                    ratio_v = max(1.5, min(20.0, float(raw_mult)))
+                except Exception:
+                    ratio_v = 4.0
+                found = {
+                    "kind": "comparison",
+                    "kicker": "ESCALA COMPARATIVA",
+                    "value": f"{raw_mult}× más {adj}",
+                    "comp_ratio": round(ratio_v, 2),
+                    "comp_labels": ("Base 1×", f"{raw_mult}×"),
+                }
+                matched_span = m_mult.group(0)
+            elif m_ph:
+                raw_ph = m_ph.group(1).replace(",", ".")
+                try:
+                    ph_v = max(0.5, min(14.0, float(raw_ph)))
+                except Exception:
+                    ph_v = 2.0
+                found = {
+                    "kind": "comparison",
+                    "kicker": "ESCALA DE ACIDEZ",
+                    "value": f"pH {raw_ph} vs Neutro 7.0",
+                    "comp_ratio": round(max(1.5, min(14.0, 7.0 / max(0.5, ph_v))), 2),
+                    "comp_labels": (f"pH {raw_ph}", "pH 7.0"),
+                    "comp_fractions": (round(max(0.08, min(1.0, ph_v / 14.0)), 3), 0.50),
+                }
+                matched_span = m_ph.group(0)
+
+        # 4. Buscar Magnitud Científica, Acústica, Fisiológica, Porcentaje o Física (ej. 80%, -20 dB, 300 km/h, 512 metros)
         if found is None:
             m_pct_only = re.search(r"(\d+(?:[.,]\d+)?\s*%)", text)
             m_num = re.search(
@@ -287,6 +326,7 @@ def render_badge_sprite(
         "location": (251, 191, 36),     # Ámbar dorado
         "date": (52, 211, 153),         # Esmeralda documental
         "metric": (56, 189, 248),       # Cyan científico
+        "comparison": (168, 85, 247),   # Púrpura comparativo A vs B
         "bio_science": (244, 114, 182), # Rosa/Coral biomédico para Cuerpo Humano y Ciencia
     }
     kind_key = badge.get("kind", "location")
@@ -294,6 +334,9 @@ def render_badge_sprite(
     is_pin_radar = kind_key in ("mexico_pin", "location")
     pct_val = badge.get("pct_value")
     has_pct_bar = isinstance(pct_val, (int, float)) and float(pct_val) > 0.0
+    is_comparison = kind_key == "comparison" and (
+        isinstance(badge.get("comp_ratio"), (int, float)) or isinstance(badge.get("comp_fractions"), (list, tuple))
+    )
 
     kicker_size = (19 if is_vertical else 18) * scale
     value_size = (31 if is_vertical else 30) * scale
@@ -314,7 +357,7 @@ def render_badge_sprite(
     bar_w = 6 * scale
     gap_y = 6 * scale
     radar_slot = (46 * scale) if is_pin_radar else 0
-    pct_extra_h = (16 * scale) if has_pct_bar else 0
+    pct_extra_h = (28 * scale) if is_comparison else ((16 * scale) if has_pct_bar else 0)
 
     card_w = max(kw, vw) + pad_x * 2 + bar_w + (10 * scale) + radar_slot
     card_h = kh + vh + gap_y + pad_y * 2 + (4 * scale) + pct_extra_h
@@ -364,7 +407,26 @@ def render_badge_sprite(
     draw.text((text_x, value_y), value_txt, font=font_value, fill=(248, 250, 252, 255))
 
     # #7 Barra horizontal animada de porcentaje / escala
-    if has_pct_bar:
+    if is_comparison:
+        bx1 = text_x
+        bx2 = card_w - pad_x
+        total_bw = max(40 * scale, bx2 - bx1)
+        by_top = card_h - pad_y - 18 * scale
+        by_bot = by_top + 9 * scale
+        comp_fracs = badge.get("comp_fractions")
+        if isinstance(comp_fracs, (list, tuple)) and len(comp_fracs) == 2:
+            f_a, f_b = float(comp_fracs[0]), float(comp_fracs[1])
+        else:
+            ratio_v = max(1.5, min(20.0, float(badge.get("comp_ratio") or 4.0)))
+            f_a = max(0.08, min(0.45, 1.0 / ratio_v))
+            f_b = 1.0
+        draw.rounded_rectangle([bx1, by_top, bx2, by_top + 6 * scale], radius=3 * scale, fill=(255, 255, 255, 36))
+        wa = max(6 * scale, int(round(total_bw * f_a * ease_p)))
+        draw.rounded_rectangle([bx1, by_top, min(bx2, bx1 + wa), by_top + 6 * scale], radius=3 * scale, fill=(148, 163, 184, 240))
+        draw.rounded_rectangle([bx1, by_bot, bx2, by_bot + 7 * scale], radius=3 * scale, fill=(255, 255, 255, 36))
+        wb = max(8 * scale, int(round(total_bw * f_b * ease_p)))
+        draw.rounded_rectangle([bx1, by_bot, min(bx2, bx1 + wb), by_bot + 7 * scale], radius=3 * scale, fill=(*accent_rgb, 255))
+    elif has_pct_bar:
         bx1 = text_x
         bx2 = card_w - pad_x
         by1 = card_h - pad_y - 7 * scale
@@ -410,7 +472,8 @@ def render_badge_sprite(
 
 
 def _interpolate_badge_number_text(value_txt: str, kind: str, progress: float) -> str:
-    """Anima el conteo numérico (Number Roll-Up) hacia la cifra documental verificada."""
+    """Anima el conteo numérico (Number Roll-Up) hacia la cifra documental verificada,
+    respetando decimales reales (ej. pH 1.5, 4.5×, 99.9%) y separadores de miles."""
     p = max(0.0, min(1.0, float(progress)))
     if p >= 0.995:
         return value_txt
@@ -420,6 +483,23 @@ def _interpolate_badge_number_text(value_txt: str, kind: str, progress: float) -
         return value_txt
 
     num_str = m.group(0)
+    ease = 1.0 - (1.0 - p) ** 3
+
+    # Detectar decimal real (ej. "1.5", "4.5", "99.9", "1,5") vs separador de miles (ej. "12,000", "1.500")
+    dec_match = re.fullmatch(r"(\d+)([.,])(\d{1,2})", num_str)
+    if dec_match and kind != "date":
+        dec_sep = dec_match.group(2)
+        dec_places = len(dec_match.group(3))
+        target_f = float(f"{dec_match.group(1)}.{dec_match.group(3)}")
+        if target_f <= 0.0:
+            return value_txt
+        start_f = target_f * 0.12
+        cur_f = start_f + (target_f - start_f) * ease
+        formatted = f"{cur_f:.{dec_places}f}"
+        if dec_sep == ",":
+            formatted = formatted.replace(".", ",")
+        return value_txt[: m.start()] + formatted + value_txt[m.end() :]
+
     clean_digits = re.sub(r"[^\d]", "", num_str)
     if not clean_digits:
         return value_txt
@@ -428,7 +508,6 @@ def _interpolate_badge_number_text(value_txt: str, kind: str, progress: float) -
     if target_val <= 1:
         return value_txt
 
-    ease = 1.0 - (1.0 - p) ** 3
     if kind == "date" and 1000 <= target_val <= 2100:
         # En años históricos, contar los últimos 60 años (ej. 1460 -> 1520) para lectura cinematográfica
         start_val = max(1, target_val - 60)
@@ -462,9 +541,12 @@ def build_animated_badge_sprites(
     has_digit = bool(re.search(r"\d", val))
     is_pin_radar = kind in ("mexico_pin", "location")
     has_pct_bar = isinstance(badge.get("pct_value"), (int, float)) and float(badge.get("pct_value", 0)) > 0.0
+    is_comparison = kind == "comparison" and (
+        isinstance(badge.get("comp_ratio"), (int, float)) or isinstance(badge.get("comp_fractions"), (list, tuple))
+    )
 
     final_sprite = render_badge_sprite(badge, video_width, video_height, anim_progress=1.0)
-    if not has_digit and not is_pin_radar and not has_pct_bar:
+    if not has_digit and not is_pin_radar and not has_pct_bar and not is_comparison:
         return [final_sprite]
 
     frames: list[Image.Image] = []

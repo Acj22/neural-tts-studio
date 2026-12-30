@@ -56,15 +56,140 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
+def exchange_facebook_long_lived_page_token(
+    page_id: str,
+    short_token: str,
+    app_id: str,
+    app_secret: str,
+) -> tuple[str, bool]:
+    """Canjea un token corto de Graph Explorer en un Page Access Token de larga duración (permanente).
+    Si Meta no devuelve token canjeado o faltan credenciales de app, devuelve (short_token, False)."""
+    pid = (page_id or "").strip()
+    st = (short_token or "").strip()
+    aid = (app_id or "").strip()
+    asec = (app_secret or "").strip()
+    if not (pid and st and aid and asec):
+        return st, False
+
+    try:
+        # Paso 1: canjear User Token corto por User Token de larga duración (60 días)
+        ex_resp = requests.get(
+            f"{META_GRAPH_BASE}/oauth/access_token",
+            params={
+                "grant_type": "fb_exchange_token",
+                "client_id": aid,
+                "client_secret": asec,
+                "fb_exchange_token": st,
+            },
+            timeout=15,
+        )
+        ex_data = ex_resp.json() if ex_resp.content else {}
+        long_user_tok = str(ex_data.get("access_token") or "").strip() if ex_resp.status_code < 400 else ""
+        if not long_user_tok:
+            return st, False
+
+        # Paso 2: pedir el Page Access Token derivado del User Token largo (no caduca)
+        pg_resp = requests.get(
+            f"{META_GRAPH_BASE}/{pid}",
+            params={"fields": "access_token,name", "access_token": long_user_tok},
+            timeout=15,
+        )
+        pg_data = pg_resp.json() if pg_resp.content else {}
+        perm_page_tok = str(pg_data.get("access_token") or "").strip() if pg_resp.status_code < 400 else ""
+        if perm_page_tok:
+            return perm_page_tok, True
+
+        # Fallback: buscar en me/accounts
+        acc_resp = requests.get(
+            f"{META_GRAPH_BASE}/me/accounts",
+            params={"fields": "id,name,access_token", "access_token": long_user_tok},
+            timeout=15,
+        )
+        acc_data = acc_resp.json() if acc_resp.content else {}
+        for entry in (acc_data.get("data") or []):
+            if str(entry.get("id") or "").strip() == pid and entry.get("access_token"):
+                return str(entry["access_token"]).strip(), True
+        return long_user_tok, True
+    except Exception as exc:
+        logger.warning(f"No se pudo canjear token largo de Facebook: {exc}")
+        return st, False
+
+
+def build_facebook_reel_copy(
+    title: str,
+    seo_description: str = "",
+    hashtags: Optional[list[str]] = None,
+    pinned_comment: str = "",
+    is_reel: bool = True,
+) -> tuple[str, str]:
+    """Adapta título y descripción específicamente para Facebook Reels/Videos:
+    elimina #Shorts y bloques 'Capítulos:', agrega pregunta conversacional y 4–5 hashtags limpios."""
+    import re
+
+    clean_title = re.sub(r"\s*#shorts?\b", "", str(title or ""), flags=re.IGNORECASE).strip()
+    clean_title = re.sub(r"\s+", " ", clean_title).strip()[:255] or "HistorIAndo"
+
+    # Extraer líneas útiles de seo_description quitando #Shorts, líneas de solo hashtags y bloque de Capítulos
+    body_lines: list[str] = []
+    for raw_ln in str(seo_description or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if re.match(r"^(?:[\u23f1\U0001f552\u23f0]\ufe0f?\s*)?cap[ií]tulos\s*:", ln, flags=re.IGNORECASE):
+            break
+        if re.match(r"^\d{1,2}:\d{2}(?::\d{2})?\s+", ln):
+            continue
+        if ln.startswith("#"):
+            continue
+        ln_clean = re.sub(r"\s*#shorts?\b", "", ln, flags=re.IGNORECASE).strip()
+        if ln_clean and ln_clean.lower() != clean_title.lower():
+            body_lines.append(ln_clean)
+
+    hook_body = "\n\n".join(body_lines[:2]).strip()
+    question = re.sub(r"\s*#shorts?\b", "", str(pinned_comment or ""), flags=re.IGNORECASE).strip()
+
+    tag_candidates: list[str] = []
+    for t in (hashtags or []):
+        clean_t = re.sub(r"[^A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ]", "", str(t or "").strip().lstrip("#"))
+        if not clean_t or clean_t.lower() in ("short", "shorts"):
+            continue
+        if clean_t.lower() not in {x.lower() for x in tag_candidates}:
+            tag_candidates.append(clean_t)
+    if not tag_candidates and seo_description:
+        for m in re.findall(r"#([A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ_]+)", str(seo_description)):
+            if m.lower() in ("short", "shorts"):
+                continue
+            if m.lower() not in {x.lower() for x in tag_candidates}:
+                tag_candidates.append(m)
+
+    defaults = ("HistorIAndo", "Reels", "Curiosidades") if is_reel else ("HistorIAndo", "Historia", "Curiosidades")
+    for ft in defaults:
+        if len(tag_candidates) >= 5:
+            break
+        if ft.lower() not in {x.lower() for x in tag_candidates}:
+            tag_candidates.append(ft)
+    tags_line = " ".join(f"#{t}" for t in tag_candidates[:5])
+
+    desc_parts = [p for p in (hook_body, question, tags_line) if p]
+    clean_desc = "\n\n".join(desc_parts).strip()[:2200]
+    return clean_title, clean_desc
+
+
 def save_facebook_config(
     page_id: str,
     page_access_token: str,
     verify: bool = True,
+    app_id: str = "",
+    app_secret: str = "",
 ) -> dict[str, Any]:
     pid = (page_id or "").strip()
     token = (page_access_token or "").strip()
     if not pid or not token:
         raise ValueError("Debes ingresar el Page ID y el Page Access Token de Facebook.")
+
+    exchanged = False
+    if (app_id or "").strip() and (app_secret or "").strip():
+        token, exchanged = exchange_facebook_long_lived_page_token(pid, token, app_id, app_secret)
 
     page_name = ""
     if verify:
@@ -83,10 +208,13 @@ def save_facebook_config(
         "page_id": pid,
         "page_access_token": token,
         "page_name": page_name or f"Página {pid}",
+        "is_long_lived": bool(exchanged),
         "saved_at": time.time(),
     }
     FB_CONFIG_FILE.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    return get_facebook_status()
+    st = get_facebook_status()
+    st["is_long_lived"] = bool(exchanged)
+    return st
 
 
 def get_facebook_status() -> dict[str, Any]:
@@ -96,6 +224,7 @@ def get_facebook_status() -> dict[str, Any]:
         "connected": connected,
         "page_id": str(cfg.get("page_id") or ""),
         "page_name": str(cfg.get("page_name") or ""),
+        "is_long_lived": bool(cfg.get("is_long_lived")),
     }
 
 

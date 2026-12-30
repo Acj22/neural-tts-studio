@@ -190,9 +190,29 @@ def _batch_publish_drafts(project_id: str, item: dict[str, Any]) -> dict[str, An
 
     meta_file = PROJECTS_DIR / project_id / "project.json"
     meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+    qg = meta.get("quality_gate") or {}
+    if isinstance(qg, dict) and qg.get("fatal"):
+        reason = "; ".join(qg.get("warnings") or ["MP4 inválido"])
+        return {
+            "summary": {"succeeded": 0, "failed": 1, "skipped": 2},
+            "results": {
+                "youtube": {"ok": False, "skipped": False, "error": f"Quality Gate bloqueó subida: {reason}"},
+                "facebook": {"ok": False, "skipped": True, "error": "Bloqueado por Quality Gate"},
+                "tiktok": {"ok": False, "skipped": True, "error": "Bloqueado por Quality Gate"},
+            },
+        }
     sched_at = str(item.get("scheduled_publish_at") or "").strip()
     is_sched = item.get("publish_mode") == "schedule_daily" and bool(sched_at)
     tz_off = int(item.get("tz_offset_minutes") or 0)
+    is_short_item = (meta.get("aspect_ratio") == "9:16") and float(meta.get("total_duration_sec") or 0.0) <= 180.0
+    from studio.social_publishers import build_facebook_reel_copy
+    fb_t_auto, fb_d_auto = build_facebook_reel_copy(
+        title=str(meta.get("title") or item.get("title") or item.get("topic") or "HistorIAndo"),
+        seo_description=str(meta.get("seo_description") or ""),
+        hashtags=list(meta.get("hashtags") or []),
+        pinned_comment=str(meta.get("pinned_comment") or ""),
+        is_reel=is_short_item,
+    )
 
     req = PublishAllPlatformsRequest(
         youtube=yt_conn,
@@ -204,6 +224,8 @@ def _batch_publish_drafts(project_id: str, item: dict[str, Any]) -> dict[str, An
         yt_privacy_status="private",
         yt_publish_at=sched_at if is_sched else None,
         yt_upload_thumbnail=True,
+        fb_title=fb_t_auto,
+        fb_description=fb_d_auto,
         fb_draft=not is_sched,
         fb_publish_at=sched_at if is_sched else None,
         tt_mode="inbox",
@@ -1192,12 +1214,19 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
     t = re.sub(r"\s*–\s*", ", ", t)
     # Reemplazar puntos suspensivos internos por coma suave (mantiene cadencia fluida sin cortes robóticos)
     t = re.sub(r"\.\.\.(?=\s+\S)", ", ", t)
-    # Expansiones fonéticas naturales (#2)
+    # Expansiones fonéticas naturales (#2 + #7 México/Náhuatl/Ciencia)
     t = _expand_roman_numerals_for_speech(t)
+    t = re.sub(r"\ba\.\s*C\.(?=\s|$|[,;:!?])", "antes de Cristo", t)
+    t = re.sub(r"\bd\.\s*C\.(?=\s|$|[,;:!?])", "después de Cristo", t)
+    t = re.sub(r"\bkm³\b|km³", "kilómetros cúbicos", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bm³\b|m³", "metros cúbicos", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bcm²\b|cm²", "centímetros cuadrados", t, flags=re.IGNORECASE)
     t = re.sub(r"\bkm²\b|km²", "kilómetros cuadrados", t, flags=re.IGNORECASE)
     t = re.sub(r"\bm²\b|m²", "metros cuadrados", t, flags=re.IGNORECASE)
     t = re.sub(r"\bkm/h\b", "kilómetros por hora", t, flags=re.IGNORECASE)
     t = re.sub(r"\bm/s\b", "metros por segundo", t, flags=re.IGNORECASE)
+    t = re.sub(r"[μµ]m\b", "micrómetros", t)
+    t = re.sub(r"°\s*F\b", " grados Fahrenheit", t)
     t = re.sub(r"°\s*C\b", " grados centígrados", t)
     t = re.sub(r"\bdBA?\b", "decibelios", t)
     t = re.sub(r"\bpH\b", "pe hache", t)
@@ -1206,9 +1235,25 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
     t = re.sub(r"\bADN\b", "a de ene", t)
     t = re.sub(r"\bCDMX\b", "Ciudad de México", t)
     t = re.sub(r"\bEE\.?\s*UU\.?(?=\s|$|[.,;:!?])", "Estados Unidos", t)
+    t = re.sub(r"\bCONAGUA\b", "Conagua", t)
+    t = re.sub(r"\bINEGI\b", "Inegi", t)
+    t = re.sub(r"\bUNESCO\b", "Unesco", t)
+    t = re.sub(r"\bCINVESTAV\b", "Cinvestav", t)
+    t = re.sub(r"\bLiDAR\b|\bLIDAR\b", "Láidar", t)
+    t = re.sub(r"\bOMS\b", "O Eme Ese", t)
+    t = re.sub(r"\bIPN\b", "I Pe Ene", t)
     t = re.sub(r"\bINAH\b", "Ina", t)
     t = re.sub(r"\bUNAM\b", "Unam", t)
     t = re.sub(r"\bNASA\b", "Nasa", t)
+    # Pronunciación mexicana natural de términos náhuatl (1 palabra -> 1 palabra: 0 deriva en word_timings)
+    t = re.sub(r"\bXochimilco\b", "Sochimilco", t)
+    t = re.sub(r"\bMexicas\b", "Meshicas", t)
+    t = re.sub(r"\bMexica\b", "Meshica", t)
+    t = re.sub(r"\bmexicas\b", "meshicas", t)
+    t = re.sub(r"\bmexica\b", "meshica", t)
+    t = re.sub(r"\bTlaxcala\b", "Tlascala", t)
+    t = re.sub(r"\bXcaret\b", "Shcaret", t)
+    t = re.sub(r"\bIztaccíhuatl\b", "Istacsíhuatl", t)
     t = re.sub(r"(\d+)\s*%", r"\1 por ciento", t)
     t = re.sub(r"\bSr\.\s*", "Señor ", t)
     t = re.sub(r"\bSra\.\s*", "Señora ", t)
@@ -1335,8 +1380,14 @@ def _align_original_tokens_with_word_boundaries(
         "cdmx": ["ciudad", "de", "mexico"],
         "km2": ["kilometros", "cuadrados"],
         "km²": ["kilometros", "cuadrados"],
+        "km3": ["kilometros", "cubicos"],
+        "km³": ["kilometros", "cubicos"],
         "m2": ["metros", "cuadrados"],
         "m²": ["metros", "cuadrados"],
+        "m3": ["metros", "cubicos"],
+        "m³": ["metros", "cubicos"],
+        "cm2": ["centimetros", "cuadrados"],
+        "cm²": ["centimetros", "cuadrados"],
         "kmh": ["kilometros", "por", "hora"],
         "ms": ["metros", "por", "segundo"],
         "eeuu": ["estados", "unidos"],
@@ -1345,6 +1396,11 @@ def _align_original_tokens_with_word_boundaries(
         "h2o": ["hache", "dos", "o"],
         "ph": ["pe", "hache"],
         "c": ["grados", "centigrados"],
+        "f": ["grados", "fahrenheit"],
+        "oms": ["o", "eme", "ese"],
+        "ipn": ["i", "pe", "ene"],
+        "ac": ["antes", "de", "cristo"],
+        "dc": ["despues", "de", "cristo"],
         "inah": ["ina"],
         "unam": ["unam"],
         "nasa": ["nasa"],
@@ -3264,10 +3320,17 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
                 if _is_2d_prompt_text(f"{style_key_copy} {custom_style_copy} {prompt_to_use}"):
                     sg = analyze_2d_style_consistency(tmp_dest_img, effective_ref_path)
                     if not sg.get("is_2d_consistent", True):
-                        strict_prompt = (
-                            "STRICT FLAT 2D VECTOR CARTOON ONLY, NO PHOTOGRAPHY, NO 3D RENDER, "
-                            "THICK CLEAN BLACK OUTLINES, FLAT MUTED COLORS. " + prompt_to_use
-                        )
+                        if sg.get("has_text_artifact_risk"):
+                            strict_prefix = (
+                                "STRICTLY ZERO LETTERS, ZERO TEXT, ZERO LABELS, ZERO SIGNS, "
+                                "PURE VISUAL METAPHOR ONLY. "
+                            )
+                        else:
+                            strict_prefix = (
+                                "STRICT FLAT 2D VECTOR CARTOON ONLY, NO PHOTOGRAPHY, NO 3D RENDER, "
+                                "THICK CLEAN BLACK OUTLINES, FLAT MUTED COLORS. "
+                            )
+                        strict_prompt = strict_prefix + prompt_to_use
                         tmp_sg_img = proj_dir / "images" / f".tmp_sg_{scene_index:03d}_{uuid.uuid4().hex[:6]}.png"
                         try:
                             generate_image_for_scene(
@@ -4147,11 +4210,17 @@ def render_video_endpoint(project_id: str, req: RenderVideoRequest):
         )
 
         # Re-leer project.json fresco bajo lock para NO borrar imágenes que se hayan generado mientras se renderizaba el video
-        from studio.video_quality_extras import compute_project_chapters
+        from studio.video_quality_extras import compute_project_chapters, validate_rendered_mp4_quality
+        quality_gate_res = validate_rendered_mp4_quality(
+            proj_dir / "video_youtube.mp4",
+            expected_duration_sec=float(meta.get("total_duration_sec") or 0.0),
+            require_stereo=True,
+        )
         with _get_project_meta_lock(project_id):
             fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
             _sync_project_images_from_disk(proj_dir, fresh_meta)
             yt_ch, yt_ch_txt = compute_project_chapters(fresh_meta.get("scenes") or [], fresh_meta.get("chapters"))
+            fresh_meta["quality_gate"] = quality_gate_res
             fresh_meta["transition"] = req.transition
             fresh_meta["transition_duration"] = req.transition_duration
             fresh_meta["subtitle_style"] = req.subtitle_style
@@ -4847,6 +4916,8 @@ class FacebookConfigRequest(BaseModel):
     page_id: str
     page_access_token: str
     verify: bool = True
+    app_id: str = ""
+    app_secret: str = ""
 
 
 class FacebookUploadRequest(BaseModel):
@@ -5209,7 +5280,13 @@ def facebook_status_endpoint():
 def facebook_config_endpoint(req: FacebookConfigRequest):
     from studio.social_publishers import save_facebook_config
     try:
-        return save_facebook_config(req.page_id, req.page_access_token, verify=req.verify)
+        return save_facebook_config(
+            req.page_id,
+            req.page_access_token,
+            verify=req.verify,
+            app_id=req.app_id,
+            app_secret=req.app_secret,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -5426,8 +5503,18 @@ def publish_project_all_platforms_endpoint(project_id: str, req: PublishAllPlatf
         return res
 
     def _run_facebook() -> dict[str, Any]:
-        fb_t = (req.fb_title or re.sub(r"\s*#shorts?\b", "", base_title, flags=re.IGNORECASE)).strip()
-        fb_d = (req.fb_description or re.sub(r"\s*#shorts?\b", "", base_desc, flags=re.IGNORECASE)).strip()
+        from studio.social_publishers import build_facebook_reel_copy
+        if (req.fb_title or "").strip() or (req.fb_description or "").strip():
+            fb_t = (req.fb_title or re.sub(r"\s*#shorts?\b", "", base_title, flags=re.IGNORECASE)).strip()
+            fb_d = (req.fb_description or re.sub(r"\s*#shorts?\b", "", base_desc, flags=re.IGNORECASE)).strip()
+        else:
+            fb_t, fb_d = build_facebook_reel_copy(
+                title=base_title,
+                seo_description=base_desc,
+                hashtags=base_tags,
+                pinned_comment=str(meta.get("pinned_comment") or ""),
+                is_reel=is_short,
+            )
         return upload_video_to_facebook(
             video_path=video_path,
             title=fb_t[:255] or "HistorIAndo",

@@ -874,6 +874,218 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
             self.assertEqual(state["recaptured"], 1)
             self.assertTrue(state["resumed"])
 
+    def test_error_1095_fallback_no_attachment_and_real_cooldown(self):
+        import video_pipeline
+        from studio.job_queue import ProductionJobManager, is_fatal_gemini_auth_error, is_gemini_rate_limit_error
+
+        msg_1095 = "Sesión de Gemini Pro: Failed to generate contents (stream). Unknown API error code: 1095. This might be a temporary Google service issue."
+        self.assertTrue(is_gemini_rate_limit_error(msg_1095))
+        self.assertFalse(is_fatal_gemini_auth_error(msg_1095))
+
+        # 1. Fallback sin adjunto en generate_image_for_scene
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as td:
+            ref_p = Path(td) / "ref.png"
+            out_p = Path(td) / "out.png"
+            Image.new("RGB", (64, 64), (240, 240, 240)).save(ref_p)
+            calls = []
+
+            def fake_gen(prompt, width, height, reference_image_path=None, **kw):
+                calls.append(reference_image_path)
+                if reference_image_path is not None:
+                    return None, msg_1095
+                return Image.new("RGB", (64, 64), (200, 220, 240)), ""
+
+            with patch.object(video_pipeline, "_generate_with_gemini_pro_web", side_effect=fake_gen):
+                video_pipeline.generate_image_for_scene(
+                    prompt="Test 2D stickman",
+                    width=64,
+                    height=64,
+                    dest_path=out_p,
+                    reference_image_path=ref_p,
+                )
+            self.assertEqual(len(calls), 2)
+            self.assertIsNotNone(calls[0])
+            self.assertIsNone(calls[1])
+            self.assertTrue(out_p.exists())
+
+            # 2. Enfriamiento real en ProductionJobManager sin martillar ni reanudar antes de tiempo
+            gen_calls = []
+            scenes = [{"index": i, "timestamp_label": f"0:0{i}", "image_url": None} for i in range(1, 5)]
+
+            def sync_fn(_pid):
+                return {"scenes": [dict(s) for s in scenes]}
+
+            def gen_fn(_pid, sc_idx, only_if_missing=True, variation=False):
+                gen_calls.append(sc_idx)
+                raise RuntimeError(msg_1095)
+
+            jm = ProductionJobManager(
+                jobs_file=Path(td) / "jm_rl.json",
+                generate_scene_fn=gen_fn,
+                sync_project_fn=sync_fn,
+                verify_gemini_fn=lambda: {"valid": True, "email": "ok@gmail.com"},
+                cooldown_seconds=(0,),
+            )
+            job = jm.start_production_job("proj_rl", auto_render=False)
+            deadline = time.time() + 4.0
+            cur = None
+            while time.time() < deadline:
+                cur = jm.get_job(job["job_id"])
+                if cur and cur["status"] == "paused_waiting_gemini":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(cur["status"], "paused_waiting_gemini")
+            self.assertEqual(len(gen_calls), 2, "Debe detenerse tras 2 fallos seguidos 1095 sin martillar a Google")
+            self.assertGreater(cur["retry_after"], time.time() + 500.0)
+            self.assertEqual(
+                jm.get_gemini_health({"gemini_1psid": "p", "gemini_1psidts": "t"})["badge_label"],
+                "Enfriando",
+            )
+            # Tick automático NO debe reanudar mientras dura el enfriamiento aunque verify_gemini sea True
+            self.assertEqual(jm.check_and_resume_paused_jobs(force_verify=False), [])
+
+    def test_style_guard_text_artifact_and_decimal_comparison_badges(self):
+        from PIL import Image, ImageDraw
+        from studio.context_badges import (
+            _interpolate_badge_number_text,
+            build_animated_badge_sprites,
+            extract_scene_context_badges,
+        )
+        from studio.style_guard import analyze_2d_style_consistency
+
+        # 1. Decimal interpolation preserves decimal point
+        mid_ph = _interpolate_badge_number_text("pH 1.5 vs Neutro 7.0", "comparison", 0.5)
+        self.assertIn(".", mid_ph)
+        self.assertEqual(_interpolate_badge_number_text("pH 1.5 vs Neutro 7.0", "comparison", 1.0), "pH 1.5 vs Neutro 7.0")
+
+        # 2. Comparison badge extraction & dual-bar sprite rendering
+        badges = extract_scene_context_badges([
+            {"index": 1, "text": "El sonido viaja 4 veces más rápido bajo el agua.", "duration_sec": 4.0}
+        ])
+        self.assertIn(0, badges)
+        self.assertEqual(badges[0]["kind"], "comparison")
+        sprites = build_animated_badge_sprites(badges[0], 1080, 1920, steps=4)
+        self.assertEqual(len(sprites), 4)
+        self.assertGreater(sprites[-1].height, 60)
+
+        # 3. Style guard text-artifact detection on synthetic label image vs clean image
+        with tempfile.TemporaryDirectory() as td:
+            clean_p = Path(td) / "clean.png"
+            text_p = Path(td) / "text_band.png"
+            Image.new("RGB", (256, 256), (240, 236, 225)).save(clean_p)
+            ti = Image.new("RGB", (256, 256), (245, 245, 245))
+            d = ImageDraw.Draw(ti)
+            # Simulate dense crisp pseudo-text glyph strokes in one horizontal band
+            for x in range(28, 180, 6):
+                d.rectangle([x, 112, x + 2, 126], fill=(10, 10, 10))
+            ti.save(text_p)
+            sg_clean = analyze_2d_style_consistency(clean_p)
+            sg_txt = analyze_2d_style_consistency(text_p)
+            self.assertTrue(sg_clean["is_2d_consistent"])
+            self.assertFalse(sg_clean["has_text_artifact_risk"])
+            self.assertGreater(sg_txt["text_artifact_score"], sg_clean["text_artifact_score"])
+
+    def test_mexican_phonetics_stereo_audio_and_evolving_music(self):
+        import app as app_mod
+        import video_pipeline
+        from studio.audio_mastering import (
+            _apply_dynamic_deesser,
+            _apply_subtle_tube_warmth,
+            master_final_mix_stereo,
+            stereoize_background_bed,
+        )
+
+        # 1. Dual Mexican/Nahuatl/Scientific phonetic normalization
+        src = "En 500 a. C. en Xochimilco los mexicas movían 12 km³ y usaban LiDAR."
+        spoken = app_mod.enhance_spanish_prosody_for_youtube(src, expressive_mode=False)
+        self.assertIn("antes de Cristo", spoken)
+        self.assertIn("Sochimilco", spoken)
+        self.assertIn("meshicas", spoken)
+        self.assertIn("kilómetros cúbicos", spoken)
+        self.assertIn("Láidar", spoken)
+
+        # 2. Dynamic de-esser + subtle tube warmth finite & preserves length
+        sr = 24000
+        t = np.linspace(0, 0.4, int(sr * 0.4), endpoint=False, dtype=np.float32)
+        sig = (0.2 * np.sin(2 * np.pi * 180 * t) + 0.15 * np.sin(2 * np.pi * 6500 * t)).astype(np.float32)
+        warm = _apply_subtle_tube_warmth(sig, sr=sr)
+        deessed = _apply_dynamic_deesser(warm, sr=sr)
+        self.assertEqual(len(deessed), len(sig))
+        self.assertTrue(np.all(np.isfinite(deessed)))
+
+        # 3. True stereo bed & stereo final mix mastering (L != R for bed, shape == (N, 2))
+        bed = (0.15 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        st_bed = stereoize_background_bed(bed, sr=sr, width=0.65, delay_ms=11.0)
+        self.assertEqual(st_bed.shape, (len(bed), 2))
+        self.assertGreater(float(np.max(np.abs(st_bed[:, 0] - st_bed[:, 1]))), 0.005)
+        st_master = master_final_mix_stereo(st_bed, sample_rate=sr)
+        self.assertEqual(st_master.shape, (len(bed), 2))
+        self.assertTrue(np.all(np.isfinite(st_master)))
+
+        # 4. Evolving multi-layer music generator
+        mus = video_pipeline.generate_royalty_free_music("warm_story", duration_sec=24.0, sr=sr)
+        self.assertEqual(len(mus), int(sr * 24.0))
+        self.assertTrue(np.all(np.isfinite(mus)))
+
+    def test_facebook_copy_long_lived_exchange_and_mp4_quality_gate(self):
+        import subprocess
+        import imageio_ffmpeg
+        import studio.social_publishers as sp
+        from studio.video_quality_extras import validate_rendered_mp4_quality
+
+        # 1. Facebook Reel copy strips #Shorts and Chapters
+        fb_t, fb_d = sp.build_facebook_reel_copy(
+            title="¿Por qué brilla el mar en Oaxaca? #Shorts",
+            seo_description="En Manialtepec el agua brilla de noche.\n\n⏱️ Capítulos:\n00:00 Inicio\n00:25 Ciencia\n\n#Oaxaca #Shorts",
+            hashtags=["#Oaxaca", "#Shorts", "#Ciencia"],
+            pinned_comment="¿Irías de noche? 👇",
+            is_reel=True,
+        )
+        self.assertNotIn("#short", fb_t.lower())
+        self.assertNotIn("#short", fb_d.lower())
+        self.assertNotIn("Capítulos", fb_d)
+        self.assertIn("#HistorIAndo", fb_d)
+        self.assertIn("¿Irías de noche?", fb_d)
+
+        # 2. Long-lived Page token exchange mock
+        r1 = MagicMock(status_code=200, content=b"{}", json=lambda: {"access_token": "LONG_USER_TOK"})
+        r2 = MagicMock(status_code=200, content=b"{}", json=lambda: {"access_token": "PERM_PAGE_TOK"})
+        with patch("studio.social_publishers.requests.get", side_effect=[r1, r2]):
+            tok, ok = sp.exchange_facebook_long_lived_page_token("12345", "SHORT_TOK", "APP_ID", "APP_SEC")
+        self.assertTrue(ok)
+        self.assertEqual(tok, "PERM_PAGE_TOK")
+
+        # 3. MP4 Quality Gate on real tiny synthetic stereo MP4
+        with tempfile.TemporaryDirectory() as td:
+            mp4_p = Path(td) / "sample.mp4"
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+            cmd = [
+                ff, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=0x2a5a9a:s=320x568:d=1.5:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "setsar=1:1",
+                "-c:a", "aac", "-ac", "2", "-ar", "44100",
+                "-shortest", str(mp4_p),
+            ]
+            # Pad video slightly with testsrc or write larger size check mock
+            subprocess.run(cmd, check=True)
+            # Synthesized tiny MP4 is <30KB if flat color; check real gate with size patch or richer source
+            if mp4_p.stat().st_size < 31 * 1024:
+                cmd_rich = [
+                    ff, "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc2=size=540x960:rate=30:duration=1.5",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5",
+                    "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-vf", "setsar=1:1",
+                    "-c:a", "aac", "-ac", "2", "-ar", "44100",
+                    "-shortest", str(mp4_p),
+                ]
+                subprocess.run(cmd_rich, check=True)
+            qg = validate_rendered_mp4_quality(mp4_p, expected_duration_sec=1.5, require_stereo=True)
+            self.assertTrue(qg["passed"], f"Quality gate warnings: {qg}")
+            self.assertFalse(qg["fatal"])
+            self.assertEqual(qg["audio_channels"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -358,8 +358,115 @@ def _extract_search_keywords(query: str) -> list[str]:
     return search_queries[:5]
 
 
+_NOISY_WIKI_SECTIONS_RE = re.compile(
+    r"^(v[eé]ase tambi[eé]n|referencias|bibliograf[ií]a|enlaces externos|notas|notas y referencias|"
+    r"see also|references|external links|further reading|sources)$",
+    flags=re.IGNORECASE,
+)
+
+
+def _extract_rich_sections_from_wiki(extract: str, max_chars: int = 5800) -> str:
+    """Conserva la introducción y las secciones con mayor densidad de cifras, fechas y mecanismos
+    científicos/históricos, descartando listas de referencias o enlaces externos."""
+    raw = (extract or "").strip()
+    if not raw:
+        return ""
+
+    # Separar por encabezados == Sección ==
+    parts = re.split(r"(==+\s*[^=\n]+\s*==+)", raw)
+    intro = parts[0].strip()
+    scored_sections: list[tuple[float, str]] = []
+
+    idx = 1
+    while idx < len(parts):
+        heading_raw = parts[idx].strip()
+        body = parts[idx + 1].strip() if idx + 1 < len(parts) else ""
+        idx += 2
+        heading_clean = re.sub(r"=+", "", heading_raw).strip()
+        if not heading_clean or _NOISY_WIKI_SECTIONS_RE.match(heading_clean) or len(body) < 80:
+            continue
+        # Puntaje por densidad de datos duros (años, medidas, unidades, causalidad)
+        nums = len(re.findall(r"\b\d[\d.,]*\b", body))
+        sci_hits = len(
+            re.findall(
+                r"\b(metros|km|kil[oó]metros|a[ñn]os|siglo|temperatura|grados|presi[oó]n|por ciento|%|"
+                r"descubri|investig|mecanism|funci[oó]n|estructura|historia|origen|proceso|sistema|leyenda|mito)\b",
+                body,
+                flags=re.IGNORECASE,
+            )
+        )
+        score = min(15, nums) * 1.4 + min(12, sci_hits) * 1.1 + min(3.0, len(body) / 600.0)
+        scored_sections.append((score, f"[{heading_clean}]\n{body[:1400]}"))
+
+    scored_sections.sort(key=lambda item: item[0], reverse=True)
+    out_chunks = [intro[:2200]] if intro else []
+    cur_len = sum(len(c) for c in out_chunks)
+    for _, sec_txt in scored_sections[:4]:
+        if cur_len + len(sec_txt) + 2 > max_chars:
+            rem = max_chars - cur_len - 2
+            if rem > 220:
+                out_chunks.append(sec_txt[:rem])
+            break
+        out_chunks.append(sec_txt)
+        cur_len += len(sec_txt) + 2
+    return "\n\n".join(c for c in out_chunks if c.strip())[:max_chars]
+
+
+def _fetch_wikidata_quick_facts(qid: str) -> str:
+    """Consulta rápida (timeout 3s) a Wikidata para obtener descripción y propiedades verificadas."""
+    clean_qid = (qid or "").strip()
+    if not re.fullmatch(r"Q\d+", clean_qid):
+        return ""
+    try:
+        r = requests.get(
+            "https://www.wikidata.org/w/api.php",
+            params={
+                "action": "wbgetentities",
+                "ids": clean_qid,
+                "props": "descriptions|claims",
+                "languages": "es|en",
+                "format": "json",
+            },
+            headers={"User-Agent": USER_AGENT},
+            timeout=3,
+        )
+        if r.status_code != 200:
+            return ""
+        ent = ((r.json().get("entities") or {}).get(clean_qid)) or {}
+        descs = ent.get("descriptions") or {}
+        desc_txt = str((descs.get("es") or descs.get("en") or {}).get("value") or "").strip()
+        claims = ent.get("claims") or {}
+        facts: list[str] = []
+        if desc_txt:
+            facts.append(f"Wikidata: {desc_txt}.")
+        # P571 inception / fundación, P2044 elevación, P2046 área, P2048 altura, P2043 longitud
+        prop_labels = {
+            "P571": "Fundación/Origen",
+            "P2044": "Altitud",
+            "P2046": "Área",
+            "P2048": "Altura",
+            "P2043": "Longitud",
+        }
+        for p_id, label in prop_labels.items():
+            c_list = claims.get(p_id) or []
+            if not c_list:
+                continue
+            dv = (((c_list[0].get("mainsnak") or {}).get("datavalue")) or {}).get("value")
+            if isinstance(dv, dict):
+                if "amount" in dv:
+                    amt = str(dv["amount"]).lstrip("+")
+                    facts.append(f"{label}: {amt}")
+                elif "time" in dv:
+                    yr = re.search(r"([+-]?\d{3,4})-", str(dv["time"]))
+                    if yr:
+                        facts.append(f"{label}: {yr.group(1).lstrip('+')}")
+        return " | ".join(facts)[:320]
+    except Exception:
+        return ""
+
+
 def _fetch_wikipedia_articles(query: str, lang: str = "es", max_articles: int = 3) -> list[dict[str, str]]:
-    """Consulta Wikipedia (ES o EN) usando extracción inteligente de conceptos clave."""
+    """Consulta Wikipedia (ES o EN) extrayendo introducción + secciones ricas en datos y ficha rápida Wikidata."""
     api_url = f"https://{lang}.wikipedia.org/w/api.php"
     candidates = _extract_search_keywords(query) if lang == "es" else [re.split(r"[:(—–]", query)[0].strip(), query]
     collected_ids: list[str] = []
@@ -407,29 +514,34 @@ def _fetch_wikipedia_articles(query: str, lang: str = "es", max_articles: int = 
             params={
                 "action": "query",
                 "pageids": "|".join(collected_ids[:max_articles]),
-                "prop": "extracts|info",
+                "prop": "extracts|info|pageprops",
+                "ppprop": "wikibase_item",
                 "exintro": False,
                 "explaintext": True,
-                "exchars": 5500,
+                "exchars": 9500,
                 "inprop": "url",
                 "format": "json",
             },
             headers={"User-Agent": USER_AGENT},
-            timeout=7,
+            timeout=8,
         )
         if r_detail.status_code != 200:
             return []
         pages = (r_detail.json().get("query") or {}).get("pages") or {}
-        for pid in collected_ids[:max_articles]:
+        for idx_pid, pid in enumerate(collected_ids[:max_articles]):
             p = pages.get(pid) or {}
             title = (p.get("title") or "").strip()
             extract = (p.get("extract") or "").strip()
             url = (p.get("fullurl") or f"https://{lang}.wikipedia.org/?curid={pid}").strip()
+            qid = str(((p.get("pageprops") or {}).get("wikibase_item")) or "").strip()
             if title and len(extract) > 160:
-                clean_ext = re.sub(r"==+[^=]+==+", "\n", extract)
-                clean_ext = re.sub(r"\n{3,}", "\n\n", clean_ext).strip()
+                rich_ext = _extract_rich_sections_from_wiki(extract, max_chars=5800)
+                if idx_pid == 0 and qid:
+                    wd_facts = _fetch_wikidata_quick_facts(qid)
+                    if wd_facts:
+                        rich_ext = f"{wd_facts}\n\n{rich_ext}".strip()[:6000]
                 label_title = title if lang == "es" else f"{title} (EN)"
-                articles.append({"title": label_title, "url": url, "extract": clean_ext[:4800]})
+                articles.append({"title": label_title, "url": url, "extract": rich_ext})
     except Exception:
         pass
 
@@ -651,6 +763,8 @@ def _build_canal_system_prompt(
             "ESTRUCTURA PARA SHORT RÁPIDO ≤58 SEG (45–56 SEG · CLASIFICACIÓN INMEDIATA YOUTUBE API):\n"
             "- Gancho inmediato (0-3s, máximo 16 palabras, sin saludos ni rodeos).\n"
             "- Qué es y por qué sorprende en lenguaje directo y visual.\n"
+            "- ESCALERA DE CURIOSIDAD (micro-reenganche natural al 40–55%): al resolver la primera duda, abre de inmediato "
+            "una consecuencia inesperada o contraste real (sin frases cliché).\n"
             "- Explicación clara del POR QUÉ y el CÓMO en 2–3 párrafos breves (cero relleno).\n"
             "- Cierre ágil que conecte con el inicio o cierre con pregunta breve (5 a 6 párrafos cortos separados por \\n\\n).\n"
         )
@@ -659,15 +773,16 @@ def _build_canal_system_prompt(
             "ESTRUCTURA PARA SHORT EXPLICATIVO (>1 MINUTO · 70–95 SEG):\n"
             "- Gancho inmediato (0-3s, máximo 18 palabras, sin saludos ni introducciones genéricas).\n"
             "- Contexto real y concreto (qué es, dónde ocurre y por qué llama la atención).\n"
+            "- ESCALERA DE CURIOSIDAD (micro-reenganche natural cada 15–20s): al contestar la premisa inicial, "
+            "abre una consecuencia física/histórica aún más sorprendente de forma lógica (sin muletillas artificiales).\n"
             "- Explicación clara del POR QUÉ y del CÓMO funciona paso a paso (con una analogía cotidiana precisa que no sustituya la explicación real).\n"
-            "- Dato o consecuencia adicional que sostenga el interés pasado el minuto.\n"
             "- Cierre que recupere la idea principal del inicio (7 a 9 párrafos naturales separados por \\n\\n).\n"
         )
     else:
         structure_rule = (
             "ESTRUCTURA PARA VIDEO LARGO:\n"
-            "- Conecta cada bloque con una transición lógica y fluida que despierte curiosidad de forma natural, "
-            "evitando fórmulas dramáticas artificiales o clichés repetitivos.\n"
+            "- ESCALERA DE CURIOSIDAD: cada bloque debe resolver una pregunta y abrir de inmediato una nueva consecuencia lógica "
+            "o contraste real para sostener la retención sin usar fórmulas dramáticas artificiales.\n"
             "- Mantén progresión narrativa estricta causa → efecto y NUNCA repitas fechas, ubicaciones ni datos ya explicados en bloques anteriores.\n"
         )
 
@@ -1431,6 +1546,21 @@ def evaluate_script_heuristics(
             pacing_score -= 12
             warnings.append("El cierre usa despedida tradicional en vez de enlazar con el inicio (bucle).")
 
+    # Checar escalera de curiosidad / micro-reenganche en la mitad del desarrollo
+    retention_bridge_ok = True
+    if len(paras) >= 5:
+        mid_slice = " ".join(paras[1:-1]).lower()
+        has_bridge = bool(
+            re.search(
+                r"(\?|sin embargo|pero\b|por eso|aun as[ií]|aún así|el resultado|como consecuencia|debido a|lo que provoca|lo curioso|en realidad|mientras tanto|no obstante)",
+                mid_slice,
+            )
+        )
+        retention_bridge_ok = has_bridge
+        if not has_bridge:
+            pacing_score -= 6
+            warnings.append("Añade un micro-reenganche (pregunta o consecuencia inesperada) a mitad del desarrollo para sostener la retención.")
+
     hook_score = max(35, min(99, int(hook_score)))
     coherence_score = max(35, min(99, int(coherence_score)))
     pacing_score = max(35, min(99, int(pacing_score)))
@@ -1448,6 +1578,7 @@ def evaluate_script_heuristics(
         "coherence_score": coherence_score,
         "hook_score": hook_score,
         "pacing_score": pacing_score,
+        "retention_bridge_ok": retention_bridge_ok,
         "verdict": verdict,
         "fixes_applied": [],
         "warnings": warnings,

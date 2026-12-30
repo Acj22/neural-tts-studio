@@ -25,13 +25,30 @@ ACTIVE_STATUSES = {"queued", "running_images", "rendering"}
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
 
+def is_gemini_rate_limit_error(msg: str) -> bool:
+    """Detecta límites temporales anti-ráfaga / cuota de Gemini Pro Web (1095, 1100, 1060, 1037)."""
+    low = str(msg or "").lower()
+    if not low:
+        return False
+    markers = (
+        "1095",
+        "1100",
+        "1060",
+        "1037",
+        "usage limit",
+        "rate limit",
+        "temporarily blocked",
+    )
+    return any(m in low for m in markers)
+
+
 def is_fatal_gemini_auth_error(msg: str) -> bool:
     """Detecta errores de sesión/cookies expiradas o rechazadas por Google Gemini Pro."""
     low = str(msg or "").lower()
     if not low:
         return False
-    # Errores temporales como 1155 no se consideran fatales de autenticación
-    if "1155" in low or "temporary google service issue" in low:
+    # Errores temporales / rate-limit no se consideran fatales de autenticación
+    if "1155" in low or "temporary google service issue" in low or is_gemini_rate_limit_error(low):
         return False
     markers = (
         "autenticadas",
@@ -101,6 +118,8 @@ class ProductionJobManager:
             "last_error_fatal": False,
             "last_email": "",
             "consecutive_1155": 0,
+            "rate_limit_until": 0.0,
+            "rate_limit_strikes": 0,
         }
         self._load_state()
 
@@ -198,6 +217,8 @@ class ProductionJobManager:
             self._gemini_health["last_error_at"] = 0.0
             self._gemini_health["last_error_fatal"] = False
             self._gemini_health["consecutive_1155"] = 0
+            self._gemini_health["rate_limit_until"] = 0.0
+            self._gemini_health["rate_limit_strikes"] = 0
             if email:
                 self._gemini_health["last_email"] = email
             self._save_state()
@@ -205,12 +226,18 @@ class ProductionJobManager:
     def record_gemini_error(self, error_msg: str, is_fatal: Optional[bool] = None) -> None:
         msg = str(error_msg or "").strip()
         fatal = is_fatal_gemini_auth_error(msg) if is_fatal is None else bool(is_fatal)
+        now = time.time()
         with self._lock:
             self._gemini_health["last_error"] = msg[:300]
-            self._gemini_health["last_error_at"] = time.time()
+            self._gemini_health["last_error_at"] = now
             self._gemini_health["last_error_fatal"] = fatal
             if "1155" in msg:
                 self._gemini_health["consecutive_1155"] = int(self._gemini_health.get("consecutive_1155") or 0) + 1
+            if is_gemini_rate_limit_error(msg):
+                strikes = int(self._gemini_health.get("rate_limit_strikes") or 0) + 1
+                self._gemini_health["rate_limit_strikes"] = strikes
+                cooldown = min(1800, 600 * strikes)
+                self._gemini_health["rate_limit_until"] = now + cooldown
             self._save_state()
 
     def notify_gemini_cookies_updated(self) -> None:
@@ -219,6 +246,8 @@ class ProductionJobManager:
             self._gemini_health["last_error"] = ""
             self._gemini_health["last_error_fatal"] = False
             self._gemini_health["consecutive_1155"] = 0
+            self._gemini_health["rate_limit_until"] = 0.0
+            self._gemini_health["rate_limit_strikes"] = 0
             self._save_state()
         self._wake_event.set()
 
@@ -241,6 +270,7 @@ class ProductionJobManager:
         last_err_at = float(h.get("last_error_at") or 0.0)
         last_err_fatal = bool(h.get("last_error_fatal"))
         consecutive_1155 = int(h.get("consecutive_1155") or 0)
+        rate_limit_until = float(h.get("rate_limit_until") or 0.0)
         last_email = str(h.get("last_email") or "")
         last_error = str(h.get("last_error") or "")
 
@@ -254,6 +284,14 @@ class ProductionJobManager:
             status = "down"
             emoji, label = "🔴", "Caída"
             message = last_error or "Google rechazó la sesión de Gemini Pro. Actualiza tus cookies."
+        elif rate_limit_until > now and cookies_updated_at < last_err_at:
+            rem_mins = max(1, int((rate_limit_until - now + 59) // 60))
+            status = "expiring"
+            emoji, label = "🟡", "Enfriando"
+            message = (
+                f"Límite temporal de Gemini (Error 1095/1100). Enfriamiento automático (~{rem_mins} min restantes) "
+                "para evitar reiniciar el bloqueo; se reanudará solo."
+            )
         elif consecutive_1155 >= 2:
             status = "expiring"
             emoji, label = "🟡", "Por caducar"
@@ -439,6 +477,8 @@ class ProductionJobManager:
 
             max_passes = 1 + len(self.cooldown_seconds)
             fatal_auth = False
+            rate_limited = False
+            consecutive_rate_limits = 0
             last_error_msg = ""
 
             for pass_num in range(1, max_passes + 1):
@@ -492,6 +532,7 @@ class ProductionJobManager:
                             variation=False,
                         )
                         self.record_gemini_ok()
+                        consecutive_rate_limits = 0
                         meta_after = self.sync_project_fn(project_id)
                         done_now = sum(1 for s in (meta_after.get("scenes") or []) if s.get("image_url"))
                         pct = 5.0 + (done_now / float(max(1, total_scenes))) * 77.0
@@ -508,8 +549,14 @@ class ProductionJobManager:
                             fatal_auth = True
                             break
                         self.record_gemini_error(err_txt, is_fatal=False)
+                        if is_gemini_rate_limit_error(err_txt):
+                            consecutive_rate_limits += 1
+                            hard_limit = "1037" in err_txt or "1060" in err_txt or "usage limit" in err_txt.lower()
+                            if hard_limit or consecutive_rate_limits >= 2:
+                                rate_limited = True
+                                break
 
-                if fatal_auth:
+                if fatal_auth or rate_limited:
                     break
 
                 meta_chk = self.sync_project_fn(project_id)
@@ -524,12 +571,23 @@ class ProductionJobManager:
 
             if missing_final > 0:
                 if fatal_auth:
+                    retry_after_val = 0.0
                     msg = (
                         f"⏸️ Pausado por sesión de Gemini Pro ({done_final}/{total_scenes} imágenes guardadas). "
                         "En cuanto actualices tus cookies arriba, el servidor retomará automáticamente las "
                         f"{missing_final} pendientes y renderizará el video."
                     )
+                elif rate_limited:
+                    with self._lock:
+                        rl_until = float(self._gemini_health.get("rate_limit_until") or 0.0)
+                    retry_after_val = max(time.time() + 600.0, rl_until)
+                    msg = (
+                        f"⏳ Enfriamiento automático por límite temporal de Gemini (Error 1095/1100). "
+                        f"Se conservaron {done_final}/{total_scenes} imágenes y se reanudará automáticamente "
+                        "al liberarse la ventana (o al cambiar de cuenta/cookies arriba)."
+                    )
                 else:
+                    retry_after_val = time.time() + 90.0
                     msg = (
                         f"⏸️ Pausado temporalmente ({done_final}/{total_scenes} imágenes guardadas). "
                         f"El servidor verificará Gemini y reintentará automáticamente las {missing_final} pendientes."
@@ -541,7 +599,7 @@ class ProductionJobManager:
                     progress_pct=round(min(82.0, 5.0 + (done_final / float(max(1, total_scenes))) * 77.0), 1),
                     error=last_error_msg[:300],
                     message=msg,
-                    retry_after=0.0 if fatal_auth else (time.time() + 90.0),
+                    retry_after=retry_after_val,
                 )
                 return
 
@@ -599,12 +657,15 @@ class ProductionJobManager:
         """Verifica si Gemini volvió a estar disponible y reanuda trabajos pausados."""
         now = time.time()
         with self._lock:
+            rl_until = float(self._gemini_health.get("rate_limit_until") or 0.0)
             paused = [
                 dict(j)
                 for j in self._jobs.values()
                 if j.get("status") == "paused_waiting_gemini"
                 and (force_verify or (float(j.get("retry_after") or 0.0) > 0 and now >= float(j.get("retry_after") or 0.0)))
             ]
+        if (not force_verify) and rl_until > now:
+            return []
         ext_paused = False
         try:
             ext_paused = bool(self.has_external_paused_fn and self.has_external_paused_fn())

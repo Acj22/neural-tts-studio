@@ -1204,3 +1204,163 @@ def apply_scene_mood_grade(
     if lut is None:
         return frame_rgb
     return frame_rgb.point(lut)
+
+
+# ==============================================================================
+# 12. CONTROL DE CALIDAD AUTOMÁTICO DEL MP4 FINAL (QUALITY GATE)
+# ==============================================================================
+
+def _parse_ffmpeg_duration_sec(text: str) -> float:
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text or "")
+    if not m:
+        return 0.0
+    return int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))
+
+
+def validate_rendered_mp4_quality(
+    mp4_path: Path,
+    expected_duration_sec: float = 0.0,
+    require_stereo: bool = True,
+) -> dict[str, Any]:
+    """Verifica en <1s la integridad del MP4 final usando imageio_ffmpeg (sin requerir ffprobe):
+    - Existencia y tamaño mínimo (>30 KB).
+    - Stream de video válido (resolución, SAR 1:1) y brillo medio en fotograma central (no negro/corrupto).
+    - Stream de audio presente y estéreo real (cuando require_stereo=True).
+    - Sincronía de duración entre video y pista esperada."""
+    import subprocess
+    import imageio_ffmpeg
+
+    warnings: list[str] = []
+    if not mp4_path or not mp4_path.exists():
+        return {
+            "passed": False,
+            "fatal": True,
+            "warnings": ["El archivo MP4 no existe."],
+            "video_info": {},
+            "audio_channels": 0,
+            "av_sync_diff_sec": 0.0,
+            "center_luma": 0.0,
+        }
+
+    size_bytes = mp4_path.stat().st_size
+    if size_bytes < 30 * 1024:
+        return {
+            "passed": False,
+            "fatal": True,
+            "warnings": [f"El archivo MP4 es demasiado pequeño ({size_bytes} bytes)."],
+            "video_info": {},
+            "audio_channels": 0,
+            "av_sync_diff_sec": 0.0,
+            "center_luma": 0.0,
+        }
+
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    width, height, duration_sec = 0, 0, 0.0
+    sar_ok = True
+    has_video = False
+    has_audio = False
+    audio_channels = 0
+    center_luma = 0.0
+
+    try:
+        probe = subprocess.run(
+            [ffmpeg_exe, "-hide_banner", "-i", str(mp4_path.resolve())],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        info_txt = (probe.stderr or "") + "\n" + (probe.stdout or "")
+        duration_sec = _parse_ffmpeg_duration_sec(info_txt)
+
+        m_vid = re.search(r"Stream\s+#\d+:\d+.*?Video:.*?(\d{3,5})x(\d{3,5})", info_txt)
+        if m_vid:
+            has_video = True
+            width, height = int(m_vid.group(1)), int(m_vid.group(2))
+            m_sar = re.search(r"SAR\s+(\d+:\d+)", info_txt)
+            if m_sar and m_sar.group(1) != "1:1":
+                sar_ok = False
+                warnings.append(f"SAR no cuadrado detectado ({m_sar.group(1)}); esperado 1:1.")
+
+        m_aud = re.search(r"Stream\s+#\d+:\d+.*?Audio:[^\n]*", info_txt)
+        if m_aud:
+            has_audio = True
+            aud_line = m_aud.group(0).lower()
+            if "stereo" in aud_line or "2 channels" in aud_line:
+                audio_channels = 2
+            elif "mono" in aud_line or "1 channels" in aud_line:
+                audio_channels = 1
+            elif "5.1" in aud_line:
+                audio_channels = 6
+            else:
+                audio_channels = 2
+
+        if not has_video:
+            return {
+                "passed": False,
+                "fatal": True,
+                "warnings": ["No se detectó pista de video en el MP4."],
+                "video_info": {},
+                "audio_channels": audio_channels,
+                "av_sync_diff_sec": 0.0,
+                "center_luma": 0.0,
+            }
+        if not has_audio:
+            warnings.append("No se detectó pista de audio en el MP4.")
+        elif require_stereo and audio_channels < 2:
+            warnings.append(f"Audio en {audio_channels} canal(es); se esperaba estéreo (2).")
+
+        # Muestra ultrarrápida del fotograma central para descartar video completamente negro
+        if duration_sec > 0.2:
+            mid_t = max(0.05, duration_sec * 0.5)
+            snap = subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-hide_banner",
+                    "-loglevel", "error",
+                    "-ss", f"{mid_t:.2f}",
+                    "-i", str(mp4_path.resolve()),
+                    "-frames:v", "1",
+                    "-vf", "scale=64:64",
+                    "-f", "rawvideo",
+                    "-pix_fmt", "rgb24",
+                    "-",
+                ],
+                capture_output=True,
+                timeout=12,
+                check=False,
+            )
+            if snap.returncode == 0 and len(snap.stdout) >= 64 * 64 * 3:
+                arr = np.frombuffer(snap.stdout[: 64 * 64 * 3], dtype=np.uint8).astype(np.float32)
+                center_luma = round(float(arr.mean()), 2)
+                if center_luma < 3.0:
+                    warnings.append(f"Fotograma central muy oscuro/negro (luma={center_luma:.1f}).")
+    except Exception as exc:
+        warnings.append(f"No se pudo completar inspección FFmpeg: {exc}")
+
+    av_sync_diff = 0.0
+    if expected_duration_sec > 0.5 and duration_sec > 0.0:
+        av_sync_diff = round(abs(duration_sec - float(expected_duration_sec)), 3)
+        # Permitir cola de pantalla final 16:9 (+6s) sin falso positivo
+        if duration_sec < float(expected_duration_sec) - 0.85:
+            warnings.append(
+                f"Video más corto que la narración ({duration_sec:.2f}s vs {float(expected_duration_sec):.2f}s)."
+            )
+
+    fatal = (not has_video) or (not has_audio)
+    passed = (not fatal) and sar_ok and len([w for w in warnings if "negro" in w.lower() or "corto" in w.lower()]) == 0
+    return {
+        "passed": passed,
+        "fatal": fatal,
+        "warnings": warnings,
+        "video_info": {
+            "width": width,
+            "height": height,
+            "duration_sec": round(duration_sec, 2),
+            "size_mb": round(size_bytes / (1024 * 1024), 2),
+            "sar_ok": sar_ok,
+        },
+        "audio_channels": audio_channels,
+        "av_sync_diff_sec": av_sync_diff,
+        "center_luma": center_luma,
+    }

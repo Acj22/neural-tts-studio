@@ -59,6 +59,60 @@ def _to_mono_float32(data: np.ndarray, expected_len: Optional[int] = None) -> np
     return arr
 
 
+def _apply_dynamic_deesser(
+    samples: np.ndarray,
+    sr: int = 24000,
+    threshold: float = 0.042,
+    max_reduction_db: float = 5.5,
+) -> np.ndarray:
+    """De-Esser dinámico real en banda sibilante (5.4–8.8 kHz): solo atenúa milisegundos
+    donde hay pico real de 's/sh', preservando claridad de consonantes 't/k/ch/f'."""
+    arr = np.asarray(samples, dtype=np.float32)
+    n = len(arr)
+    if n < 256 or sr < 12000:
+        return arr
+
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
+    spec = np.fft.rfft(arr)
+    hi_cut = min(8800.0, float(sr) * 0.46)
+    if hi_cut <= 5600.0:
+        return arr
+    low_e = np.clip((freqs - 4900.0) / 500.0, 0.0, 1.0)
+    hi_e = np.clip((hi_cut + 500.0 - freqs) / 600.0, 0.0, 1.0)
+    sib_mask = (low_e * hi_e).astype(np.float32)
+    sib_band = np.fft.irfft(spec * sib_mask, n=n).astype(np.float32)
+    rest_band = (arr - sib_band).astype(np.float32)
+
+    # Envolvente suavizada de ~12 ms para evitar bombeo o distorsión
+    win = max(16, int(round(sr * 0.012)))
+    env = np.convolve(np.abs(sib_band), np.ones(win, dtype=np.float32) / float(win), mode="same")
+    excess = np.maximum(0.0, env - float(threshold)) / max(1e-4, float(threshold) * 2.5)
+    min_gain = float(10.0 ** (-float(max_reduction_db) / 20.0))
+    gain = np.clip(1.0 - excess * (1.0 - min_gain), min_gain, 1.0).astype(np.float32)
+    return (rest_band + sib_band * gain).astype(np.float32)
+
+
+def _apply_subtle_tube_warmth(
+    samples: np.ndarray,
+    sr: int = 24000,
+    drive: float = 0.14,
+    mix: float = 0.12,
+) -> np.ndarray:
+    """Añade calidez armónica sutil tipo tubo/cinta exclusivamente en graves-medios (105–280 Hz)
+    para dar más cuerpo humano a voces juveniles sin ensuciar la claridad ni introducir aspereza."""
+    arr = np.asarray(samples, dtype=np.float32)
+    n = len(arr)
+    if n < 256:
+        return arr
+
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(max(1, sr)))
+    spec = np.fft.rfft(arr)
+    bp = (np.clip((freqs - 85.0) / 30.0, 0.0, 1.0) * np.clip((330.0 - freqs) / 60.0, 0.0, 1.0)).astype(np.float32)
+    low_mid = np.fft.irfft(spec * bp, n=n).astype(np.float32)
+    sat = np.tanh(low_mid * (1.0 + float(drive) * 4.0)) / max(1e-4, float(np.tanh(1.0 + float(drive) * 4.0)))
+    return (arr + (sat - low_mid) * float(mix)).astype(np.float32)
+
+
 def build_voice_mastering_board(
     profile: str = "podcast_natural",
     voice_id: str = "",
@@ -66,7 +120,7 @@ def build_voice_mastering_board(
     """Construye una cadena única y musical de masterización vocal tipo cabina SM7B.
 
     Perfiles:
-      - 'podcast_natural': calidez de cabina, de-esser suave y micro-ambiente de booth cercano.
+      - 'podcast_natural': calidez de cabina, de-esser dinámico + micro-corte suave y ambiente cercano.
       - 'warm_documentary': más cuerpo en graves medios y ambiente documental ligeramente más cálido.
       - 'clean_studio': cadena seca y limpia sin reverberación de cabina.
     """
@@ -86,8 +140,9 @@ def build_voice_mastering_board(
         low_shelf_db = 2.4 if is_bright else 1.8
         presence_db = 0.5 if is_bright else 0.9
 
-    deess_db = -3.2 if is_bright else -2.6
-    air_shelf_db = -2.0 if is_bright else -1.5
+    # El De-Esser dinámico real hace el trabajo principal; aquí solo un toque estático suave
+    deess_db = -0.9 if is_bright else -0.7
+    air_shelf_db = -1.6 if is_bright else -1.2
 
     chain: list = [
         # 1. Filtro paso alto limpio contra retumbes (<72 Hz) sin adelgazar el pecho
@@ -172,12 +227,19 @@ def master_audio_samples(
 
     orig = _to_mono_float32(samples)
     target_len = len(orig)
+    # Pre-proceso musical: calidez de tubo en graves-medios + De-Esser dinámico real
+    try:
+        orig_warm = _apply_subtle_tube_warmth(orig, sr=sample_rate)
+        orig_clean = _apply_dynamic_deesser(orig_warm, sr=sample_rate)
+    except Exception:
+        orig_clean = orig
+
     board = build_voice_mastering_board(profile=profile, voice_id=voice_id)
     if board is None:
-        return orig
+        return orig_clean
 
     try:
-        data = orig.copy()
+        data = orig_clean.copy()
         max_val = float(np.max(np.abs(data)))
         if max_val > 1.0:
             data = data / max_val
@@ -189,7 +251,7 @@ def master_audio_samples(
         return out.astype(np.float32)
     except Exception as exc:
         logger.warning(f"Fallo en master_audio_samples: {exc}, devolviendo original")
-        return orig
+        return orig_clean
 
 
 # Alias para compatibilidad con pipelines
@@ -227,6 +289,92 @@ def master_final_mix_samples(samples: np.ndarray, sample_rate: int = 24000) -> n
         if peak > 0.96:
             orig = (orig / peak) * 0.95
         return orig
+
+
+def stereoize_background_bed(
+    mono: np.ndarray,
+    sr: int = 24000,
+    width: float = 0.60,
+    delay_ms: float = 11.0,
+) -> np.ndarray:
+    """Convierte una cama musical/ambiental mono en estéreo espacial (N, 2) mono-compatible
+    usando micro-retardo Haas suave y componente Side de banda limitada."""
+    arr = _to_mono_float32(mono)
+    n = len(arr)
+    if n == 0:
+        return np.zeros((0, 2), dtype=np.float32)
+
+    w = float(np.clip(width, 0.0, 1.0))
+    delay_n = max(1, min(n // 4 if n >= 8 else 1, int(round(sr * (float(delay_ms) / 1000.0)))))
+    if n <= delay_n + 4:
+        return np.stack([arr, arr], axis=1).astype(np.float32)
+
+    delayed = np.zeros(n, dtype=np.float32)
+    delayed[delay_n:] = arr[:-delay_n]
+    # Componente Side suavemente diferido para apertura natural sin cancelación en mono
+    side = (arr - delayed) * (0.42 * w)
+    # Quitar graves (<220 Hz) de la señal Side para mantener el sub-grave firme al centro
+    if n >= 256:
+        freqs = np.fft.rfftfreq(n, d=1.0 / float(max(1, sr)))
+        hp = np.clip((freqs - 160.0) / 120.0, 0.0, 1.0).astype(np.float32)
+        side = np.fft.irfft(np.fft.rfft(side) * hp, n=n).astype(np.float32)
+
+    left = arr + side
+    right = arr - side
+    return np.stack([left, right], axis=1).astype(np.float32)
+
+
+def master_final_mix_stereo(
+    stereo_samples: np.ndarray,
+    sample_rate: int = 24000,
+) -> np.ndarray:
+    """Aplica glue/limitación estéreo transparente (N, 2) preservando la separación L/R real."""
+    arr = np.asarray(stereo_samples, dtype=np.float32)
+    if arr.size == 0:
+        return np.zeros((0, 2), dtype=np.float32)
+    if arr.ndim == 1:
+        arr = np.stack([arr, arr], axis=1)
+    elif arr.shape[0] == 2 and arr.shape[1] > 2:
+        arr = arr.T
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    target_n = arr.shape[0]
+
+    board = build_final_mix_mastering_board()
+    if board is None:
+        peak = float(np.max(np.abs(arr)))
+        if peak > 0.96:
+            arr = (arr / peak) * 0.95
+        return arr
+
+    try:
+        data = arr.copy()
+        max_val = float(np.max(np.abs(data)))
+        if max_val > 1.0:
+            data = data / max_val
+        # Pedalboard espera (channels, samples)
+        mastered = np.asarray(board(data.T, sample_rate), dtype=np.float32)
+        if mastered.ndim == 2 and mastered.shape[0] == 2:
+            out = mastered.T
+        elif mastered.ndim == 2 and mastered.shape[1] == 2:
+            out = mastered
+        else:
+            m = _to_mono_float32(mastered, expected_len=target_n)
+            out = np.stack([m, m], axis=1)
+        if out.shape[0] > target_n:
+            out = out[:target_n, :]
+        elif out.shape[0] < target_n:
+            out = np.pad(out, ((0, target_n - out.shape[0]), (0, 0)), mode="constant")
+        out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+        peak = float(np.max(np.abs(out)))
+        if peak > 0.96:
+            out = (out / peak) * 0.95
+        return out
+    except Exception as exc:
+        logger.warning(f"Fallo en master_final_mix_stereo: {exc}, devolviendo original")
+        peak = float(np.max(np.abs(arr)))
+        if peak > 0.96:
+            arr = (arr / peak) * 0.95
+        return arr
 
 
 def generate_studio_room_tone(
