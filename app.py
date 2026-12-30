@@ -4537,6 +4537,10 @@ def _build_publish_kit_dict(meta: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_COVER_THREAD_LOCK = threading.Lock()
+_ACTIVE_AI_COVER_THREADS: dict[str, threading.Thread] = {}
+
+
 def _start_background_ai_cover_if_missing(project_id: str) -> bool:
     """Si aún no existe portada IA con Gemini Pro y hay sesión conectada, la genera automáticamente en segundo plano."""
     proj_dir = PROJECTS_DIR / project_id
@@ -4549,6 +4553,11 @@ def _start_background_ai_cover_if_missing(project_id: str) -> bool:
     psidts = str(video_pipeline.IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
     if not (psid and psidts):
         return False
+
+    with _COVER_THREAD_LOCK:
+        existing_th = _ACTIVE_AI_COVER_THREADS.get(project_id)
+        if existing_th is not None and existing_th.is_alive():
+            return False
 
     def _bg_worker() -> None:
         try:
@@ -4628,9 +4637,78 @@ def _start_background_ai_cover_if_missing(project_id: str) -> bool:
                 meta_file.write_text(json.dumps(fresh, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as exc:
             print(f"Aviso en portada automática en segundo plano ({project_id}): {exc}")
+        finally:
+            with _COVER_THREAD_LOCK:
+                if _ACTIVE_AI_COVER_THREADS.get(project_id) is threading.current_thread():
+                    _ACTIVE_AI_COVER_THREADS.pop(project_id, None)
 
-    threading.Thread(target=_bg_worker, daemon=True).start()
+    th = threading.Thread(target=_bg_worker, daemon=True, name=f"ai-cover-{project_id}")
+    with _COVER_THREAD_LOCK:
+        _ACTIVE_AI_COVER_THREADS[project_id] = th
+    th.start()
     return True
+
+
+def _ensure_16_9_thumbnail_ready_before_upload(project_id: str, timeout_sec: float = 95.0) -> Optional[Path]:
+    """Garantiza que un video 16:9 tenga una miniatura 1280×720 lista ANTES de subir a YouTube:
+    1. Si ya existe miniatura_youtube_1280x720.png o portada_ia_gemini.png en disco, la devuelve al instante.
+    2. Si el hilo de portada IA sigue corriendo (o arranca uno si hay cookies), espera hasta timeout_sec
+       a que se guarde la Portada A (sin bloquear esperando la Variante B).
+    3. Como respaldo garantizado si Gemini no generó la portada IA, crea la miniatura local HD 1280×720."""
+    proj_dir = PROJECTS_DIR / project_id
+    if not proj_dir.exists():
+        return None
+
+    def _find_existing() -> Optional[Path]:
+        for cname in ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png"):
+            cp = proj_dir / cname
+            if cp.exists() and cp.stat().st_size > 1024:
+                return cp
+        return None
+
+    found = _find_existing()
+    if found is not None:
+        return found
+
+    with _COVER_THREAD_LOCK:
+        th = _ACTIVE_AI_COVER_THREADS.get(project_id)
+    if th is None or not th.is_alive():
+        _start_background_ai_cover_if_missing(project_id)
+        with _COVER_THREAD_LOCK:
+            th = _ACTIVE_AI_COVER_THREADS.get(project_id)
+
+    deadline = time.time() + max(0.0, float(timeout_sec))
+    while time.time() < deadline:
+        found = _find_existing()
+        if found is not None:
+            return found
+        with _COVER_THREAD_LOCK:
+            th_live = _ACTIVE_AI_COVER_THREADS.get(project_id)
+        if th_live is None or not th_live.is_alive():
+            break
+        time.sleep(0.5)
+
+    found = _find_existing()
+    if found is not None:
+        return found
+
+    # Respaldo local HD 1280x720 para que un video 16:9 nunca suba sin portada
+    meta_file = proj_dir / "project.json"
+    if meta_file.exists():
+        try:
+            from studio.thumbnail_generator import generate_project_thumbnails
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            res_th = generate_project_thumbnails(proj_dir, meta)
+            with _get_project_meta_lock(project_id):
+                fresh = json.loads(meta_file.read_text(encoding="utf-8"))
+                fresh.setdefault("thumbnail_hook", res_th.get("hook_text") or "")
+                fresh["thumbnail_16_9_url"] = res_th.get("thumbnail_16_9_url") or fresh.get("thumbnail_16_9_url")
+                fresh["cover_9_16_url"] = res_th.get("cover_9_16_url") or fresh.get("cover_9_16_url")
+                meta_file.write_text(json.dumps(fresh, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc_fb:
+            print(f"Aviso en respaldo local de miniatura 16:9 ({project_id}): {exc_fb}")
+
+    return _find_existing()
 
 
 @app.get("/api/project/{project_id}/publish-kit")
@@ -4758,11 +4836,7 @@ def upload_project_to_youtube_endpoint(project_id: str, req: YouTubeUploadReques
 
     thumb_path: Optional[Path] = None
     if req.upload_thumbnail and not is_short:
-        for cname in ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png", "portada_short_1080x1920.png"):
-            cp = proj_dir / cname
-            if cp.exists() and cp.stat().st_size > 1024:
-                thumb_path = cp
-                break
+        thumb_path = _ensure_16_9_thumbnail_ready_before_upload(project_id)
 
     try:
         res = upload_project_video_to_youtube(
@@ -5586,12 +5660,8 @@ def publish_project_all_platforms_endpoint(project_id: str, req: PublishAllPlatf
     )
 
     thumb_path: Optional[Path] = None
-    if req.yt_upload_thumbnail and not is_short:
-        for cname in ("miniatura_youtube_1280x720.png", "portada_ia_gemini.png", "portada_short_1080x1920.png"):
-            cp = proj_dir / cname
-            if cp.exists() and cp.stat().st_size > 1024:
-                thumb_path = cp
-                break
+    if req.youtube and req.yt_upload_thumbnail and not is_short:
+        thumb_path = _ensure_16_9_thumbnail_ready_before_upload(project_id)
 
     def _run_youtube() -> dict[str, Any]:
         res = upload_project_video_to_youtube(

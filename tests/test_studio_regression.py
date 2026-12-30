@@ -1239,6 +1239,80 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
             self.assertEqual(tok_res, "ACC_PAGE_TOKEN")
             self.assertEqual(nm_res, "Historiando")
 
+    def test_ensure_16_9_thumbnail_waits_for_bg_cover_and_fallback(self):
+        import threading
+        import app as app_mod
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            pdir = Path(td) / "projects"
+            # Caso 1: esperar a que un hilo en segundo plano escriba la portada IA 1280x720 antes de subir a YouTube
+            proj1 = pdir / "yt_wait_cover"
+            proj1.mkdir(parents=True)
+            (proj1 / "video_youtube.mp4").write_bytes(b"\x00" * 1024)
+            (proj1 / "project.json").write_text(
+                json.dumps({
+                    "project_id": "yt_wait_cover",
+                    "title": "Video largo 16:9",
+                    "seo_description": "Descripcion larga",
+                    "hashtags": ["#Historia"],
+                    "aspect_ratio": "16:9",
+                    "total_duration_sec": 180.0,
+                    "scenes": [{"index": 1, "text": "Escena uno"}],
+                }),
+                encoding="utf-8",
+            )
+
+            def _delayed_writer():
+                time.sleep(0.25)
+                Image.new("RGB", (1280, 720), (30, 80, 140)).save(proj1 / "miniatura_youtube_1280x720.png")
+
+            bg_t = threading.Thread(target=_delayed_writer, daemon=True)
+            captured_thumb = []
+
+            def fake_yt_upload(**kw):
+                captured_thumb.append(kw.get("thumbnail_path"))
+                return {"video_id": "yt_16_9_ok", "is_short": False, "thumbnail_uploaded": True}
+
+            with (
+                patch.object(app_mod, "PROJECTS_DIR", pdir),
+                patch.object(app_mod, "_ACTIVE_AI_COVER_THREADS", {"yt_wait_cover": bg_t}),
+                patch("studio.youtube_publisher.upload_project_video_to_youtube", side_effect=fake_yt_upload),
+            ):
+                bg_t.start()
+                out = app_mod.publish_project_all_platforms_endpoint(
+                    "yt_wait_cover",
+                    app_mod.PublishAllPlatformsRequest(youtube=True, facebook=False, tiktok=False, yt_upload_thumbnail=True),
+                )
+            self.assertTrue(out["results"]["youtube"]["ok"])
+            self.assertEqual(len(captured_thumb), 1)
+            self.assertIsNotNone(captured_thumb[0])
+            self.assertEqual(captured_thumb[0].name, "miniatura_youtube_1280x720.png")
+
+            # Caso 2: si no hay hilo ni cookies de Gemini, respaldo automático con generate_project_thumbnails
+            proj2 = pdir / "yt_fallback_cover"
+            (proj2 / "images").mkdir(parents=True)
+            Image.new("RGB", (1280, 720), (80, 120, 60)).save(proj2 / "images" / "scene_001.png")
+            (proj2 / "project.json").write_text(
+                json.dumps({
+                    "project_id": "yt_fallback_cover",
+                    "title": "Video largo sin Gemini cover",
+                    "aspect_ratio": "16:9",
+                    "total_duration_sec": 150.0,
+                    "scenes": [{"index": 1, "text": "El secreto de Tenochtitlan en 1521", "image_url": "/sc1.png"}],
+                }),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(app_mod, "PROJECTS_DIR", pdir),
+                patch.object(app_mod, "_ACTIVE_AI_COVER_THREADS", {}),
+                patch.object(app_mod, "_start_background_ai_cover_if_missing", return_value=False),
+            ):
+                fb_path = app_mod._ensure_16_9_thumbnail_ready_before_upload("yt_fallback_cover", timeout_sec=1.0)
+            self.assertIsNotNone(fb_path)
+            self.assertTrue(fb_path.exists())
+            self.assertEqual(fb_path.name, "miniatura_youtube_1280x720.png")
+
 
 if __name__ == "__main__":
     unittest.main()
