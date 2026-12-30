@@ -1086,6 +1086,46 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
             self.assertFalse(qg["fatal"])
             self.assertEqual(qg["audio_channels"], 2)
 
+    def test_sebastian_default_voice_and_dedicated_mastering(self):
+        import app as app_mod
+        from studio.audio_mastering import _apply_plosive_pop_guard, master_audio_samples
+
+        # 1. Sebastián es la primera voz en el catálogo Edge y default en los request models
+        edge_keys = list(app_mod.EDGE_NEURAL_VOICE_CATALOG.keys())
+        self.assertEqual(edge_keys[0], "es-VE-SebastianNeural")
+        proj_req = app_mod.YouTubeProjectRequest(script="Texto de prueba suficientemente largo para validar.")
+        self.assertEqual(proj_req.voice, "es-VE-SebastianNeural")
+        self.assertEqual(proj_req.pitch_hz, 2)
+        prev_req = app_mod.YouTubeVoicePreviewRequest()
+        self.assertEqual(prev_req.voice, "es-VE-SebastianNeural")
+        self.assertEqual(prev_req.pitch_hz, 2)
+
+        # 2. Calibración juvenil sin pitch metálico + variación orgánica real entre hook / body / twist
+        rate_p, pitch_p = app_mod._resolve_natural_edge_params("es-VE-SebastianNeural", 1.0, 2, True)
+        self.assertLessEqual(pitch_p, 0)
+        self.assertGreater(rate_p, 0)
+        _, p_hook, _, _, r_hook = app_mod._compute_scene_dynamic_prosody(1, 5, "Gancho inicial.", 1.0, 2, 0.25, True)
+        _, p_twist, _, _, r_twist = app_mod._compute_scene_dynamic_prosody(3, 5, "Sin embargo todo cambió.", 1.0, 2, 0.25, True)
+        _, p_fact, _, _, r_fact = app_mod._compute_scene_dynamic_prosody(2, 5, "Mide 512 metros de profundidad.", 1.0, 2, 0.25, True)
+        self.assertEqual(r_hook, "hook")
+        self.assertEqual(r_twist, "twist")
+        self.assertEqual(r_fact, "key_fact")
+        self.assertEqual(p_hook, 0)
+        self.assertEqual(p_fact, -1)
+        self.assertEqual(p_twist, -2)
+
+        # 3. Guardia anti-plosivos y cadena dedicada de masterización para Sebastián
+        sr = 24000
+        t = np.linspace(0, 0.5, sr // 2, endpoint=False, dtype=np.float32)
+        sig = (0.28 * np.sin(2 * np.pi * 80 * t) + 0.18 * np.sin(2 * np.pi * 240 * t) + 0.12 * np.sin(2 * np.pi * 6800 * t)).astype(np.float32)
+        guarded = _apply_plosive_pop_guard(sig, sr=sr)
+        self.assertEqual(len(guarded), len(sig))
+        self.assertTrue(np.all(np.isfinite(guarded)))
+        out = master_audio_samples(sig, sr, profile="podcast_natural", voice_id="es-VE-SebastianNeural")
+        self.assertEqual(len(out), len(sig))
+        self.assertTrue(np.all(np.isfinite(out)))
+        self.assertLessEqual(float(np.max(np.abs(out))), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -775,11 +775,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   Tono / Cuerpo de Locutor
                 </label>
                 <select id="ytPitchSelect" class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400">
-                  <option value="-2" selected>🎙️ Locutor Cálido (-2 Hz ★)</option>
+                  <option value="2" selected>⚡ Juvenil / Dinámico (Sebastián ★ · Cadencia Ágil)</option>
+                  <option value="0">🗣️ Tono Natural Estándar (0 Hz)</option>
+                  <option value="-2">🎙️ Locutor Cálido (-2 Hz)</option>
                   <option value="-4">🎬 Documental Profundo (-4 Hz)</option>
                   <option value="-6">🔊 Voz Grave Cine (-6 Hz)</option>
-                  <option value="0">🗣️ Tono Natural Estándar (0 Hz)</option>
-                  <option value="2">⚡ Juvenil / Dinámico (Cadencia Ágil · Sin efecto metálico)</option>
                 </select>
               </div>
             </div>
@@ -1778,6 +1778,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const ytEngEl = document.getElementById("ytEngineSelect");
       const ytVoiceEl = document.getElementById("ytVoiceSelect");
       if (!ytEngEl || !ytVoiceEl) return;
+      const prevVal = ytVoiceEl.value;
       const eng = ytEngEl.value || "edge";
       const list = voicesCatalog[eng] || [];
       ytVoiceEl.innerHTML = "";
@@ -1813,6 +1814,11 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           opt.textContent = v.name;
           ytVoiceEl.appendChild(opt);
         });
+      }
+      if (eng === "edge") {
+        const opts = [...ytVoiceEl.options];
+        if (prevVal && opts.some((o) => o.value === prevVal)) ytVoiceEl.value = prevVal;
+        else if (opts.some((o) => o.value === "es-VE-SebastianNeural")) ytVoiceEl.value = "es-VE-SebastianNeural";
       }
     }
 
@@ -3191,7 +3197,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           speed: parseFloat(document.getElementById("speedSlider").value),
           sentence_pause: parseFloat(document.getElementById("pauseSlider").value),
           noise_scale: parseFloat(document.getElementById("noiseSlider").value),
-          pitch_hz: document.getElementById("ytPitchSelect") ? (parseInt(document.getElementById("ytPitchSelect").value, 10) || 0) : -2,
+          pitch_hz: document.getElementById("ytPitchSelect") ? (parseInt(document.getElementById("ytPitchSelect").value, 10) || 0) : 2,
           studio_mastering: document.getElementById("ytStudioMasteringChk") ? document.getElementById("ytStudioMasteringChk").checked : true,
           voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural",
           scene_mode: document.getElementById("ytSceneMode").value,
@@ -4807,7 +4813,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       return {
         engine: document.getElementById("ytEngineSelect")?.value || "edge",
         voice: document.getElementById("ytVoiceSelect")?.value || "es-VE-SebastianNeural",
-        pitch_hz: parseInt(document.getElementById("ytPitchSelect")?.value || "1", 10),
+        pitch_hz: parseInt(document.getElementById("ytPitchSelect")?.value || "2", 10),
         voice_realism_profile: document.getElementById("ytVoiceRealismSelect")?.value || "podcast_natural",
         custom_style_prompt: document.getElementById("ytCustomStylePrompt")?.value || "",
       };

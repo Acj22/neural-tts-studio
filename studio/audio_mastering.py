@@ -92,6 +92,32 @@ def _apply_dynamic_deesser(
     return (rest_band + sib_band * gain).astype(np.float32)
 
 
+def _apply_plosive_pop_guard(
+    samples: np.ndarray,
+    sr: int = 24000,
+    threshold: float = 0.085,
+    max_reduction_db: float = 4.5,
+) -> np.ndarray:
+    """Atenúa suavemente golpes plosivos sub-graves (<125 Hz en 'p/b/t') sin quitar pecho vocal."""
+    arr = np.asarray(samples, dtype=np.float32)
+    n = len(arr)
+    if n < 256 or sr < 8000:
+        return arr
+
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
+    spec = np.fft.rfft(arr)
+    sub_mask = np.clip((155.0 - freqs) / 45.0, 0.0, 1.0).astype(np.float32)
+    sub_band = np.fft.irfft(spec * sub_mask, n=n).astype(np.float32)
+    rest_band = (arr - sub_band).astype(np.float32)
+
+    win = max(16, int(round(sr * 0.015)))
+    env = np.convolve(np.abs(sub_band), np.ones(win, dtype=np.float32) / float(win), mode="same")
+    excess = np.maximum(0.0, env - float(threshold)) / max(1e-4, float(threshold) * 1.8)
+    min_gain = float(10.0 ** (-float(max_reduction_db) / 20.0))
+    gain = np.clip(1.0 - excess * (1.0 - min_gain), min_gain, 1.0).astype(np.float32)
+    return (rest_band + sub_band * gain).astype(np.float32)
+
+
 def _apply_subtle_tube_warmth(
     samples: np.ndarray,
     sr: int = 24000,
@@ -128,38 +154,73 @@ def build_voice_mastering_board(
         return None
 
     prof = _normalize_profile(profile)
-    is_bright = (voice_id or "").strip() in _BRIGHT_VOICE_IDS
+    vid = (voice_id or "").strip()
+    is_sebastian = vid == "es-VE-SebastianNeural"
+    is_bright = vid in _BRIGHT_VOICE_IDS
 
-    if prof == "warm_documentary":
-        low_shelf_db = 3.2 if is_bright else 2.8
-        presence_db = 0.3 if is_bright else 0.6
-    elif prof == "clean_studio":
-        low_shelf_db = 1.6 if is_bright else 1.2
-        presence_db = 0.5 if is_bright else 0.9
-    else:  # podcast_natural
-        low_shelf_db = 2.4 if is_bright else 1.8
-        presence_db = 0.5 if is_bright else 0.9
-
-    # El De-Esser dinámico real hace el trabajo principal; aquí solo un toque estático suave
-    deess_db = -0.9 if is_bright else -0.7
-    air_shelf_db = -1.6 if is_bright else -1.2
+    if is_sebastian:
+        # Curva dedicada Shure SM7B para Sebastián Juvenil: más pecho, limpia nasalidad y suaviza dureza metálica
+        low_shelf_hz = 128.0
+        low_shelf_db = 3.2 if prof == "warm_documentary" else (2.0 if prof == "clean_studio" else 2.8)
+        mid_cut_hz = 430.0
+        mid_cut_db = -1.9
+        mid_cut_q = 1.5
+        presence_hz = 2350.0
+        presence_db = 0.5 if prof == "warm_documentary" else 0.8
+        deess_db = -0.9
+        air_shelf_db = -1.5
+        comp_thresh = -18.5
+        comp_ratio = 2.15
+        comp_attack = 16.0
+        comp_release = 115.0
+    else:
+        low_shelf_hz = 140.0
+        if prof == "warm_documentary":
+            low_shelf_db = 3.2 if is_bright else 2.8
+            presence_db = 0.3 if is_bright else 0.6
+        elif prof == "clean_studio":
+            low_shelf_db = 1.6 if is_bright else 1.2
+            presence_db = 0.5 if is_bright else 0.9
+        else:  # podcast_natural
+            low_shelf_db = 2.4 if is_bright else 1.8
+            presence_db = 0.5 if is_bright else 0.9
+        mid_cut_hz = 420.0
+        mid_cut_db = -1.6
+        mid_cut_q = 1.4
+        presence_hz = 2750.0
+        deess_db = -0.9 if is_bright else -0.7
+        air_shelf_db = -1.6 if is_bright else -1.2
+        comp_thresh = -19.0
+        comp_ratio = 2.1
+        comp_attack = 18.0
+        comp_release = 125.0
 
     chain: list = [
         # 1. Filtro paso alto limpio contra retumbes (<72 Hz) sin adelgazar el pecho
         pedalboard.HighpassFilter(cutoff_frequency_hz=72.0),
         # 2. Calidez natural de micrófono dinámico broadcast (tipo Shure SM7B)
-        pedalboard.LowShelfFilter(cutoff_frequency_hz=140.0, gain_db=low_shelf_db, q=0.7),
+        pedalboard.LowShelfFilter(cutoff_frequency_hz=low_shelf_hz, gain_db=low_shelf_db, q=0.7),
         # 3. Limpieza de resonancia encajonada / nasal típica de TTS
-        pedalboard.PeakFilter(cutoff_frequency_hz=420.0, gain_db=-1.6, q=1.4),
+        pedalboard.PeakFilter(cutoff_frequency_hz=mid_cut_hz, gain_db=mid_cut_db, q=mid_cut_q),
         # 4. Presencia vocal orgánica sin aspereza ni timbre metálico
-        pedalboard.PeakFilter(cutoff_frequency_hz=2750.0, gain_db=presence_db, q=1.1),
-        # 5. De-esser suave para eliminar sibilancias metálicas
+        pedalboard.PeakFilter(cutoff_frequency_hz=presence_hz, gain_db=presence_db, q=1.1),
+    ]
+    if is_sebastian:
+        # 4b. Suavizar dureza metálica en medios-altos (3.4 kHz) propia de Sebastián Neural
+        chain.append(pedalboard.PeakFilter(cutoff_frequency_hz=3400.0, gain_db=-0.8, q=1.4))
+    chain.extend([
+        # 5. De-esser suave complementario al De-Esser dinámico real
         pedalboard.PeakFilter(cutoff_frequency_hz=6600.0, gain_db=deess_db, q=1.3),
         # 6. Domar fizz sintético del vocoder neuronal en agudos altos
         pedalboard.HighShelfFilter(cutoff_frequency_hz=10200.0, gain_db=air_shelf_db, q=0.7),
-        # 7. Compresor transparente (ataque de 18 ms preserva consonantes naturales)
-        pedalboard.Compressor(threshold_db=-19.0, ratio=2.1, attack_ms=18.0, release_ms=125.0),
-    ]
+        # 7. Compresor transparente (cercanía íntima de cabina podcast)
+        pedalboard.Compressor(
+            threshold_db=comp_thresh,
+            ratio=comp_ratio,
+            attack_ms=comp_attack,
+            release_ms=comp_release,
+        ),
+    ])
 
     # 8. Micro-ambiente de cabina vocal cercana (rompe el audio 100% anecoico/robótico)
     if prof == "podcast_natural":
@@ -227,10 +288,16 @@ def master_audio_samples(
 
     orig = _to_mono_float32(samples)
     target_len = len(orig)
-    # Pre-proceso musical: calidez de tubo en graves-medios + De-Esser dinámico real
+    is_sebastian = (voice_id or "").strip() == "es-VE-SebastianNeural"
+    # Pre-proceso musical: guardia anti-plosivos (Sebastián), calidez de tubo y De-Esser dinámico real
     try:
-        orig_warm = _apply_subtle_tube_warmth(orig, sr=sample_rate)
-        orig_clean = _apply_dynamic_deesser(orig_warm, sr=sample_rate)
+        if is_sebastian:
+            orig_guarded = _apply_plosive_pop_guard(orig, sr=sample_rate)
+            orig_warm = _apply_subtle_tube_warmth(orig_guarded, sr=sample_rate, drive=0.16, mix=0.14)
+            orig_clean = _apply_dynamic_deesser(orig_warm, sr=sample_rate, threshold=0.036, max_reduction_db=6.0)
+        else:
+            orig_warm = _apply_subtle_tube_warmth(orig, sr=sample_rate)
+            orig_clean = _apply_dynamic_deesser(orig_warm, sr=sample_rate)
     except Exception:
         orig_clean = orig
 

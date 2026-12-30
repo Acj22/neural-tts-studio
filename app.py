@@ -247,7 +247,7 @@ def _batch_create_project(item: dict[str, Any], script_res: dict[str, Any]) -> d
         lang=str(vc.get("lang") or "es"),
         speed=float(vc.get("speed") or 1.0),
         sentence_pause=float(vc.get("sentence_pause") or 0.25),
-        pitch_hz=int(vc.get("pitch_hz") if vc.get("pitch_hz") is not None else 1),
+        pitch_hz=int(vc.get("pitch_hz") if vc.get("pitch_hz") is not None else 2),
         studio_mastering=bool(vc.get("studio_mastering", True)),
         voice_realism_profile=str(vc.get("voice_realism_profile") or "podcast_natural"),
         scene_mode=str(rec.get("scene_mode") or ("paragraph" if dur_mode in ("youtube_4_6m", "youtube_8_10m") else "sentence")),
@@ -511,6 +511,12 @@ PIPER_MODELS_CATALOG = {
 # Catálogo de voces Ultra-Naturales gratuitas de Microsoft Edge Neural HD (sin cuenta ni suscripción)
 EDGE_NEURAL_VOICE_CATALOG = {
     # --- MASCULINAS ESPAÑOL & MULTILINGUAL HD ---
+    "es-VE-SebastianNeural": {
+        "name": "🇻🇪 Sebastián Neural HD (Latino · Juvenil Predeterminada ★)",
+        "lang": "es-VE",
+        "gender": "Masculina",
+        "accent": "Latino Juvenil",
+    },
     "es-MX-JorgeNeural": {
         "name": "🇲🇽 Jorge Neural HD (México · Masculina Cálida YouTube ★)",
         "lang": "es-MX",
@@ -552,12 +558,6 @@ EDGE_NEURAL_VOICE_CATALOG = {
         "lang": "es-ES",
         "gender": "Masculina",
         "accent": "España",
-    },
-    "es-VE-SebastianNeural": {
-        "name": "🇻🇪 Sebastián Neural HD (Latino · Masculina Locución Fluida)",
-        "lang": "es-VE",
-        "gender": "Masculina",
-        "accent": "Venezuela / Caribe",
     },
     "es-CL-LorenzoNeural": {
         "name": "🇨🇱 Lorenzo Neural HD (Chile · Masculina Narrador Sereno)",
@@ -908,12 +908,12 @@ class AnalyzeImageRequest(BaseModel):
 class YouTubeProjectRequest(BaseModel):
     script: str = Field(..., min_length=5, max_length=100000, description="Guion completo del video de YouTube")
     engine: str = Field("edge", description="Motor TTS: 'edge' (Ultra-Natural Gratis), 'kokoro' o 'piper'")
-    voice: str = Field("es-MX-JorgeNeural", description="ID de voz")
+    voice: str = Field("es-VE-SebastianNeural", description="ID de voz")
     lang: Optional[str] = Field("es-mx", description="Idioma de fonemización")
     speed: float = Field(1.0, ge=0.5, le=2.0)
     sentence_pause: float = Field(0.25, ge=0.0, le=1.5)
     noise_scale: float = Field(0.667, ge=0.1, le=1.5)
-    pitch_hz: int = Field(1, ge=-15, le=15, description="Ajuste de tono en Hz para voz de locutor (ej. +1Hz o 0Hz)")
+    pitch_hz: int = Field(2, ge=-15, le=15, description="Ajuste de tono en Hz para voz de locutor (ej. +2 modo Juvenil Sebastián)")
     studio_mastering: bool = Field(True, description="Aplicar ecualización cálida de estudio, de-esser y prosodia natural")
     voice_realism_profile: str = Field("podcast_natural", description="Perfil de realismo vocal: 'podcast_natural', 'warm_documentary' o 'clean_studio'")
     scene_mode: str = Field("auto", description="'auto', 'paragraph', o 'sentence'")
@@ -943,24 +943,24 @@ class YouTubeVoicePreviewRequest(BaseModel):
         max_length=1500,
     )
     engine: str = Field("edge")
-    voice: str = Field("es-MX-JorgeNeural")
+    voice: str = Field("es-VE-SebastianNeural")
     lang: Optional[str] = Field("es-mx")
     speed: float = Field(1.0, ge=0.5, le=2.0)
     sentence_pause: float = Field(0.25, ge=0.0, le=1.5)
     noise_scale: float = Field(0.667, ge=0.1, le=1.5)
-    pitch_hz: int = Field(1, ge=-15, le=15)
+    pitch_hz: int = Field(2, ge=-15, le=15)
     studio_mastering: bool = Field(True)
     voice_realism_profile: str = Field("podcast_natural", description="Perfil de realismo vocal: 'podcast_natural', 'warm_documentary' o 'clean_studio'")
 
 
 class UpdateProjectVoiceRequest(BaseModel):
     engine: str = Field("edge")
-    voice: str = Field("es-MX-JorgeNeural")
+    voice: str = Field("es-VE-SebastianNeural")
     lang: Optional[str] = Field("es-mx")
     speed: float = Field(1.0, ge=0.5, le=2.0)
     sentence_pause: float = Field(0.25, ge=0.0, le=1.5)
     noise_scale: float = Field(0.667, ge=0.1, le=1.5)
-    pitch_hz: int = Field(1, ge=-15, le=15)
+    pitch_hz: int = Field(2, ge=-15, le=15)
     studio_mastering: bool = Field(True)
     voice_realism_profile: str = Field("podcast_natural", description="Perfil de realismo vocal: 'podcast_natural', 'warm_documentary' o 'clean_studio'")
 
@@ -1275,6 +1275,13 @@ def enhance_spanish_prosody_for_youtube(text: str, for_local_onnx: bool = False,
             t,
             flags=re.IGNORECASE,
         )
+        # Micro-pausas orgánicas antes de giros narrativos (cero palabras añadidas -> 0 deriva de word_timings)
+        t = re.sub(
+            r"(?<=[a-záéíóúüñ0-9])\s+(?=(?:lo curioso es que|el resultado|justo antes|lo más sorprendente)\b)",
+            ", ",
+            t,
+            flags=re.IGNORECASE,
+        )
         # Separación respiratoria en enumeraciones de tiempos y partes
         t = re.sub(r"\b(Tiempo uno|Tiempo dos|Tiempo tres|Tiempo cuatro):?\s*", r"¡\1!, ", t, flags=re.IGNORECASE)
         t = re.sub(r"\b(Primer tiempo|Segundo tiempo|Tercer tiempo|Cuarto tiempo):?\s*", r"¡\1!, ", t, flags=re.IGNORECASE)
@@ -1481,7 +1488,7 @@ def _synthesize_with_edge_neural(
     text: str,
     voice_id: str,
     speed: float = 1.0,
-    pitch_hz: int = 1,
+    pitch_hz: int = 2,
     volume: str = "+10%",
     return_word_timings: bool = False,
     studio_mastering: bool = True,
@@ -1491,7 +1498,7 @@ def _synthesize_with_edge_neural(
     import inspect
     import edge_tts
 
-    target_voice = voice_id if voice_id in EDGE_NEURAL_VOICE_CATALOG else "es-MX-JorgeNeural"
+    target_voice = voice_id if voice_id in EDGE_NEURAL_VOICE_CATALOG else "es-VE-SebastianNeural"
     rate_pct, pitch_val = _resolve_natural_edge_params(
         voice_id=target_voice,
         speed=speed,
@@ -1576,12 +1583,12 @@ def _synthesize_with_edge_neural(
 def _synthesize_segment_with_word_timings(
     text: str,
     engine: str = "edge",
-    voice_id: str = "es-MX-JorgeNeural",
+    voice_id: str = "es-VE-SebastianNeural",
     lang: Optional[str] = None,
     speed: float = 1.0,
     sentence_pause: float = 0.15,
     noise_scale: float = 0.667,
-    pitch_hz: int = 1,
+    pitch_hz: int = 2,
     studio_mastering: bool = True,
     realism_profile: str = "podcast_natural",
 ) -> tuple[np.ndarray, int, list[dict[str, Any]]]:
@@ -1636,12 +1643,12 @@ def _synthesize_segment_with_word_timings(
 def _synthesize_segment_samples(
     text: str,
     engine: str = "edge",
-    voice_id: str = "es-MX-JorgeNeural",
+    voice_id: str = "es-VE-SebastianNeural",
     lang: Optional[str] = None,
     speed: float = 1.0,
     sentence_pause: float = 0.15,
     noise_scale: float = 0.667,
-    pitch_hz: int = 1,
+    pitch_hz: int = 2,
     studio_mastering: bool = True,
     realism_profile: str = "podcast_natural",
 ) -> tuple[np.ndarray, int]:
@@ -2041,11 +2048,19 @@ def _compute_scene_dynamic_prosody(
         )
     )
     is_penultimate_twist = total_scenes >= 5 and idx == total_scenes - 1
+    # Cuando el usuario usa el modo Juvenil (+2), el pitch efectivo limpio se ancla en 0 Hz;
+    # bajamos dinámicamente entre 0, -1 y -2 Hz para dar naturalidad humana sin saturar el vocoder.
+    is_juv = int(base_pitch_hz) >= 2
+    hook_p = 0 if is_juv else min(15, int(base_pitch_hz) + (1 if int(base_pitch_hz) < 0 else 0))
+    twist_p = -2 if is_juv else max(-15, int(base_pitch_hz) - 1)
+    key_p = -1 if is_juv else int(base_pitch_hz)
+    body_even_p = 0 if is_juv else int(base_pitch_hz)
+    body_odd_p = -1 if is_juv else int(base_pitch_hz)
 
     if idx == 1:
         return (
             min(1.45, round(base_speed * 1.05, 3)),
-            min(15, int(base_pitch_hz) + (1 if int(base_pitch_hz) < 0 else 0)),
+            hook_p,
             0.0,
             max(0.12, min(base_pause, 0.16)),
             "hook",
@@ -2053,7 +2068,7 @@ def _compute_scene_dynamic_prosody(
     if is_twist_cue or is_penultimate_twist:
         return (
             max(0.75, round(base_speed * 0.96, 3)),
-            max(-15, int(base_pitch_hz) - 1),
+            twist_p,
             0.26,
             max(0.20, base_pause),
             "twist",
@@ -2061,7 +2076,7 @@ def _compute_scene_dynamic_prosody(
     if idx == total_scenes:
         return (
             min(1.40, round(base_speed * 1.03, 3)),
-            int(base_pitch_hz),
+            0 if is_juv else int(base_pitch_hz),
             0.0,
             0.12,
             "outro_loop",
@@ -2079,7 +2094,7 @@ def _compute_scene_dynamic_prosody(
     if idx >= 2 and (has_key_metric or has_revelation_cue):
         return (
             max(0.80, min(1.38, round(base_speed * 0.99, 3))),
-            int(base_pitch_hz),
+            key_p,
             0.14,
             max(base_pause, 0.21),
             "key_fact",
@@ -2090,7 +2105,7 @@ def _compute_scene_dynamic_prosody(
     if "?" in raw:
         return (
             min(1.40, round(base_speed * 1.015, 3)),
-            int(base_pitch_hz),
+            0 if is_juv else int(base_pitch_hz),
             0.0,
             max(base_pause, 0.22),
             "body",
@@ -2098,7 +2113,7 @@ def _compute_scene_dynamic_prosody(
     if "!" in raw or re.search(r"\b\d{2,}\b", raw):
         return (
             min(1.40, round(base_speed * 1.02, 3)),
-            int(base_pitch_hz),
+            0 if is_juv else int(base_pitch_hz),
             0.0,
             max(base_pause, 0.20),
             "body",
@@ -2106,7 +2121,7 @@ def _compute_scene_dynamic_prosody(
     if words_n >= 18:
         return (
             max(0.78, round(base_speed * 0.975, 3)),
-            int(base_pitch_hz),
+            body_odd_p,
             0.0,
             max(0.18, base_pause),
             "body",
@@ -2114,7 +2129,7 @@ def _compute_scene_dynamic_prosody(
     if words_n <= 8:
         return (
             min(1.42, round(base_speed * 1.03, 3)),
-            int(base_pitch_hz),
+            body_even_p,
             0.0,
             max(0.15, min(max(0.18, base_pause), 0.19)),
             "body",
@@ -2122,7 +2137,7 @@ def _compute_scene_dynamic_prosody(
     alt_factor = 1.012 if idx % 2 == 0 else 0.988
     return (
         min(1.40, max(0.78, round(base_speed * alt_factor, 3))),
-        int(base_pitch_hz),
+        body_even_p if idx % 2 == 0 else body_odd_p,
         0.0,
         max(0.18, base_pause),
         "body",
@@ -2906,8 +2921,8 @@ def update_single_scene_text_endpoint(project_id: str, scene_index: int, req: Up
         if not target_sc:
             raise HTTPException(status_code=404, detail="Escena no encontrada.")
         engine_used = meta.get("engine") or "edge"
-        voice_used = meta.get("voice") or "es-MX-JorgeNeural"
-        saved_pitch_hz = int(meta.get("pitch_hz", -2))
+        voice_used = meta.get("voice") or "es-VE-SebastianNeural"
+        saved_pitch_hz = int(meta.get("pitch_hz", 2))
         saved_speed = float(meta.get("speed", 1.0))
         saved_pause = float(meta.get("sentence_pause", 0.20))
         saved_mastering = bool(meta.get("studio_mastering", True))
@@ -5891,14 +5906,14 @@ class OmniScriptRequest(BaseModel):
 class OmniRenderRequest(BaseModel):
     title: str
     acts: list[dict[str, Any]]
-    voice: str = "es-MX-JorgeNeural"
+    voice: str = "es-VE-SebastianNeural"
     format: str = "vertical"
 
 class OpuscarToYouTubeRequest(BaseModel):
     title: str
     scenes: list[dict[str, Any]]
     style: str = "cinematic"
-    voice: str = "es-MX-JorgeNeural"
+    voice: str = "es-VE-SebastianNeural"
 
 @app.get("/api/omni/topics")
 def get_omni_topics():
