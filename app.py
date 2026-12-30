@@ -5275,6 +5275,108 @@ def delete_batch_queue_item_endpoint(item_id: str):
     return BATCH_QUEUE.list_state()
 
 
+class BatchRetryFacebookRequest(BaseModel):
+    item_id: Optional[str] = None
+
+
+@app.post("/api/batch-queue/retry-facebook-drafts")
+def retry_batch_facebook_drafts_endpoint(req: BatchRetryFacebookRequest = BatchRetryFacebookRequest()):
+    """Sube como borradores a Facebook Page los videos completados de la cola que aún no tengan FB ✓."""
+    from studio.social_publishers import (
+        build_facebook_reel_copy,
+        get_facebook_status,
+        upload_video_to_facebook,
+    )
+
+    fb_st = get_facebook_status()
+    if not fb_st.get("connected"):
+        raise HTTPException(
+            status_code=400,
+            detail="Facebook Page no está conectado. Guarda tu Page ID y Access Token primero.",
+        )
+
+    items = list((BATCH_QUEUE.list_state() or {}).get("items") or [])
+    uploaded = 0
+    failed = 0
+    skipped = 0
+    details: list[dict[str, Any]] = []
+    token_expired = False
+
+    for it in items:
+        it_id = str(it.get("item_id") or "")
+        if req.item_id and it_id != req.item_id:
+            continue
+        if it.get("status") != "completed":
+            if req.item_id:
+                skipped += 1
+                details.append({"item_id": it_id, "status": "skipped", "reason": "El video aún no está completado."})
+            continue
+        proj_id = str(it.get("project_id") or "").strip()
+        if not proj_id:
+            skipped += 1
+            continue
+        fb_prev = (((it.get("publish_summary") or {}).get("results") or {}).get("facebook") or {})
+        if fb_prev.get("ok"):
+            skipped += 1
+            continue
+
+        proj_dir = PROJECTS_DIR / proj_id
+        mp4_path = proj_dir / "video_youtube.mp4"
+        meta_file = proj_dir / "project.json"
+        if not mp4_path.exists():
+            skipped += 1
+            details.append({"item_id": it_id, "project_id": proj_id, "status": "skipped", "reason": "No existe video_youtube.mp4"})
+            continue
+
+        if token_expired:
+            skipped += 1
+            details.append({"item_id": it_id, "project_id": proj_id, "status": "skipped", "reason": "Detenido por token de Facebook expirado."})
+            continue
+
+        meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+        is_short_item = (meta.get("aspect_ratio") == "9:16") and float(meta.get("total_duration_sec") or 0.0) <= 180.0
+        fb_t, fb_d = build_facebook_reel_copy(
+            title=str(meta.get("title") or it.get("title") or it.get("topic") or "HistorIAndo"),
+            seo_description=str(meta.get("seo_description") or ""),
+            hashtags=list(meta.get("hashtags") or []),
+            pinned_comment=str(meta.get("pinned_comment") or ""),
+            is_reel=is_short_item,
+        )
+        try:
+            fb_data = upload_video_to_facebook(
+                video_path=mp4_path,
+                title=fb_t[:255] or "HistorIAndo",
+                description=fb_d,
+                draft=True,
+            )
+            if meta_file.exists():
+                with _get_project_meta_lock(proj_id):
+                    fresh_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    social = dict(fresh_meta.get("social_uploads") or {})
+                    social["facebook"] = fb_data
+                    fresh_meta["social_uploads"] = social
+                    meta_file.write_text(json.dumps(fresh_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            BATCH_QUEUE.update_item_platform_result(it_id, "facebook", {"ok": True, "skipped": False, "data": fb_data})
+            uploaded += 1
+            details.append({"item_id": it_id, "project_id": proj_id, "title": fb_t, "status": "uploaded", "video_id": fb_data.get("video_id")})
+        except Exception as exc:
+            err_str = str(exc)
+            BATCH_QUEUE.update_item_platform_result(it_id, "facebook", {"ok": False, "skipped": False, "error": err_str})
+            failed += 1
+            details.append({"item_id": it_id, "project_id": proj_id, "title": fb_t, "status": "failed", "error": err_str})
+            if "code': 190" in err_str or '"code": 190' in err_str or "Session has expired" in err_str:
+                token_expired = True
+
+    return {
+        "uploaded": uploaded,
+        "failed": failed,
+        "skipped": skipped,
+        "token_expired": token_expired,
+        "details": details,
+        "state": BATCH_QUEUE.list_state(),
+    }
+
+
 @app.post("/api/batch-queue/clear-done")
 def clear_done_batch_queue_endpoint():
     removed = BATCH_QUEUE.clear_finished()

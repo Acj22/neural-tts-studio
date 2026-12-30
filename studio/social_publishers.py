@@ -175,6 +175,56 @@ def build_facebook_reel_copy(
     return clean_title, clean_desc
 
 
+def _resolve_page_access_token(
+    page_id: str,
+    token: str,
+) -> tuple[str, str, bool]:
+    """Si el usuario pegó un User Access Token (de Graph Explorer), lo convierte automáticamente
+    en el Page Access Token real de `page_id` vía `/{page_id}?fields=id,name,access_token` o `/me/accounts`.
+    Devuelve (resolved_token, page_name, was_converted)."""
+    pid = (page_id or "").strip()
+    tok = (token or "").strip()
+    if not (pid and tok):
+        return tok, "", False
+
+    page_name = ""
+    try:
+        r1 = requests.get(
+            f"{META_GRAPH_BASE}/{pid}",
+            params={"fields": "id,name,access_token", "access_token": tok},
+            timeout=15,
+        )
+        d1 = r1.json() if r1.content else {}
+        if r1.status_code < 400 and "error" not in d1:
+            page_name = str(d1.get("name") or "")
+            p_tok = str(d1.get("access_token") or "").strip()
+            if p_tok and p_tok != tok:
+                return p_tok, page_name, True
+    except Exception:
+        pass
+
+    try:
+        r2 = requests.get(
+            f"{META_GRAPH_BASE}/me/accounts",
+            params={"fields": "id,name,access_token", "access_token": tok},
+            timeout=15,
+        )
+        d2 = r2.json() if r2.content else {}
+        if r2.status_code < 400 and "error" not in d2:
+            for entry in (d2.get("data") or []):
+                if str(entry.get("id") or "").strip() == pid:
+                    p_tok = str(entry.get("access_token") or "").strip()
+                    e_name = str(entry.get("name") or page_name)
+                    if p_tok and p_tok != tok:
+                        return p_tok, e_name, True
+                    page_name = e_name
+                    break
+    except Exception:
+        pass
+
+    return tok, page_name, False
+
+
 def save_facebook_config(
     page_id: str,
     page_access_token: str,
@@ -191,8 +241,12 @@ def save_facebook_config(
     if (app_id or "").strip() and (app_secret or "").strip():
         token, exchanged = exchange_facebook_long_lived_page_token(pid, token, app_id, app_secret)
 
-    page_name = ""
+    resolved_name = ""
     if verify:
+        token, resolved_name, _was_conv = _resolve_page_access_token(pid, token)
+
+    page_name = resolved_name
+    if verify and not page_name:
         resp = requests.get(
             f"{META_GRAPH_BASE}/{pid}",
             params={"fields": "id,name", "access_token": token},
@@ -295,6 +349,26 @@ def upload_video_to_facebook(
             timeout=30,
         )
         start_data = start_resp.json() if start_resp.content else {}
+        err_obj = start_data.get("error") if isinstance(start_data, dict) else None
+        if isinstance(err_obj, dict) and err_obj.get("code") == 200:
+            # Si facebook_config.json tenía un User Token en vez de Page Access Token, resolverlo y reintentar 1 vez
+            page_tok, p_name, converted = _resolve_page_access_token(page_id, token)
+            if converted and page_tok:
+                token = page_tok
+                cfg["page_access_token"] = page_tok
+                if p_name:
+                    cfg["page_name"] = p_name
+                cfg["saved_at"] = time.time()
+                try:
+                    FB_CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+                except Exception:
+                    pass
+                start_resp = requests.post(
+                    f"{META_GRAPH_BASE}/{page_id}/video_reels",
+                    data={"upload_phase": "start", "access_token": token},
+                    timeout=30,
+                )
+                start_data = start_resp.json() if start_resp.content else {}
         if start_resp.status_code >= 400 or "error" in start_data:
             raise RuntimeError(f"Error iniciando Reel en Facebook: {start_data.get('error') or start_resp.text}")
         video_id = str(start_data.get("video_id") or "")

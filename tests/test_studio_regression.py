@@ -1126,6 +1126,119 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(out)))
         self.assertLessEqual(float(np.max(np.abs(out))), 1.0)
 
+    def test_batch_retry_facebook_drafts_endpoint(self):
+        import app as app_mod
+        from studio.batch_queue import BatchQueueManager
+
+        with tempfile.TemporaryDirectory() as td:
+            pdir = Path(td) / "projects"
+            p1 = pdir / "proj_done_ok"
+            p2 = pdir / "proj_need_fb"
+            for p in (p1, p2):
+                p.mkdir(parents=True)
+                (p / "video_youtube.mp4").write_bytes(b"\x00" * 1024)
+                (p / "project.json").write_text(
+                    json.dumps({
+                        "project_id": p.name,
+                        "title": f"Titulo {p.name}",
+                        "seo_description": "Desc #Shorts",
+                        "hashtags": ["#Mexico", "#Shorts"],
+                        "pinned_comment": "¿Qué opinas?",
+                        "aspect_ratio": "9:16",
+                        "total_duration_sec": 42.0,
+                    }),
+                    encoding="utf-8",
+                )
+            bq = BatchQueueManager(queue_file=Path(td) / "bq.json")
+            added = bq.add_items([
+                {"topic": "Tema ya en FB", "category": "datos_mexico", "duration_mode": "shorts_58s"},
+                {"topic": "Tema faltante en FB", "category": "curiosidades", "duration_mode": "shorts_58s"},
+            ])
+            id_ok, id_miss = added[0]["item_id"], added[1]["item_id"]
+            with bq._lock:
+                bq._items[0]["status"] = "completed"
+                bq._items[0]["project_id"] = "proj_done_ok"
+                bq._items[0]["publish_summary"] = {
+                    "summary": {"succeeded": 2, "failed": 0, "skipped": 0},
+                    "results": {
+                        "youtube": {"ok": True, "skipped": False, "data": {"video_id": "y1"}},
+                        "facebook": {"ok": True, "skipped": False, "data": {"video_id": "fb_old"}},
+                    },
+                }
+                bq._items[1]["status"] = "completed"
+                bq._items[1]["project_id"] = "proj_need_fb"
+                bq._items[1]["publish_summary"] = {
+                    "summary": {"succeeded": 1, "failed": 1, "skipped": 0},
+                    "results": {
+                        "youtube": {"ok": True, "skipped": False, "data": {"video_id": "y2"}},
+                        "facebook": {"ok": False, "skipped": False, "error": "expired"},
+                    },
+                }
+                bq._save()
+
+            uploaded_paths = []
+            def fake_fb_upload(video_path, title, description, draft=False, **kw):
+                uploaded_paths.append((video_path.parent.name, draft, title, description))
+                return {"video_id": "fb_new_999", "is_reel": True, "is_draft": True, "format_label": "Borrador Reel"}
+
+            with (
+                patch.object(app_mod, "PROJECTS_DIR", pdir),
+                patch.object(app_mod, "BATCH_QUEUE", bq),
+                patch("studio.social_publishers.get_facebook_status", return_value={"connected": True, "page_id": "123"}),
+                patch("studio.social_publishers.upload_video_to_facebook", side_effect=fake_fb_upload),
+            ):
+                res = app_mod.retry_batch_facebook_drafts_endpoint(app_mod.BatchRetryFacebookRequest())
+
+            self.assertEqual(res["uploaded"], 1)
+            self.assertEqual(res["failed"], 0)
+            self.assertEqual(res["skipped"], 1)
+            self.assertEqual(len(uploaded_paths), 1)
+            self.assertEqual(uploaded_paths[0][0], "proj_need_fb")
+            self.assertTrue(uploaded_paths[0][1])
+            self.assertNotIn("#short", uploaded_paths[0][3].lower())
+
+            updated_items = {it["item_id"]: it for it in res["state"]["items"]}
+            self.assertTrue(updated_items[id_miss]["publish_summary"]["results"]["facebook"]["ok"])
+            self.assertIn("YT ✓ · FB ✓", updated_items[id_miss]["message"])
+            self.assertEqual(updated_items[id_ok]["publish_summary"]["results"]["facebook"]["data"]["video_id"], "fb_old")
+
+            # Verificar que project.json también registró la subida a Facebook
+            saved_meta = json.loads((p2 / "project.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved_meta["social_uploads"]["facebook"]["video_id"], "fb_new_999")
+
+    def test_facebook_user_token_auto_resolved_to_page_token(self):
+        import studio.social_publishers as sp
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_file = Path(td) / "fb_cfg.json"
+            r_page = MagicMock(
+                status_code=200,
+                content=b"{}",
+                json=lambda: {"id": "1493085673882620", "name": "Historiando", "access_token": "REAL_PAGE_TOKEN"},
+            )
+            with (
+                patch.object(sp, "FB_CONFIG_FILE", cfg_file),
+                patch("studio.social_publishers.requests.get", return_value=r_page),
+            ):
+                st = sp.save_facebook_config("1493085673882620", "USER_TOKEN_ONLY", verify=True)
+            self.assertTrue(st["connected"])
+            saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(saved["page_access_token"], "REAL_PAGE_TOKEN")
+            self.assertEqual(saved["page_name"], "Historiando")
+
+            # Fallback a /me/accounts si /{page_id} no devuelve access_token
+            r_no_tok = MagicMock(status_code=200, content=b"{}", json=lambda: {"id": "1493085673882620", "name": "Historiando"})
+            r_acc = MagicMock(
+                status_code=200,
+                content=b"{}",
+                json=lambda: {"data": [{"id": "1493085673882620", "name": "Historiando", "access_token": "ACC_PAGE_TOKEN"}]},
+            )
+            with patch("studio.social_publishers.requests.get", side_effect=[r_no_tok, r_acc]):
+                tok_res, nm_res, conv = sp._resolve_page_access_token("1493085673882620", "USER_TOKEN_ONLY")
+            self.assertTrue(conv)
+            self.assertEqual(tok_res, "ACC_PAGE_TOKEN")
+            self.assertEqual(nm_res, "Historiando")
+
 
 if __name__ == "__main__":
     unittest.main()

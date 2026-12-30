@@ -214,6 +214,47 @@ class BatchQueueManager:
         self.start()
         return True
 
+    def update_item_platform_result(
+        self,
+        item_id: str,
+        platform: str,
+        entry: dict[str, Any],
+    ) -> Optional[dict[str, Any]]:
+        """Actualiza el resultado de una plataforma dentro de publish_summary y reconstruye el mensaje de estado."""
+        with self._lock:
+            target: Optional[dict[str, Any]] = None
+            for it in self._items:
+                if it.get("item_id") == item_id:
+                    target = it
+                    break
+            if target is None:
+                return None
+
+            pub_sum = dict(target.get("publish_summary") or {})
+            res_map = dict(pub_sum.get("results") or {})
+            res_map[platform] = dict(entry)
+            succeeded = sum(1 for r in res_map.values() if isinstance(r, dict) and r.get("ok"))
+            failed = sum(1 for r in res_map.values() if isinstance(r, dict) and (not r.get("ok")) and (not r.get("skipped")))
+            skipped = sum(1 for r in res_map.values() if isinstance(r, dict) and r.get("skipped"))
+            pub_sum["results"] = res_map
+            pub_sum["summary"] = {"succeeded": succeeded, "failed": failed, "skipped": skipped}
+            target["publish_summary"] = pub_sum
+
+            lbls: list[str] = []
+            for p_key, p_tag in (("youtube", "YT"), ("facebook", "FB"), ("tiktok", "TT")):
+                p_obj = res_map.get(p_key) or {}
+                if p_obj.get("ok"):
+                    lbls.append(f"{p_tag} ✓")
+                elif not p_obj.get("skipped") and p_obj.get("error"):
+                    lbls.append(f"{p_tag} ✗")
+            is_sched = target.get("publish_mode") == "schedule_daily" and bool(target.get("scheduled_publish_at"))
+            prefix_done = "Programado" if is_sched else "Borradores"
+            tail = " · ".join(lbls) if lbls else "Sin plataformas conectadas"
+            target["message"] = f"✅ ¡Video listo! {prefix_done}: {tail}"
+            target["updated_at"] = time.time()
+            self._save()
+            return dict(target)
+
     def _update_item(self, item_id: str, **fields: Any) -> None:
         with self._lock:
             for it in self._items:

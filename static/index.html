@@ -715,6 +715,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <button type="button" onclick="addBatchQueueTopics()" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition">➕ Agregar</button>
                   <button type="button" id="btnBatchStart" onclick="startBatchQueue()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">▶ Iniciar Cola</button>
                   <button type="button" id="btnBatchStop" onclick="stopBatchQueue()" class="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-white text-xs font-bold transition">⏹ Pausar</button>
+                  <button type="button" id="btnBatchRetryFb" onclick="retryBatchFacebookDrafts()" class="px-2.5 py-1.5 rounded-lg bg-blue-600/85 hover:bg-blue-500 text-white text-xs font-bold transition">📘 Subir Faltantes a FB (Borrador)</button>
                   <button type="button" onclick="clearDoneBatchQueue()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-xs transition">🧹 Limpiar</button>
                 </div>
                 <div id="ytBatchQueueList" class="space-y-1.5 max-h-56 overflow-y-auto"></div>
@@ -4785,20 +4786,38 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
               : "px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold";
           }
         }
+        const itemsList = st.items || [];
+        const missingFbCount = itemsList.filter((it) => it.status === "completed" && it.project_id && !(it.publish_summary && it.publish_summary.results && it.publish_summary.results.facebook && it.publish_summary.results.facebook.ok)).length;
+        const retryFbBtn = document.getElementById("btnBatchRetryFb");
+        if (retryFbBtn && !retryFbBtn.dataset.busy) {
+          if (missingFbCount > 0) {
+            retryFbBtn.disabled = false;
+            retryFbBtn.textContent = `📘 Subir ${missingFbCount} a FB (Borrador)`;
+            retryFbBtn.className = "px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow transition";
+          } else {
+            retryFbBtn.disabled = true;
+            retryFbBtn.textContent = "📘 FB al día ✓";
+            retryFbBtn.className = "px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 text-xs font-semibold cursor-not-allowed";
+          }
+        }
         const statusIcon = { pending: "⏳", scripting: "✍️", creating_project: "🎙️", producing: "🎨", publishing: "📤", paused_waiting_gemini: "⏸️", completed: "✅", failed: "❌", cancelled: "🚫" };
-        listEl.innerHTML = (st.items || []).map((it) => `
+        listEl.innerHTML = itemsList.map((it) => {
+          const fbMissing = it.status === "completed" && it.project_id && !(it.publish_summary && it.publish_summary.results && it.publish_summary.results.facebook && it.publish_summary.results.facebook.ok);
+          return `
           <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/80 border ${it.status === "paused_waiting_gemini" ? "border-amber-500/50" : "border-slate-800"} text-[11px]">
             <div class="min-w-0 flex-1">
               <div class="font-semibold text-white truncate">${statusIcon[it.status] || "•"} ${it.title || it.topic}</div>
               <div class="text-[10px] text-slate-400 truncate">${["shorts", "shorts_58s"].includes(it.duration_mode) ? (it.duration_mode === "shorts_58s" ? "Short ≤58s 9:16" : "Short 9:16") : "Video 16:9"} · ${it.message || it.status}</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
+              ${fbMissing ? `<button type="button" onclick="retryBatchFacebookDrafts('${it.item_id}', this)" class="px-2 py-0.5 rounded bg-blue-600/85 hover:bg-blue-500 text-white text-[10px] font-bold" title="Subir este video como borrador a Facebook">📘 FB</button>` : ""}
               ${it.tiktok_caption ? `<button type="button" onclick="copyTextQuick(this, ${JSON.stringify(it.tiktok_caption).replace(/"/g, '&quot;')})" class="px-2 py-0.5 rounded bg-fuchsia-600/70 hover:bg-fuchsia-500 text-white text-[10px] font-bold">📋 TT</button>` : ""}
               ${it.project_id ? `<button type="button" onclick="loadProjectById('${it.project_id}')" class="px-2 py-0.5 rounded bg-indigo-500/30 hover:bg-indigo-500/50 text-indigo-100 text-[10px]">Abrir</button>` : ""}
               ${["pending", "completed", "failed", "cancelled", "paused_waiting_gemini"].includes(it.status) ? `<button type="button" onclick="deleteBatchQueueItem('${it.item_id}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600/60 text-slate-300 text-[10px]">✕</button>` : ""}
             </div>
           </div>
-        `).join("") || `<div class="text-[11px] text-slate-500 italic">No hay temas en la cola todavía.</div>`;
+        `;
+        }).join("") || `<div class="text-[11px] text-slate-500 italic">No hay temas en la cola todavía.</div>`;
         const shouldPoll = st.running || Number(c.paused || 0) > 0;
         if (shouldPoll && !_batchPollTimer) {
           _batchPollTimer = setInterval(loadBatchQueue, 4000);
@@ -4907,6 +4926,33 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
     async function stopBatchQueue() { await fetch("/api/batch-queue/stop", { method: "POST" }); loadBatchQueue(); }
     async function deleteBatchQueueItem(id) { await fetch(`/api/batch-queue/${encodeURIComponent(id)}`, { method: "DELETE" }); loadBatchQueue(); }
     async function clearDoneBatchQueue() { await fetch("/api/batch-queue/clear-done", { method: "POST" }); loadBatchQueue(); }
+    async function retryBatchFacebookDrafts(itemId = null, rowBtn = null) {
+      const mainBtn = document.getElementById("btnBatchRetryFb");
+      const targetBtn = rowBtn || mainBtn;
+      const prevTxt = targetBtn ? targetBtn.textContent : "";
+      if (mainBtn) mainBtn.dataset.busy = "1";
+      if (targetBtn) { targetBtn.disabled = true; targetBtn.textContent = "⏳ Subiendo a FB..."; }
+      try {
+        const res = await fetch("/api/batch-queue/retry-facebook-drafts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(itemId ? { item_id: itemId } : {}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert("Error subiendo borradores a Facebook: " + parseErrorDetail(data, res.status));
+          return;
+        }
+        const msg = `✅ ${data.uploaded || 0} borrador(es) subido(s) a Facebook` + (data.failed ? ` · ❌ ${data.failed} fallido(s)` : "") + (data.token_expired ? "\n\nEl token de Facebook caducó; actualízalo para continuar." : "");
+        alert(msg);
+      } catch (err) {
+        alert("Error de red subiendo a Facebook: " + err.message);
+      } finally {
+        if (mainBtn) delete mainBtn.dataset.busy;
+        if (targetBtn) { targetBtn.disabled = false; targetBtn.textContent = prevTxt; }
+        loadBatchQueue();
+      }
+    }
 
     // ---- Punto 5: Facebook Page & TikTok ----
     async function loadSocialStatuses() {
