@@ -678,11 +678,22 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                       </button>
                     </div>
                   </div>
-                  <label class="flex items-center gap-2 text-[11px] text-emerald-200/95 cursor-pointer">
-                    <input id="ytBatchAutoDraftsChk" type="checkbox" checked class="accent-emerald-400 rounded" />
-                    <span>📤 Auto-subir borradores al terminar cada video (<strong>YouTube Privado</strong> + <strong>Facebook Borrador</strong>; omite TikTok)</span>
-                  </label>
-                  <p class="text-[10px] text-slate-400">Mezcla temas nuevos de Datos de México, Historia de México, Cuerpo Humano y Curiosidades. Si caducan tus cookies de Gemini, la cola se pausa sola y continúa en cuanto las actualices.</p>
+                  <div class="flex flex-wrap items-center gap-3">
+                    <label class="flex items-center gap-2 text-[11px] text-emerald-200/95 cursor-pointer">
+                      <input id="ytBatchAutoDraftsChk" type="checkbox" checked class="accent-emerald-400 rounded" />
+                      <span>📤 Auto-subir al terminar cada video</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 text-[11px] text-fuchsia-200/95 cursor-pointer">
+                      <input id="ytBatchAutoTikTokChk" type="checkbox" checked class="accent-fuchsia-400 rounded" />
+                      <span>🎵 Incluir TikTok Inbox</span>
+                    </label>
+                    <select id="ytBatchPublishModeSelect" onchange="document.getElementById('ytBatchScheduleTimeInput')?.classList.toggle('hidden', this.value !== 'schedule_daily')" class="rounded-lg bg-slate-900 border border-slate-700 px-2 py-1 text-[11px] text-slate-100">
+                      <option value="drafts" selected>📝 Guardar como Borradores (YT Privado + FB Draft)</option>
+                      <option value="schedule_daily">📅 Programar 1 video/día automático</option>
+                    </select>
+                    <input id="ytBatchScheduleTimeInput" type="time" value="18:00" class="hidden rounded-lg bg-slate-900 border border-amber-500/40 px-2 py-1 text-[11px] text-amber-200" title="Hora diaria de publicación" />
+                  </div>
+                  <p class="text-[10px] text-slate-400">Mezcla temas nuevos de las 4 categorías con renovación automática de cookies de Gemini (keep-alive + auto-recaptura silenciosa).</p>
                 </div>
 
                 <p class="text-[11px] text-slate-400">O escribe temas manuales (1 por línea). El servidor redacta guiones, genera imágenes con Gemini Pro y renderiza uno tras otro aunque cierres el navegador.</p>
@@ -1640,6 +1651,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
                   <div class="flex flex-col gap-2">
                     <a id="ytCoverAIRawLink" href="#" download="portada_ia_gemini.png" class="hidden px-3 py-2 rounded-lg bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white font-bold text-center hover:brightness-110 transition">
                       ⬇ Portada Original IA (HD)
+                    </a>
+                    <a id="ytCoverVariantBLink" href="#" download="portada_B.png" class="hidden px-3 py-2 rounded-lg bg-sky-600/35 border border-sky-400/50 text-sky-100 font-bold text-center hover:bg-sky-600/50 transition">
+                      🅰️/🅱️ Portada Variante B (Test A/B 16:9)
                     </a>
                     <a id="ytThumb16x9Link" href="#" download="miniatura_youtube_1280x720.png" class="px-3 py-2 rounded-lg bg-amber-500 text-slate-950 font-bold text-center hover:bg-amber-400 transition">
                       ⬇ Miniatura YouTube (1280×720)
@@ -3337,6 +3351,15 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
               aiRawLink.classList.add("hidden");
             }
           }
+          const varBLink = document.getElementById("ytCoverVariantBLink");
+          if (varBLink) {
+            if (currentProject.download_cover_b_url || currentProject.ai_cover_variant_b_url) {
+              varBLink.href = currentProject.download_cover_b_url || currentProject.ai_cover_variant_b_url;
+              varBLink.classList.remove("hidden");
+            } else {
+              varBLink.classList.add("hidden");
+            }
+          }
           if (hookBadge) {
             if (currentProject.thumbnail_hook) {
               hookBadge.textContent = `🏷️ Titular en portada: ${currentProject.thumbnail_hook}`;
@@ -4760,6 +4783,7 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
               <div class="text-[10px] text-slate-400 truncate">${["shorts", "shorts_58s"].includes(it.duration_mode) ? (it.duration_mode === "shorts_58s" ? "Short ≤58s 9:16" : "Short 9:16") : "Video 16:9"} · ${it.message || it.status}</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
+              ${it.tiktok_caption ? `<button type="button" onclick="copyTextQuick(this, ${JSON.stringify(it.tiktok_caption).replace(/"/g, '&quot;')})" class="px-2 py-0.5 rounded bg-fuchsia-600/70 hover:bg-fuchsia-500 text-white text-[10px] font-bold">📋 TT</button>` : ""}
               ${it.project_id ? `<button type="button" onclick="loadProjectById('${it.project_id}')" class="px-2 py-0.5 rounded bg-indigo-500/30 hover:bg-indigo-500/50 text-indigo-100 text-[10px]">Abrir</button>` : ""}
               ${["pending", "completed", "failed", "cancelled", "paused_waiting_gemini"].includes(it.status) ? `<button type="button" onclick="deleteBatchQueueItem('${it.item_id}')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600/60 text-slate-300 text-[10px]">✕</button>` : ""}
             </div>
@@ -4785,11 +4809,26 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       };
     }
 
+    async function copyTextQuick(btnEl, txt) {
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        if (btnEl) {
+          const orig = btnEl.textContent;
+          btnEl.textContent = "✓";
+          setTimeout(() => { btnEl.textContent = orig; }, 1400);
+        }
+      } catch (e) { prompt("Copia:", txt); }
+    }
+
     async function startAutoDiverseBatchQueue() {
       const btn = document.getElementById("btnBatchAutoStart");
       const count = parseInt(document.getElementById("ytBatchAutoCountSelect")?.value || "5", 10);
       const duration_mode = document.getElementById("ytBatchDurationSelect")?.value || "shorts_58s";
       const auto_publish_drafts = document.getElementById("ytBatchAutoDraftsChk")?.checked ?? true;
+      const include_tiktok_inbox = document.getElementById("ytBatchAutoTikTokChk")?.checked ?? true;
+      const publish_mode = document.getElementById("ytBatchPublishModeSelect")?.value || "drafts";
+      const schedule_time = document.getElementById("ytBatchScheduleTimeInput")?.value || "18:00";
       if (btn) { btn.disabled = true; btn.textContent = "⏳ Generando temas variados..."; }
       try {
         const res = await fetch("/api/batch-queue/add-auto", {
@@ -4801,7 +4840,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
             duration_mode,
             auto_produce: true,
             auto_publish_drafts,
-            include_tiktok_inbox: false,
+            include_tiktok_inbox,
+            publish_mode,
+            schedule_time,
+            tz_offset_minutes: new Date().getTimezoneOffset(),
             auto_start: true,
             voice_config: _collectBatchVoiceConfig(),
             render_options: _collectCurrentRenderOptions(),
@@ -4826,6 +4868,9 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
       const category = document.getElementById("ytBatchCategorySelect")?.value || "datos_mexico";
       const duration_mode = document.getElementById("ytBatchDurationSelect")?.value || "shorts_58s";
       const auto_publish_drafts = document.getElementById("ytBatchAutoDraftsChk")?.checked ?? true;
+      const include_tiktok_inbox = document.getElementById("ytBatchAutoTikTokChk")?.checked ?? true;
+      const publish_mode = document.getElementById("ytBatchPublishModeSelect")?.value || "drafts";
+      const schedule_time = document.getElementById("ytBatchScheduleTimeInput")?.value || "18:00";
       const res = await fetch("/api/batch-queue/add", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4835,7 +4880,10 @@ Los científicos creen que explorar estos abismos podría revelarnos cómo surgi
           duration_mode,
           auto_produce: true,
           auto_publish_drafts,
-          include_tiktok_inbox: false,
+          include_tiktok_inbox,
+          publish_mode,
+          schedule_time,
+          tz_offset_minutes: new Date().getTimezoneOffset(),
           voice_config: _collectBatchVoiceConfig(),
           render_options: _collectCurrentRenderOptions()
         })

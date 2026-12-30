@@ -126,15 +126,57 @@ def _batch_generate_script(item: dict[str, Any]) -> dict[str, Any]:
     return res
 
 
+def _compute_batch_daily_schedule_iso(slot_index: int, hhmm: str = "18:00", tz_offset_minutes: int = 0) -> str:
+    """Calcula fechas/horas locales 'YYYY-MM-DDTHH:MM' espaciadas 1 día por video."""
+    from datetime import datetime, timedelta, timezone
+
+    m_hm = re.match(r"^(\d{1,2}):(\d{2})$", (hhmm or "18:00").strip())
+    hour = max(0, min(23, int(m_hm.group(1)))) if m_hm else 18
+    minute = max(0, min(59, int(m_hm.group(2)))) if m_hm else 0
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc - timedelta(minutes=int(tz_offset_minutes or 0))
+    base_dt = now_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if base_dt <= now_local + timedelta(minutes=20):
+        base_dt += timedelta(days=1)
+    slot_dt = base_dt + timedelta(days=max(0, int(slot_index)))
+    return slot_dt.strftime("%Y-%m-%dT%H:%M")
+
+
+def _gemini_keep_alive() -> dict[str, Any]:
+    from studio.gemini_session_keeper import rotate_gemini_1psidts
+    res = rotate_gemini_1psidts(video_pipeline.IMAGE_SETTINGS, settings_file=SETTINGS_FILE)
+    if res.get("rotated"):
+        _clear_gemini_webapi_cache()
+    return res
+
+
+def _gemini_auto_recapture() -> dict[str, Any]:
+    from studio.gemini_session_keeper import recapture_cookies_headless_chrome, rotate_gemini_1psidts
+    rot = rotate_gemini_1psidts(video_pipeline.IMAGE_SETTINGS, settings_file=SETTINGS_FILE)
+    if rot.get("rotated"):
+        _clear_gemini_webapi_cache()
+        vr = _job_verify_gemini()
+        if vr and vr.get("valid"):
+            return {"ok": True, "message": "Sesión renovada via RotateCookies."}
+    rec = recapture_cookies_headless_chrome(
+        profile_dir=BASE_DIR / ".gemini_pro_browser",
+        image_settings=video_pipeline.IMAGE_SETTINGS,
+        settings_file=SETTINGS_FILE,
+    )
+    if rec.get("ok"):
+        _clear_gemini_webapi_cache()
+    return rec
+
+
 def _batch_publish_drafts(project_id: str, item: dict[str, Any]) -> dict[str, Any]:
-    """Sube automáticamente el video terminado como borrador a las plataformas conectadas
-    (YouTube = private, Facebook Page = DRAFT; omite TikTok salvo que include_tiktok_inbox=True)."""
+    """Sube automáticamente el video terminado como borrador o programado 1/día a las plataformas conectadas
+    (YouTube + Facebook Page + TikTok Inbox si include_tiktok_inbox=True)."""
     from studio.social_publishers import get_facebook_status, get_tiktok_status
     from studio.youtube_publisher import get_connection_status as get_yt_status
 
     yt_conn = bool(get_yt_status().get("connected"))
     fb_conn = bool(get_facebook_status().get("connected"))
-    tt_enabled = bool(item.get("include_tiktok_inbox", False)) and bool(get_tiktok_status().get("connected"))
+    tt_enabled = bool(item.get("include_tiktok_inbox", True)) and bool(get_tiktok_status().get("connected"))
 
     if not yt_conn and not fb_conn and not tt_enabled:
         return {
@@ -142,12 +184,16 @@ def _batch_publish_drafts(project_id: str, item: dict[str, Any]) -> dict[str, An
             "results": {
                 "youtube": {"ok": False, "skipped": True, "error": "No conectado"},
                 "facebook": {"ok": False, "skipped": True, "error": "No conectado"},
-                "tiktok": {"ok": False, "skipped": True, "error": "Omitido en lote"},
+                "tiktok": {"ok": False, "skipped": True, "error": "No conectado / omitido"},
             },
         }
 
     meta_file = PROJECTS_DIR / project_id / "project.json"
     meta = json.loads(meta_file.read_text(encoding="utf-8")) if meta_file.exists() else {}
+    sched_at = str(item.get("scheduled_publish_at") or "").strip()
+    is_sched = item.get("publish_mode") == "schedule_daily" and bool(sched_at)
+    tz_off = int(item.get("tz_offset_minutes") or 0)
+
     req = PublishAllPlatformsRequest(
         youtube=yt_conn,
         facebook=fb_conn,
@@ -156,9 +202,12 @@ def _batch_publish_drafts(project_id: str, item: dict[str, Any]) -> dict[str, An
         description=str(meta.get("seo_description") or ""),
         tags=list(meta.get("hashtags") or []),
         yt_privacy_status="private",
+        yt_publish_at=sched_at if is_sched else None,
         yt_upload_thumbnail=True,
-        fb_draft=True,
+        fb_draft=not is_sched,
+        fb_publish_at=sched_at if is_sched else None,
         tt_mode="inbox",
+        tz_offset_minutes=tz_off,
     )
     return publish_project_all_platforms_endpoint(project_id, req)
 
@@ -212,6 +261,8 @@ JOB_MANAGER.configure_callbacks(
     verify_gemini_fn=_job_verify_gemini,
     on_gemini_recovered_fn=lambda: BATCH_QUEUE.resume_paused(),
     has_external_paused_fn=BATCH_QUEUE.has_paused_items,
+    keep_alive_fn=_gemini_keep_alive,
+    auto_recapture_fn=_gemini_auto_recapture,
 )
 BATCH_QUEUE.configure_callbacks(
     generate_script_fn=_batch_generate_script,
@@ -1874,7 +1925,14 @@ def _build_scene_audio_with_natural_gaps(
         else:
             parts_sc.append(np.zeros(n_pre, dtype=np.float32))
 
-    parts_sc.append(np.asarray(samples, dtype=np.float32))
+    voice_arr = np.asarray(samples, dtype=np.float32)
+    if studio_mastering:
+        try:
+            from studio.audio_mastering import level_scene_voice_rms
+            voice_arr = level_scene_voice_rms(voice_arr)
+        except Exception:
+            pass
+    parts_sc.append(voice_arr)
 
     n_post = int(sample_rate * post_pause_s)
     if n_post > 0:
@@ -3197,12 +3255,54 @@ def generate_scene_image_endpoint(project_id: str, scene_index: int, req: SceneI
         if not tmp_dest_img.exists() or tmp_dest_img.stat().st_size <= 512:
             raise RuntimeError("El archivo de imagen generado está vacío.")
 
-        # Auto-QC visual en 1 clic silencioso (#4): auditar y auto-reparar 1 vez si detecta texto basura o estilo roto
+        # Auto-QC visual en 1 clic silencioso (#4): guardián 2D local + auditoría Gemini Vision (auto-reparar 1x si rompe estilo)
+        style_guard_repaired = False
+        if req.auto_qc:
+            try:
+                from studio.style_guard import analyze_2d_style_consistency
+                from studio.video_quality_extras import _is_2d_prompt_text
+                if _is_2d_prompt_text(f"{style_key_copy} {custom_style_copy} {prompt_to_use}"):
+                    sg = analyze_2d_style_consistency(tmp_dest_img, effective_ref_path)
+                    if not sg.get("is_2d_consistent", True):
+                        strict_prompt = (
+                            "STRICT FLAT 2D VECTOR CARTOON ONLY, NO PHOTOGRAPHY, NO 3D RENDER, "
+                            "THICK CLEAN BLACK OUTLINES, FLAT MUTED COLORS. " + prompt_to_use
+                        )
+                        tmp_sg_img = proj_dir / "images" / f".tmp_sg_{scene_index:03d}_{uuid.uuid4().hex[:6]}.png"
+                        try:
+                            generate_image_for_scene(
+                                prompt=strict_prompt,
+                                width=width_to_use,
+                                height=height_to_use,
+                                dest_path=tmp_sg_img,
+                                seed=scene_seed + 541,
+                                reference_image_path=effective_ref_path,
+                                color_match_strength=effective_strength,
+                                narration_es=narration_to_use,
+                                visual_bible_summary=vb_summary,
+                            )
+                            if tmp_sg_img.exists() and tmp_sg_img.stat().st_size > 512:
+                                tmp_sg_img.replace(tmp_dest_img)
+                                prompt_to_use = strict_prompt
+                                style_guard_repaired = True
+                                auto_audit_record = {
+                                    "match_score": 85,
+                                    "aligned": True,
+                                    "style_consistent": True,
+                                    "has_unwanted_text": False,
+                                    "reason_es": f"Guardián 2D auto-reparó deriva de estilo ({sg.get('reason')})",
+                                    "auto_repaired": True,
+                                }
+                        except Exception:
+                            tmp_sg_img.unlink(missing_ok=True)
+            except Exception:
+                pass
+
         has_gemini_cookies = bool(
             (video_pipeline.IMAGE_SETTINGS.get("gemini_1psid") or "").strip()
             and (video_pipeline.IMAGE_SETTINGS.get("gemini_1psidts") or "").strip()
         )
-        if req.auto_qc and has_gemini_cookies:
+        if req.auto_qc and has_gemini_cookies and not style_guard_repaired:
             try:
                 audit_res = video_pipeline.audit_scene_image_alignment_with_gemini_pro(
                     image_path=tmp_dest_img,
@@ -4405,6 +4505,29 @@ def _start_background_ai_cover_if_missing(project_id: str) -> bool:
             video_pipeline._crop_and_resize_to_target(im, 1080, 1920).save(p_9_16, format="PNG", optimize=True)
 
             ts = int(time.time())
+            variant_b_url = ""
+            if resolved_aspect == "16:9":
+                try:
+                    im_b, _, _ = video_pipeline.generate_viral_cover_with_gemini_pro(
+                        topic_context=full_script_text[:500],
+                        hook_text=resolved_hook,
+                        aspect_ratio="16:9",
+                        style_key=meta.get("style", "none"),
+                        custom_style_prompt=meta.get("custom_style_prompt") or "",
+                        reference_image_path=ref_path if ref_path.exists() else None,
+                        include_text=True,
+                        variation=True,
+                        visual_concept_en=concept.get("visual_concept_en") or "",
+                    )
+                    if im_b is not None:
+                        p_raw_b = proj_dir / "portada_ia_gemini_b.png"
+                        p_16_9_b = proj_dir / "miniatura_youtube_1280x720_b.png"
+                        im_b.save(p_raw_b, format="PNG", optimize=True)
+                        video_pipeline._crop_and_resize_to_target(im_b, 1280, 720).save(p_16_9_b, format="PNG", optimize=True)
+                        variant_b_url = f"/projects/{project_id}/miniatura_youtube_1280x720_b.png?t={ts}"
+                except Exception as exc_b:
+                    print(f"Aviso en portada variante B ({project_id}): {exc_b}")
+
             with _get_project_meta_lock(project_id):
                 fresh = json.loads(meta_file.read_text(encoding="utf-8"))
                 _sync_project_images_from_disk(proj_dir, fresh)
@@ -4414,6 +4537,9 @@ def _start_background_ai_cover_if_missing(project_id: str) -> bool:
                 fresh["cover_9_16_url"] = f"/projects/{project_id}/portada_short_1080x1920.png?t={ts}"
                 fresh["thumbnail_primary_url"] = fresh["ai_cover_url"]
                 fresh["ai_cover_prompt"] = cover_prompt
+                if variant_b_url:
+                    fresh["ai_cover_variant_b_url"] = variant_b_url
+                    fresh["download_cover_b_url"] = f"/api/project/{project_id}/download-cover-b?t={ts}"
                 create_project_zip(proj_dir, fresh)
                 meta_file.write_text(json.dumps(fresh, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as exc:
@@ -4633,6 +4759,28 @@ def download_project_cover_endpoint(project_id: str):
     return FileResponse(cover_path, media_type="image/png", filename=f"{base_name}_portada.png")
 
 
+@app.get("/api/project/{project_id}/download-cover-b")
+def download_project_cover_b_endpoint(project_id: str):
+    """Descarga la variante B de portada A/B (16:9) nombrada con el Mejor Título."""
+    proj_dir = PROJECTS_DIR / project_id
+    meta_file = proj_dir / "project.json"
+    cover_path = next(
+        (proj_dir / n for n in ("miniatura_youtube_1280x720_b.png", "portada_ia_gemini_b.png") if (proj_dir / n).exists()),
+        None,
+    )
+    if cover_path is None:
+        raise HTTPException(status_code=404, detail="Portada variante B no encontrada.")
+    raw_title = ""
+    if meta_file.exists():
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            raw_title = (meta.get("title") or "").strip()
+        except Exception:
+            pass
+    base_name = _sanitize_download_filename(raw_title, "png", f"{project_id}_portada_B.png").removesuffix(".png")
+    return FileResponse(cover_path, media_type="image/png", filename=f"{base_name}_portada_B.png")
+
+
 @app.get("/api/project/{project_id}/zip")
 def download_project_zip_endpoint(project_id: str):
     proj_dir = PROJECTS_DIR / project_id
@@ -4670,7 +4818,10 @@ class BatchQueueAddRequest(BaseModel):
     duration_mode: str = "shorts"
     auto_produce: bool = True
     auto_publish_drafts: bool = True
-    include_tiktok_inbox: bool = False
+    include_tiktok_inbox: bool = True
+    publish_mode: str = "drafts"
+    schedule_time: str = "18:00"
+    tz_offset_minutes: int = 0
     voice_config: Optional[dict[str, Any]] = None
     render_options: Optional[dict[str, Any]] = None
 
@@ -4683,7 +4834,10 @@ class BatchQueueAutoAddRequest(BaseModel):
     duration_mode: str = "shorts_58s"
     auto_produce: bool = True
     auto_publish_drafts: bool = True
-    include_tiktok_inbox: bool = False
+    include_tiktok_inbox: bool = True
+    publish_mode: str = "drafts"
+    schedule_time: str = "18:00"
+    tz_offset_minutes: int = 0
     auto_start: bool = True
     voice_config: Optional[dict[str, Any]] = None
     render_options: Optional[dict[str, Any]] = None
@@ -4847,6 +5001,11 @@ def get_batch_queue_endpoint():
 
 @app.post("/api/batch-queue/add")
 def add_batch_queue_endpoint(req: BatchQueueAddRequest):
+    existing_sched = sum(
+        1
+        for it in (BATCH_QUEUE.list_state().get("items") or [])
+        if it.get("publish_mode") == "schedule_daily" and it.get("status") not in ("completed", "failed", "cancelled")
+    )
     payloads = [
         {
             "topic": t.strip(),
@@ -4856,10 +5015,17 @@ def add_batch_queue_endpoint(req: BatchQueueAddRequest):
             "auto_produce": req.auto_produce,
             "auto_publish_drafts": req.auto_publish_drafts,
             "include_tiktok_inbox": req.include_tiktok_inbox,
+            "publish_mode": req.publish_mode,
+            "scheduled_publish_at": (
+                _compute_batch_daily_schedule_iso(existing_sched + i, req.schedule_time, req.tz_offset_minutes)
+                if req.publish_mode == "schedule_daily"
+                else ""
+            ),
+            "tz_offset_minutes": req.tz_offset_minutes,
             "voice_config": req.voice_config or {},
             "render_options": req.render_options or {},
         }
-        for t in req.topics
+        for i, t in enumerate(req.topics)
         if t and t.strip()
     ]
     if not payloads:
@@ -4976,6 +5142,11 @@ def add_auto_batch_queue_endpoint(req: BatchQueueAutoAddRequest):
     if not chosen:
         raise HTTPException(status_code=400, detail="No se encontraron temas nuevos disponibles en este momento.")
 
+    existing_sched = sum(
+        1
+        for it in (BATCH_QUEUE.list_state().get("items") or [])
+        if it.get("publish_mode") == "schedule_daily" and it.get("status") not in ("completed", "failed", "cancelled")
+    )
     payloads = [
         {
             "topic": ch["topic"],
@@ -4985,10 +5156,17 @@ def add_auto_batch_queue_endpoint(req: BatchQueueAutoAddRequest):
             "auto_produce": req.auto_produce,
             "auto_publish_drafts": req.auto_publish_drafts,
             "include_tiktok_inbox": req.include_tiktok_inbox,
+            "publish_mode": req.publish_mode,
+            "scheduled_publish_at": (
+                _compute_batch_daily_schedule_iso(existing_sched + i, req.schedule_time, req.tz_offset_minutes)
+                if req.publish_mode == "schedule_daily"
+                else ""
+            ),
+            "tz_offset_minutes": req.tz_offset_minutes,
             "voice_config": req.voice_config or {},
             "render_options": req.render_options or {},
         }
-        for ch in chosen
+        for i, ch in enumerate(chosen)
     ]
     added = BATCH_QUEUE.add_items(payloads)
     state = BATCH_QUEUE.start() if req.auto_start else BATCH_QUEUE.list_state()

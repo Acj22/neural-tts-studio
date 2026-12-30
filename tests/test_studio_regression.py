@@ -786,6 +786,94 @@ class TestBatchQueueAndSocialPublishers(unittest.TestCase):
             picked_titles = [x["topic"] for x in auto_out["added"]]
             self.assertNotIn("Prismas Basálticos de Huasca: geometría volcánica", picked_titles)
 
+    def test_cookie_keeper_style_guard_voice_level_motifs_ass_and_daily_sched(self):
+        import app as app_mod
+        import video_pipeline
+        from PIL import Image
+        from studio.audio_mastering import level_scene_voice_rms
+        from studio.gemini_session_keeper import rotate_gemini_1psidts
+        from studio.job_queue import ProductionJobManager
+        from studio.living_scene_engine import classify_living_motif, render_living_scene_frame
+        from studio.style_guard import analyze_2d_style_consistency
+
+        # 1. Voice RMS leveling preserves exact sample length and boosts quiet speech
+        sr = 24000
+        t = np.linspace(0, 0.5, sr // 2, endpoint=False, dtype=np.float32)
+        quiet = (0.06 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+        leveled = level_scene_voice_rms(quiet, target_rms=0.145, max_gain_db=4.5)
+        self.assertEqual(len(leveled), len(quiet))
+        self.assertGreater(float(np.sqrt(np.mean(leveled ** 2))), float(np.sqrt(np.mean(quiet ** 2))))
+        self.assertLessEqual(float(np.max(np.abs(leveled))), 0.96)
+
+        # 2. Living motifs: science_sparks & sound_waves + frame render
+        self.assertEqual(classify_living_motif("Dos estrellas muertas y un átomo en el espacio"), "science_sparks")
+        self.assertEqual(classify_living_motif("El primer mensaje del telégrafo y su señal"), "sound_waves")
+        base_img = Image.new("RGB", (256, 256), (25, 35, 60))
+        f1 = render_living_scene_frame(base_img, 0.4, 3.0, "átomo en el espacio", 256, 256)
+        f2 = render_living_scene_frame(base_img, 0.4, 3.0, "el eco del telégrafo", 256, 256)
+        self.assertEqual(f1.size, (256, 256))
+        self.assertEqual(f2.size, (256, 256))
+
+        # 3. Smart ASS subtitles: auto-scale long 9:16 words & highlight numbers
+        scenes = [
+            {
+                "index": 1,
+                "text": "En 1851 nació el sistema de telecomunicaciones mexicano",
+                "start_sec": 0.0,
+                "end_sec": 4.0,
+                "duration_sec": 4.0,
+            }
+        ]
+        ass_out = video_pipeline.generate_ass_subtitles(scenes, width=1080, height=1920, subtitle_style="hormozi_yellow")
+        self.assertIn(r"\fscx82\fscy82", ass_out)
+        self.assertIn("&H00F8BD38&", ass_out)
+
+        # 4. Daily batch schedule spacing (1 day apart)
+        s0 = app_mod._compute_batch_daily_schedule_iso(0, "18:00", 360)
+        s1 = app_mod._compute_batch_daily_schedule_iso(1, "18:00", 360)
+        self.assertNotEqual(s0, s1)
+        self.assertTrue(s0.endswith("T18:00"))
+        self.assertTrue(s1.endswith("T18:00"))
+
+        with tempfile.TemporaryDirectory() as td:
+            # 5. 2D style guard approves flat image and flags noisy random texture
+            flat_p = Path(td) / "flat.png"
+            noisy_p = Path(td) / "noisy.png"
+            Image.new("RGB", (256, 256), (240, 235, 220)).save(flat_p)
+            rng = np.random.default_rng(7)
+            Image.fromarray(rng.integers(0, 256, (256, 256, 3), dtype=np.uint8)).save(noisy_p)
+            self.assertTrue(analyze_2d_style_consistency(flat_p)["is_2d_consistent"])
+            self.assertFalse(analyze_2d_style_consistency(noisy_p)["is_2d_consistent"])
+
+            # 6. RotateCookies mock updates settings.json
+            sf = Path(td) / "settings.json"
+            sdict = {"gemini_1psid": "psid_1", "gemini_1psidts": "sidts-old", "gemini_cookies_list": []}
+            fake_resp = MagicMock(status_code=200, headers={}, cookies={"__Secure-1PSIDTS": "sidts-new-999"})
+            with patch("curl_cffi.requests.post", return_value=fake_resp):
+                r_rot = rotate_gemini_1psidts(sdict, settings_file=sf)
+            self.assertTrue(r_rot["rotated"])
+            self.assertEqual(sdict["gemini_1psidts"], "sidts-new-999")
+            self.assertTrue(sf.exists())
+
+            # 7. ProductionJobManager triggers auto_recapture_fn before giving up
+            state = {"valid": False, "recaptured": 0, "resumed": False}
+            def _verify():
+                return {"valid": state["valid"], "email": "auto@gmail.com"}
+            def _recap():
+                state["recaptured"] += 1
+                state["valid"] = True
+                return {"ok": True}
+            jm = ProductionJobManager(
+                jobs_file=Path(td) / "jm_recap.json",
+                verify_gemini_fn=_verify,
+                auto_recapture_fn=_recap,
+                has_external_paused_fn=lambda: True,
+                on_gemini_recovered_fn=lambda: state.__setitem__("resumed", True),
+            )
+            jm.check_and_resume_paused_jobs(force_verify=True)
+            self.assertEqual(state["recaptured"], 1)
+            self.assertTrue(state["resumed"])
+
 
 if __name__ == "__main__":
     unittest.main()

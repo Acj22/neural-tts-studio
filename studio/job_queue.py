@@ -66,6 +66,8 @@ class ProductionJobManager:
         verify_gemini_fn: Optional[Callable[[], dict[str, Any]]] = None,
         on_gemini_recovered_fn: Optional[Callable[[], None]] = None,
         has_external_paused_fn: Optional[Callable[[], bool]] = None,
+        keep_alive_fn: Optional[Callable[[], dict[str, Any]]] = None,
+        auto_recapture_fn: Optional[Callable[[], dict[str, Any]]] = None,
         cooldown_seconds: tuple[int, ...] = (5, 8),
         watcher_interval_sec: float = 60.0,
     ) -> None:
@@ -83,6 +85,10 @@ class ProductionJobManager:
         self.verify_gemini_fn = verify_gemini_fn
         self.on_gemini_recovered_fn = on_gemini_recovered_fn
         self.has_external_paused_fn = has_external_paused_fn
+        self.keep_alive_fn = keep_alive_fn
+        self.auto_recapture_fn = auto_recapture_fn
+        self._last_keep_alive_at = 0.0
+        self._last_recapture_at = 0.0
         self.cooldown_seconds = cooldown_seconds
         self.watcher_interval_sec = watcher_interval_sec
 
@@ -107,6 +113,8 @@ class ProductionJobManager:
         verify_gemini_fn: Optional[Callable[[], dict[str, Any]]] = None,
         on_gemini_recovered_fn: Optional[Callable[[], None]] = None,
         has_external_paused_fn: Optional[Callable[[], bool]] = None,
+        keep_alive_fn: Optional[Callable[[], dict[str, Any]]] = None,
+        auto_recapture_fn: Optional[Callable[[], dict[str, Any]]] = None,
     ) -> None:
         with self._lock:
             if generate_scene_fn is not None:
@@ -121,6 +129,10 @@ class ProductionJobManager:
                 self.on_gemini_recovered_fn = on_gemini_recovered_fn
             if has_external_paused_fn is not None:
                 self.has_external_paused_fn = has_external_paused_fn
+            if keep_alive_fn is not None:
+                self.keep_alive_fn = keep_alive_fn
+            if auto_recapture_fn is not None:
+                self.auto_recapture_fn = auto_recapture_fn
 
     def _load_state(self) -> None:
         if not self.jobs_file.exists():
@@ -606,6 +618,19 @@ class ProductionJobManager:
             try:
                 vr = self.verify_gemini_fn()
                 if not vr or not vr.get("valid"):
+                    # Intentar auto-recaptura silenciosa (RotateCookies + headless .gemini_pro_browser) antes de rendirse
+                    now_rec = time.time()
+                    if self.auto_recapture_fn and (force_verify or (now_rec - self._last_recapture_at) >= 120.0):
+                        self._last_recapture_at = now_rec
+                        try:
+                            rec = self.auto_recapture_fn() or {}
+                            if rec.get("ok"):
+                                vr2 = self.verify_gemini_fn()
+                                if vr2 and vr2.get("valid"):
+                                    vr = vr2
+                        except Exception as rec_exc:
+                            logger.debug(f"Auto-recaptura falló: {rec_exc}")
+                if not vr or not vr.get("valid"):
                     if vr and vr.get("message"):
                         self.record_gemini_error(str(vr["message"]), is_fatal=True)
                     return []
@@ -651,6 +676,16 @@ class ProductionJobManager:
             if self._stop_watcher.is_set():
                 break
             try:
+                # Keep-alive proactivo cada ~8 min mientras haya trabajos activos para evitar rotación/expiración
+                now_ka = time.time()
+                with self._lock:
+                    has_active = any(j.get("status") in ACTIVE_STATUSES for j in self._jobs.values())
+                if has_active and self.keep_alive_fn and (now_ka - self._last_keep_alive_at) >= 480.0:
+                    self._last_keep_alive_at = now_ka
+                    try:
+                        self.keep_alive_fn()
+                    except Exception as ka_exc:
+                        logger.debug(f"Keep-alive Gemini falló: {ka_exc}")
                 self.check_and_resume_paused_jobs(force_verify=triggered)
             except Exception as exc:
                 logger.debug(f"Error en watcher de recuperación Gemini: {exc}")

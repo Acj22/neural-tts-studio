@@ -116,7 +116,10 @@ class BatchQueueManager:
                     "aspect_ratio": aspect,
                     "auto_produce": bool(raw.get("auto_produce", True)),
                     "auto_publish_drafts": bool(raw.get("auto_publish_drafts", True)),
-                    "include_tiktok_inbox": bool(raw.get("include_tiktok_inbox", False)),
+                    "include_tiktok_inbox": bool(raw.get("include_tiktok_inbox", True)),
+                    "publish_mode": str(raw.get("publish_mode") or "drafts"),
+                    "scheduled_publish_at": str(raw.get("scheduled_publish_at") or ""),
+                    "tz_offset_minutes": int(raw.get("tz_offset_minutes") or 0),
                     "voice_config": dict(raw.get("voice_config") or {}),
                     "render_options": dict(raw.get("render_options") or {}),
                     "status": "pending",
@@ -124,6 +127,7 @@ class BatchQueueManager:
                     "project_id": "",
                     "job_id": "",
                     "title": "",
+                    "tiktok_caption": "",
                     "publish_summary": {},
                     "error": "",
                     "created_at": now,
@@ -298,26 +302,36 @@ class BatchQueueManager:
                         jst = cur.get("status")
                         if jst == "completed":
                             if next_item.get("auto_publish_drafts", True) and self.publish_drafts_fn:
+                                is_sched = next_item.get("publish_mode") == "schedule_daily" and bool(next_item.get("scheduled_publish_at"))
+                                pub_msg = (
+                                    f"📅 Programando ({next_item.get('scheduled_publish_at')}) en YT/FB + TikTok Inbox..."
+                                    if is_sched
+                                    else "📤 Subiendo borradores (YouTube Privado + Facebook Borrador + TikTok Inbox)..."
+                                )
                                 self._update_item(
                                     item_id,
                                     status="publishing",
-                                    message="📤 Subiendo borradores (YouTube Privado + Facebook Borrador)...",
+                                    message=pub_msg,
                                 )
                                 try:
                                     pub_res = self.publish_drafts_fn(project_id, next_item) or {}
+                                    res_map = pub_res.get("results") or {}
                                     lbls = []
                                     for p_key, p_tag in (("youtube", "YT"), ("facebook", "FB"), ("tiktok", "TT")):
-                                        p_obj = (pub_res.get("results") or {}).get(p_key) or {}
+                                        p_obj = res_map.get(p_key) or {}
                                         if p_obj.get("ok"):
                                             lbls.append(f"{p_tag} ✓")
                                         elif not p_obj.get("skipped") and p_obj.get("error"):
                                             lbls.append(f"{p_tag} ✗")
+                                    tt_cap = str(((res_map.get("tiktok") or {}).get("data") or {}).get("caption_used") or "").strip()
                                     tail = " · ".join(lbls) if lbls else "Sin plataformas conectadas"
+                                    prefix_done = "Programado" if is_sched else "Borradores"
                                     self._update_item(
                                         item_id,
                                         status="completed",
                                         publish_summary=pub_res,
-                                        message=f"✅ ¡Video listo! Borradores: {tail}",
+                                        tiktok_caption=tt_cap,
+                                        message=f"✅ ¡Video listo! {prefix_done}: {tail}",
                                     )
                                 except Exception as pub_exc:
                                     self._update_item(

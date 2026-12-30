@@ -2946,6 +2946,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 )
             else:
                 grp_len = len(grp)
+                # Auto-escala sutil en 9:16 si el bloque tiene palabras muy largas para que nunca se corte en móvil
+                max_word_len = max((len(w) for w in plain_words), default=0)
+                total_plain_chars = sum(len(w) for w in plain_words)
+                if is_vertical and max_word_len >= 16:
+                    base_scale_pct = 82
+                elif is_vertical and (max_word_len >= 13 or total_plain_chars >= 24):
+                    base_scale_pct = 89
+                else:
+                    base_scale_pct = 100
+                _impact_re = re.compile(
+                    r"^(?:\d[\d.,/%]*|(?:nunca|siempre|secreto|único|unica|única|cero|imposible|jamás|jamas|muertas|millones|siglo|años|anos|real))$",
+                    re.IGNORECASE,
+                )
                 for j, item in enumerate(grp):
                     w_start = float(item["start"])
                     w_end = grp_end if j == grp_len - 1 else float(grp[j + 1]["start"])
@@ -2957,26 +2970,35 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     rendered_tokens: list[str] = []
                     for k, tok_obj in enumerate(grp):
                         token = str(tok_obj["word"])
+                        clean_tok = re.sub(r"[^\wáéíóúüñ%.,/0-9]", "", token)
                         if k == j:
                             w_col, w_pop = (
                                 _resolve_semantic_ass_highlight(token, active_color, full_semantic_mode=full_semantic)
                                 if use_semantic
                                 else (active_color, 113)
                             )
+                            pop_scaled = int(round(w_pop * (base_scale_pct / 100.0)))
                             if subtitle_style == "viral_pill":
                                 pill_col, _ = _resolve_semantic_ass_highlight(token, active_color, full_semantic_mode=True)
                                 rendered_tokens.append(
-                                    f"{{\\c{dark_ink}\\3c{pill_col}\\bord8.5\\blur0.8\\fscx110\\fscy110}}{token}"
-                                    f"{{\\c{base_white}\\3c{base_outline}\\bord4.6\\blur0\\fscx100\\fscy100}}"
+                                    f"{{\\c{dark_ink}\\3c{pill_col}\\bord8.5\\blur0.8\\fscx{int(round(110 * base_scale_pct / 100.0))}\\fscy{int(round(110 * base_scale_pct / 100.0))}}}{token}"
+                                    f"{{\\c{base_white}\\3c{base_outline}\\bord4.6\\blur0\\fscx{base_scale_pct}\\fscy{base_scale_pct}}}"
                                 )
                             else:
                                 rendered_tokens.append(
-                                    f"{{\\c{w_col}\\fscx{w_pop}\\fscy{w_pop}}}{token}{{\\c{base_white}\\fscx100\\fscy100}}"
+                                    f"{{\\c{w_col}\\fscx{pop_scaled}\\fscy{pop_scaled}}}{token}{{\\c{base_white}\\fscx{base_scale_pct}\\fscy{base_scale_pct}}}"
                                 )
+                        elif use_semantic and clean_tok and _impact_re.match(clean_tok):
+                            # Resalte sutil permanente en cifras/años y palabras clave aunque no sea la palabra activa
+                            emp_col = "&H00F8BD38&" if any(ch.isdigit() for ch in clean_tok) else "&H0015CCFA&"
+                            rendered_tokens.append(
+                                f"{{\\c{emp_col}}}{token}{{\\c{base_white}}}"
+                            )
                         else:
                             rendered_tokens.append(token)
 
-                    line_prefix = r"{\fscx93\fscy93\t(0,80,\fscx100\fscy100)}" if j == 0 else ""
+                    scale_prefix = f"{{\\fscx{base_scale_pct}\\fscy{base_scale_pct}}}" if base_scale_pct != 100 else ""
+                    line_prefix = (r"{\fscx93\fscy93\t(0,80,\fscx100\fscy100)}" if (j == 0 and base_scale_pct == 100) else scale_prefix)
                     if break_idx is not None:
                         line_text = line_prefix + " ".join(rendered_tokens[:break_idx]) + r"\N" + " ".join(rendered_tokens[break_idx:])
                     else:
@@ -3428,6 +3450,11 @@ def mix_narration_with_bg_music(
             )
         except Exception as exc_sfx:
             logger.debug(f"Aviso en síntesis SFX: {exc_sfx}")
+
+    # Cierre limpio musical (fade-out suave en los últimos 0.75s para evitar cortes duros / favorecer bucle en Shorts)
+    tail_fade = min(int(sr * 0.75), max(0, n_samples // 4))
+    if tail_fade > 32 and np.any(music_layer != 0):
+        music_layer[-tail_fade:] *= np.linspace(1.0, 0.0, tail_fade, dtype=np.float32)
 
     mixed = voice_samples + ambient_bed + music_layer + sfx_layer
     try:
@@ -4104,6 +4131,7 @@ def render_project_video(
         chapter_spr: Any = None,
         impact_times: Optional[list[float]] = None,
         parallax_layers: Any = None,
+        is_opening_scene: bool = False,
     ) -> Image.Image:
         active_base = base
         active_p = p_norm
@@ -4124,6 +4152,9 @@ def render_project_video(
             active_parallax = None
 
         z_boost = compute_punch_zoom_boost(t_sec, impact_times or []) if enable_keyword_punch else 0.0
+        # Pattern Interrupt en el primer 1.35s de Escena 1 para frenar el scroll en Shorts/Reels/TikTok
+        if is_opening_scene and t_sec <= 1.35:
+            z_boost += 0.055 * math.exp(-t_sec * 4.5)
 
         if camera_effect == "living_ai_motion":
             try:
@@ -4243,6 +4274,7 @@ def render_project_video(
                     frame = _get_rendered_scene_frame(
                         curr_base, curr_closeup, t_sec, p_prog, dur, curr_motion, sc_text,
                         curr_badge, curr_btrig, curr_bloop, curr_role, curr_focal, curr_chapter_spr, curr_impacts, curr_parallax,
+                        is_opening_scene=(i == 0),
                     )
                     if intro_hook_sprite is not None and global_t_sec < 2.35:
                         frame = overlay_intro_hook_banner(frame, intro_hook_sprite, global_t_sec, width, height)

@@ -94,6 +94,21 @@ def classify_living_motif(text: str) -> str:
         return "character_portrait"
 
     if any(k in low for k in (
+        "sonido", "eco", "acústic", "acustic", "música", "musica", "telégrafo", "telegrafo",
+        "señal", "senal", "frecuencia", "onda", "ondas", "vibración", "vibracion", "latido",
+        "sound", "echo", "music", "telegraph", "signal", "frequency", "wave", "heartbeat",
+    )):
+        return "sound_waves"
+
+    if any(k in low for k in (
+        "ciencia", "átomo", "atomo", "adn", "electricidad", "estrella", "estrellas", "espacio",
+        "cerebro", "neurona", "célula", "celula", "química", "quimica", "física", "fisica",
+        "bioluminiscencia", "molécula", "molecula", "órgano", "organo", "córnea", "cornea",
+        "science", "atom", "dna", "electricity", "star", "space", "brain", "neuron", "cell",
+    )):
+        return "science_sparks"
+
+    if any(k in low for k in (
         "pirámide", "piramide", "templo", "ruina", "códice", "codice", "tumba", "tesoro",
         "cueva", "subsuelo", "cripta", "mineral", "magnetita", "silencio", "durango",
         "sahara", "valeriana", "maya", "teotihuacán", "antiguo", "misterio", "secreto", "oro",
@@ -301,6 +316,51 @@ def apply_ancient_dust_and_embers(
     return Image.alpha_composite(base_rgba, ov).convert("RGB")
 
 
+def apply_science_sparks(
+    img: Image.Image,
+    t: float,
+    width: int,
+    height: int,
+) -> Image.Image:
+    """Superpone micro-chispas luminosas sutiles (cian/dorado) para escenas de ciencia, espacio o biología."""
+    base_rgba = img.convert("RGBA")
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ov)
+    for idx, p in enumerate(_DUST_PARTICLES[:18]):
+        px = int(((p["x"] + t * (p["speed_x"] * 1.45) + 0.015 * math.sin(t * 2.1 + p["phase"])) % 1.0) * width)
+        py = int(((p["y"] - t * (abs(p["speed_y"]) * 1.35 + 0.01)) % 1.0) * height)
+        pulse = 0.50 + 0.50 * math.sin(t * 3.8 + p["phase"])
+        rad = max(2, int(round((p["size"] + 1) * (0.75 + 0.45 * pulse))))
+        alpha = max(18, int(round(88 * pulse)))
+        col = (56, 189, 248) if idx % 2 == 0 else (250, 204, 21)
+        draw.ellipse([px - rad * 2, py - rad * 2, px + rad * 2, py + rad * 2], fill=(*col, alpha // 4))
+        draw.ellipse([px - rad, py - rad, px + rad, py + rad], fill=(*col, alpha))
+    return Image.alpha_composite(base_rgba, ov).convert("RGB")
+
+
+def apply_sound_waves(
+    img: Image.Image,
+    t: float,
+    width: int,
+    height: int,
+    focal_point: Tuple[float, float] = (0.50, 0.45),
+) -> Image.Image:
+    """Superpone anillos concéntricos translúcidos expansivos para escenas de sonido, telégrafo o latidos."""
+    base_rgba = img.convert("RGBA")
+    ov = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ov)
+    cx = int(round(width * focal_point[0]))
+    cy = int(round(height * focal_point[1]))
+    max_r = int(min(width, height) * 0.46)
+    for ring in range(3):
+        phase = ((t * 0.55) + ring / 3.0) % 1.0
+        r = max(12, int(round(max_r * (0.14 + 0.86 * phase))))
+        alpha = max(0, int(round(75 * (1.0 - phase) ** 1.4)))
+        if alpha > 4:
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(250, 204, 21, alpha), width=3)
+    return Image.alpha_composite(base_rgba, ov).convert("RGB")
+
+
 def prepare_25d_parallax_layers(
     base_img: Image.Image,
     focal_point: Tuple[float, float] = (0.50, 0.45),
@@ -384,6 +444,9 @@ def render_living_scene_frame(
     if motif == "character_portrait":
         breathe = 1.008 + 0.006 * math.sin(t * 1.85)
         zoom = max(1.0, zoom * breathe)
+    elif motion_type != "none":
+        breathe = 1.0035 + 0.0035 * math.sin(t * 2.0)
+        zoom = max(1.0, zoom * breathe)
 
     src_w, src_h = base_img.size
     z_boost = max(0.0, float(extra_zoom_boost or 0.0))
@@ -423,6 +486,10 @@ def render_living_scene_frame(
         framed = apply_water_and_boat_bobbing(framed, t, width, height, focal_point=focal_point)
     elif motif == "speed_kinetic":
         framed = apply_speed_kinetic_lines(framed, t, width, height)
+    elif motif == "sound_waves":
+        framed = apply_sound_waves(framed, t, width, height, focal_point=focal_point)
+    elif motif == "science_sparks":
+        framed = apply_science_sparks(framed, t, width, height)
     elif motif == "character_portrait":
         framed = apply_character_portrait_life(
             framed, t, width, height, p_norm=smooth_p, motion_type=motion_type, focal_point=focal_point

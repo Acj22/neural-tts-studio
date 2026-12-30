@@ -300,6 +300,32 @@ def generate_subtle_human_breath(
     return np.nan_to_num(breath, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
+def level_scene_voice_rms(
+    samples: np.ndarray,
+    target_rms: float = 0.145,
+    max_gain_db: float = 4.5,
+) -> np.ndarray:
+    """Nivela la sonoridad activa de cada escena individual sin cambiar la longitud (0 deriva de word_timings)."""
+    arr = np.nan_to_num(np.asarray(samples, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    if arr.size < 128:
+        return arr
+    active = arr[np.abs(arr) > 0.015]
+    if active.size < 64:
+        return arr
+    cur_rms = float(np.sqrt(np.mean(active * active)))
+    if cur_rms < 1e-5:
+        return arr
+    max_lin = float(10.0 ** (float(max_gain_db) / 20.0))
+    min_lin = 1.0 / max_lin
+    gain = float(np.clip(float(target_rms) / cur_rms, min_lin, max_lin))
+    out = arr * gain
+    # Techo suave para evitar clipping si una consonante sobresale
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.90:
+        out = np.where(np.abs(out) > 0.85, np.sign(out) * (0.85 + 0.09 * np.tanh((np.abs(out) - 0.85) / 0.15)), out)
+    return np.clip(out, -0.96, 0.96).astype(np.float32)
+
+
 def master_audio_file(
     input_path: Path,
     output_path: Optional[Path] = None,
